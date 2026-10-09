@@ -1,6 +1,6 @@
 <div align="center">
 
-# Project Title
+# Complete Traceability from Raw Resources to Product
 
 Project Description
 
@@ -9,7 +9,7 @@ Project Description
 
 ## Overview
 
-Project details
+A web application that provides complete traceability from raw resources to the final product, ensuring transparency and accountability in the supply chain. Provides Consumer, Employee, and Administrator unique dashboards to manage the whole process requiring no additional applications. 
 
 ### Goals
 
