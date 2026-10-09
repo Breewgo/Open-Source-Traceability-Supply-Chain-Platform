@@ -23,10 +23,11 @@ List main objectives, problems you aim to solve.
 
 ### Software Stack / Technologies Used
 
-- Language: ...
-- Framework: ...
-- Database: ...
-- etc...
+- Language: JavaScript/TypeScript
+- Framework: React, Next.js
+- Database: PostgreSQL (vis Supabase)
+- Backend/Authentication: Supabase
+- Local Storage: IndexDB
 
 ## Quickstart
 
