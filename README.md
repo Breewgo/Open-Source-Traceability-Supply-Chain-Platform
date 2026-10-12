@@ -17,9 +17,24 @@ List main objectives, problems you aim to solve.
 
 ### Features
 
-- [x] Feature 1
-- [x] Feature 2
-- [ ] Feature 3
+- [x] User Account Creation
+- [ ] Employee Login and Password Reset
+- [ ] Friendly UI for Administrator to Create Traceability
+- [ ] Role-Based Data Access
+- [ ] View and Search for Users
+- [ ] Local Cache
+- [ ] Offline Scanning and Syncing
+- [ ] Item Registration and QR Generation
+- [ ] Linking of Items
+- [ ] Customer Trace Lookup
+
+- [ ] Status Page for Administrators
+- [ ] Employee Help Button
+- [ ] Product Timeline Lookup
+- [ ] Data Export
+
+- [ ] Product Issue Report
+- [ ] Administrator Product Form Viewer
 
 ### Software Stack / Technologies Used
 
