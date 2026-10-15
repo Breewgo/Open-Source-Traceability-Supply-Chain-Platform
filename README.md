@@ -2,18 +2,20 @@
 
 # Complete Traceability from Raw Resources to Product
 
-Project Description
+A web application that provides complete traceability from raw resources to the final product, ensuring transparency and accountability in the supply chain. Provides Consumer, Employee, and Administrator unique dashboards to manage the whole process requiring no additional applications.
 
 </div>
 
 
 ## Overview
 
-A web application that provides complete traceability from raw resources to the final product, ensuring transparency and accountability in the supply chain. Provides Consumer, Employee, and Administrator unique dashboards to manage the whole process requiring no additional applications. 
+Many farm companies utilize spreadsheets, clipboards, and other crude ways to manage their production cycle. As you scale up production managing raw resources, intermediary products, and final products can prove to be a nightmare. Manual entries can create human error and create small issues that employees may waste a great deal of time fixing.
+
+The project utilizes Next.js for the frontend and Supabase for the backend and database. We use Expo to get UI elements for mobile devices and both Next.js and Expo uses react. We will use a PWA (serwist worker) for Next.js to port these to mobile devices.
 
 ### Goals
 
-List main objectives, problems you aim to solve.
+The goal of this traceability system is to develop a web application that farm companies utilize to manage their production cycle from raw resources to the final project. As well as creating foolproof ways to check and finalize inputted data on the go to ensure that the data is accurate and up to date.
 
 ### Features
 
