@@ -45,6 +45,7 @@ The goal of this traceability system is to develop a web application that farm c
 - Database: PostgreSQL (vis Supabase)
 - Backend/Authentication: Supabase
 - Local Storage: IndexDB
+- Service Worker: Serwist
 
 ## Quickstart
 
