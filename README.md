@@ -73,3 +73,13 @@ Include: what constitutes passing (e.g., all tests green, coverage threshold).
 - Open a Pull Request early (draft) and link the Issue.
 - Request peer review (if required) before merging.
 - Squash merge or rebase to keep `main` linear (unless told otherwise).
+- Use PascalCase for components (TreeDashboard.tsx).
+- Use camelCase for variables and functions (getTreeData).
+- Use UPPER_SNAKE_CASE for constants (MAX_RETRIES).
+- Use functional React components instead of class components.
+- Keep components small, reusable, and focused.
+- Use React hooks for state management.
+- Use Linters for code quality and formatting.
+- Separate database logic from UI components.
+- Handle loading, errors, and offline states.
+- Never commit API secrets or sensitive credentials.
