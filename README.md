@@ -49,7 +49,7 @@ The goal of this traceability system is to develop a web application that farm c
 
 ## Quickstart
 
-Summary for developers with links to setup, build, test instructions in wiki or docs.
+To be determined at this point in time.
 
 ### Instructions
 
