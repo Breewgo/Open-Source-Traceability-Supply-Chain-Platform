@@ -62,7 +62,18 @@ To be determined at this point in time.
 
 ## Structure
 
-Include: what constitutes passing (e.g., all tests green, coverage threshold).
+### Repository Layout
+> Layout not yet confirmed; will be updated as the project develops.
+
+### Definition of Passing
+A pull request is ready to merge when:
+- It references at least one open Issue
+- `npm run lint` passes with no errors
+- `npm run build` completes successfully
+- All tests pass (`npm test`)
+- New features include tests, keeping coverage at or above 70%
+- At least one teammate has reviewed and approved it
+- No secrets or credentials are committed
 
 ## Coding & Collaboration Conventions
 
