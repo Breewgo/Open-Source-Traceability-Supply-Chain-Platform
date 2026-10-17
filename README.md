@@ -55,7 +55,7 @@ Summary for developers with links to setup, build, test instructions in wiki or 
 
 1. Click "Use this template" on GitHub to create your private repository.
 2. Clone your repo locally.
-3. Fill in the metadata table above.
+3. Fill in the blanks with regards to secret keys.
 4. Create an initial branch (e.g., `setup`), never commit directly to `main` (unless instructed).
 5. Open an Issue for each lab / feature before starting work.
 6. Use Pull Requests to merge changes (each PR should reference at least one Issue).
