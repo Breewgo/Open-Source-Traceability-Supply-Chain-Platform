@@ -9,7 +9,7 @@ A web application that provides complete traceability from raw resources to the 
 
 ## Overview
 
-Many farm companies utilize spreadsheets, clipboards, and other crude ways to manage their production cycle. As you scale up production managing raw resources, intermediary products, and final products can prove to be a nightmare. Manual entries can create human error and create small issues that employees may waste a great deal of time fixing.
+Many farm companies utilize spreadsheets, clipboards, and other crude ways to manage their production cycle. As you scale up production managing raw resources, intermediary products, and final products can prove to be a nightmare. Manual entries can be prone to human error and other small issues that employees may waste a great deal of time fixing.
 
 The project utilizes Next.js for the frontend and Supabase for the backend and database. We use Expo to get UI elements for mobile devices and both Next.js and Expo uses react. We will use a PWA (serwist worker) for Next.js to port these to mobile devices.
 
