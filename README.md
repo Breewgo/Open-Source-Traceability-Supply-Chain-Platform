@@ -44,7 +44,7 @@ The goal of this traceability system is to develop a web application that farm c
 - Framework: React, Next.js
 - Database: PostgreSQL (vis Supabase)
 - Backend/Authentication: Supabase
-- Local Storage: IndexDB
+- Local Storage: IndexedDB
 - Service Worker: Serwist
 
 ## Quickstart
