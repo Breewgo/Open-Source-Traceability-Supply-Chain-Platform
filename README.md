@@ -1,49 +1,79 @@
 <div align="center">
 
-# Project Title
+# Complete Traceability from Raw Resources to Product
 
-Project Description
+A web application that provides complete traceability from raw resources to the final product, ensuring transparency and accountability in the supply chain. Provides Consumer, Employee, and Administrator unique dashboards to manage the whole process requiring no additional applications.
 
 </div>
 
 
 ## Overview
 
-Project details
+Many farm companies utilize spreadsheets, clipboards, and other crude ways to manage their production cycle. As you scale up production managing raw resources, intermediary products, and final products can prove to be a nightmare. Manual entries can be prone to human error and other small issues that employees may waste a great deal of time fixing.
+
+The project utilizes Next.js for the frontend and Supabase for the backend and database. We use Expo to get UI elements for mobile devices and both Next.js and Expo uses react. We will use a PWA (serwist worker) for Next.js to port these to mobile devices.
 
 ### Goals
 
-List main objectives, problems you aim to solve.
+The goal of this traceability system is to develop a web application that farm companies utilize to manage their production cycle from raw resources to the final project. As well as creating foolproof ways to check and finalize inputted data on the go to ensure that the data is accurate and up to date.
 
 ### Features
 
-- [x] Feature 1
-- [x] Feature 2
-- [ ] Feature 3
+- [x] User Account Creation
+- [ ] Employee Login and Password Reset
+- [ ] Friendly UI for Administrator to Create Traceability
+- [ ] Role-Based Data Access
+- [ ] View and Search for Users
+- [ ] Local Cache
+- [ ] Offline Scanning and Syncing
+- [ ] Item Registration and QR Generation
+- [ ] Linking of Items
+- [ ] Customer Trace Lookup
+
+- [ ] Status Page for Administrators
+- [ ] Employee Help Button
+- [ ] Product Timeline Lookup
+- [ ] Data Export
+
+- [ ] Product Issue Report
+- [ ] Administrator Product Form Viewer
 
 ### Software Stack / Technologies Used
 
-- Language: ...
-- Framework: ...
-- Database: ...
-- etc...
+- Language: JavaScript/TypeScript
+- Framework: React, Next.js
+- Database: PostgreSQL (vis Supabase)
+- Backend/Authentication: Supabase
+- Local Storage: IndexedDB
+- Service Worker: Serwist
 
 ## Quickstart
 
-Summary for developers with links to setup, build, test instructions in wiki or docs.
+To be determined at this point in time.
 
 ### Instructions
 
 1. Click "Use this template" on GitHub to create your private repository.
 2. Clone your repo locally.
-3. Fill in the metadata table above.
+3. Fill in the blanks with regards to secret keys.
 4. Create an initial branch (e.g., `setup`), never commit directly to `main` (unless instructed).
 5. Open an Issue for each lab / feature before starting work.
 6. Use Pull Requests to merge changes (each PR should reference at least one Issue).
 
 ## Structure
 
-Include: what constitutes passing (e.g., all tests green, coverage threshold).
+### Repository Layout
+> Layout not yet confirmed; will be updated as the project develops.
+
+### Definition of Passing
+A pull request is ready to merge when:
+- It references at least one open Issue
+- `npm run lint` passes with no errors
+- `npm run build` completes successfully
+- All tests pass (`npm test`)
+- New features include tests, keeping coverage at or above 70%
+- At least one teammate has reviewed and approved it
+- No secrets or credentials are committed
 
 ## Coding & Collaboration Conventions
 
@@ -54,3 +84,13 @@ Include: what constitutes passing (e.g., all tests green, coverage threshold).
 - Open a Pull Request early (draft) and link the Issue.
 - Request peer review (if required) before merging.
 - Squash merge or rebase to keep `main` linear (unless told otherwise).
+- Use PascalCase for components (TreeDashboard.tsx).
+- Use camelCase for variables and functions (getTreeData).
+- Use UPPER_SNAKE_CASE for constants (MAX_RETRIES).
+- Use functional React components instead of class components.
+- Keep components small, reusable, and focused.
+- Use React hooks for state management.
+- Use Linters for code quality and formatting.
+- Separate database logic from UI components.
+- Handle loading, errors, and offline states.
+- Never commit API secrets or sensitive credentials.

@@ -27,3 +27,6 @@ build/
 .DS_Store
 .idea/
 .vscode/
+
+# Agents/AI (ONLY USE FOR DEBUGGING NOT FOR CODING)
+.agent/
