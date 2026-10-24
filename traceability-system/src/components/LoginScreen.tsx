@@ -5,9 +5,11 @@ import { useRouter } from "next/navigation";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { Button, Card, ErrorText, Input, Label, Muted, Screen } from "@/components/ui";
 import { homePathFor, useSession } from "@/lib/session";
+import { supabase } from "@/lib/supabase";
 
 // One login for employees and managers; the role decides where they land.
-export default function LoginScreen({ client }: { client: SupabaseClient | null }) {
+// client defaults to the app's browser client; tests pass a fake one.
+export default function LoginScreen({ client = supabase }: { client?: SupabaseClient | null }) {
   const router = useRouter();
   const { loading, session, profile } = useSession(client);
   const [email, setEmail] = useState("");

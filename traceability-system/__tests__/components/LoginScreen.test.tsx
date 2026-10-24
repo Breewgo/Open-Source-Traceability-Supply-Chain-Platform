@@ -8,6 +8,14 @@ import { fakeAuthClient } from "../helpers/fakeAuth";
 const replace = jest.fn();
 jest.mock("next/navigation", () => ({ useRouter: () => ({ replace, push: jest.fn() }) }));
 
+// The app's shared browser client, swapped for a fake in the last test.
+const shared: { client: unknown } = { client: null };
+jest.mock("@/lib/supabase", () => ({
+  get supabase() {
+    return shared.client;
+  },
+}));
+
 function setOnline(value: boolean) {
   Object.defineProperty(window.navigator, "onLine", { configurable: true, get: () => value });
 }
@@ -72,4 +80,17 @@ it("says when Supabase isn't configured", async () => {
   fill("a@b.com", "pw");
   await act(async () => fireEvent.click(screen.getByRole("button", { name: "Login" })));
   expect(screen.getByRole("alert").textContent).toMatch(/isn't configured/);
+});
+
+it("uses the app's own Supabase client when the page doesn't pass one", async () => {
+  const { client, state } = fakeAuthClient({
+    profile: { id: "user-1", company_id: "co-1", full_name: "A", role: "admin" },
+  });
+  shared.client = client;
+  render(<LoginScreen />);
+  fill("admin@test.com", "pw");
+  await act(async () => fireEvent.click(screen.getByRole("button", { name: "Login" })));
+  expect(state.signInCalls).toEqual([{ email: "admin@test.com", password: "pw" }]);
+  await waitFor(() => expect(replace).toHaveBeenCalledWith("/admin"));
+  shared.client = null;
 });
