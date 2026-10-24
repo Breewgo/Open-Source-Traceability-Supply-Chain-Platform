@@ -1,0 +1,91 @@
+import type { PGlite, Transaction } from "@electric-sql/pglite";
+import { ADMIN_ID, COMPANY_ID, EMPLOYEE_ID, TEST_BIN_ID, as, createDb } from "../helpers/pgdb";
+
+const SCAN_ID = "11111111-0000-4000-8000-000000000001";
+let db: PGlite;
+
+beforeAll(async () => {
+  db = await createDb();
+}, 30000);
+
+afterAll(() => db?.close());
+
+// What the sync sends: supabase-js upsert(..., { onConflict: "id", ignoreDuplicates: true })
+const insertScan = (tx: Transaction, overrides: Record<string, string> = {}) => {
+  const row = { id: SCAN_ID, company_id: COMPANY_ID, item_id: TEST_BIN_ID, scanned_by: EMPLOYEE_ID, ...overrides };
+  return tx.query(
+    `insert into scans (id, company_id, item_id, scanned_by, scanned_at)
+     values ($1, $2, $3, $4, '2026-10-22T20:00:00Z') on conflict (id) do nothing`,
+    [row.id, row.company_id, row.item_id, row.scanned_by]
+  );
+};
+
+describe("scans table", () => {
+  it("keeps exactly one row when the same scan is synced twice", async () => {
+    await as(db, EMPLOYEE_ID, (tx) => insertScan(tx));
+    await as(db, EMPLOYEE_ID, (tx) => insertScan(tx));
+    const { rows } = await db.query<{ n: number }>("select count(*)::int as n from scans where id = $1", [SCAN_ID]);
+    expect(rows[0].n).toBe(1);
+  });
+
+  it("stamps received_at on the server", async () => {
+    const { rows } = await db.query<{ received_at: Date }>("select received_at from scans where id = $1", [SCAN_ID]);
+    expect(rows[0].received_at).toBeInstanceOf(Date);
+  });
+
+  it("rejects a scan recorded in someone else's name", async () => {
+    await expect(
+      as(db, EMPLOYEE_ID, (tx) => insertScan(tx, { id: "11111111-0000-4000-8000-000000000002", scanned_by: ADMIN_ID }))
+    ).rejects.toThrow(/row-level security/);
+  });
+
+  it("rejects a scan of an item that doesn't exist", async () => {
+    await expect(
+      as(db, EMPLOYEE_ID, (tx) =>
+        insertScan(tx, { id: "11111111-0000-4000-8000-000000000003", item_id: "22222222-0000-4000-8000-000000000000" })
+      )
+    ).rejects.toThrow();
+  });
+
+  it("is append-only for employees and admins", async () => {
+    for (const user of [EMPLOYEE_ID, ADMIN_ID]) {
+      const upd = await as(db, user, (tx) => tx.query("update scans set scanned_at = now() where id = $1", [SCAN_ID]));
+      const del = await as(db, user, (tx) => tx.query("delete from scans where id = $1", [SCAN_ID]));
+      expect(upd.affectedRows).toBe(0);
+      expect(del.affectedRows).toBe(0);
+    }
+  });
+
+  it("lets signed-in coworkers read scans but not anonymous visitors", async () => {
+    const admin = await as(db, ADMIN_ID, (tx) => tx.query("select id from scans"));
+    const anon = await as(db, null, (tx) => tx.query("select id from scans"));
+    expect((admin.rows as { id: string }[]).map((r) => r.id)).toEqual([SCAN_ID]);
+    expect(anon.rows).toEqual([]);
+  });
+
+  it("is published for Supabase Realtime", async () => {
+    const { rows } = await db.query(
+      "select 1 from pg_publication_tables where pubname = 'supabase_realtime' and tablename = 'scans'"
+    );
+    expect(rows).toHaveLength(1);
+  });
+});
+
+describe("trace_item() for the public consumer page", () => {
+  it("returns public fields and scan history to anonymous visitors", async () => {
+    const { rows } = await as(db, null, (tx) => tx.query<{ t: Record<string, unknown> }>("select public.trace_item($1) as t", [TEST_BIN_ID]));
+    const trace = rows[0].t;
+    expect(trace).toMatchObject({ id: TEST_BIN_ID, item_type: "Bin", company: "Demo Pomegranate Farm" });
+    // Harvest Date is public; Weight is not.
+    expect(trace.details).toEqual([{ label: "Harvest Date", value: "2026-10-01" }]);
+    expect(trace.scans).toEqual([{ id: SCAN_ID, scanned_at: expect.any(String) }]);
+    expect(JSON.stringify(trace)).not.toContain(EMPLOYEE_ID);
+  });
+
+  it("returns null for an unknown item", async () => {
+    const { rows } = await as(db, null, (tx) =>
+      tx.query<{ t: unknown }>("select public.trace_item($1) as t", ["00000000-0000-0000-0000-000000000000"])
+    );
+    expect(rows[0].t).toBeNull();
+  });
+});

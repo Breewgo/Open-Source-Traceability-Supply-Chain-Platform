@@ -59,6 +59,20 @@ npm ci
 cp .env.example .env.local   # then paste your Supabase project URL and anon key
 ```
 
+Set up the database once, in the Supabase dashboard:
+
+1. **SQL Editor** → run `traceability-system/supabase/schema.sql`.
+2. **Authentication → Users → Add user** (tick *Auto Confirm User*):
+   `admin@test.com` and `employee@test.com`, with any passwords.
+3. **SQL Editor** → run `traceability-system/supabase/seed.sql` (company, profiles, item types, one test Bin).
+4. Optional: run `supabase/verify_scans.sql` to check the scans table and public trace function (it rolls back).
+
+Print a test QR code for the seeded Bin (`00000000-0000-0000-0000-0000000b1001`):
+
+```bash
+npm run qr -- http://<your-laptop-LAN-IP>:3000   # or your deployed URL; writes qr-<id>.svg
+```
+
 Then:
 
 ```bash
@@ -76,8 +90,35 @@ npm run dev        # http://localhost:3000
 | `npm run build` | Production build |
 | `npm run lint` | ESLint, warnings fail |
 | `npm run typecheck` | Generates Next.js route types, then `tsc --noEmit` |
-| `npm test` | Jest unit, component tests |
+| `npm test` | Jest unit, component and database tests |
 | `npm run test:ci` | Tests with coverage; fails if a new file drops below 70% |
+| `npm run qr -- <app-url>` | Printable QR code for the seeded test Bin |
+
+Database tests run the real `supabase/schema.sql` and `seed.sql` in PGlite (Postgres compiled to
+WebAssembly) with a small shim for Supabase's `auth` schema and roles, so RLS rules are tested in CI
+without Docker or a Supabase project.
+
+## Pages
+
+| Route | Who | What |
+|---|---|---|
+| `/` | everyone | Sends you to login or your role's home |
+| `/login` | everyone | Email/password login; admins go to `/admin`, employees to `/scan` |
+| `/admin` | admin | Management home |
+
+## Security (Row Level Security)
+
+- Users only see rows that belong to their own company.
+- Only admins can create or edit item types and field definitions.
+- Employees can create items. Only the item's creator or an admin can edit it.
+- Scans are append-only: you can record only your own scans of your company's items; nobody can edit or delete them.
+- Anonymous visitors can't read any table. The consumer page calls `trace_item(id)`, which returns only
+  fields marked *public*, the company name and scan times.
+
+## Offline login
+
+The Supabase session is saved in localStorage and the profile (role and company) is cached too.
+After one online login, reopening the app with no signal still signs you in.
 
 ## Structure
 
@@ -85,9 +126,12 @@ npm run dev        # http://localhost:3000
 
 | Folder | What's in it |
 |---|---|
-| `traceability-system/src/app/` | Routes (App Router) |
-| `traceability-system/src/lib/` | Supabase client (no UI) |
-| `traceability-system/__tests__/` | Jest tests; `helpers/` has fakes |
+| `traceability-system/src/app/` | Routes (App Router): `admin/`, `login/` |
+| `traceability-system/src/components/` | Shared UI (`ui.tsx`) and screens |
+| `traceability-system/src/lib/` | Supabase client, session, data helpers (no UI) |
+| `traceability-system/supabase/` | `schema.sql` (tables, RLS, functions), `seed.sql`, `verify_scans.sql` |
+| `traceability-system/scripts/` | Dev tools, e.g. `make-test-qr.mjs` |
+| `traceability-system/__tests__/` | Jest tests; `helpers/` has fakes and the PGlite database |
 | `.github/workflows/` | CI, PR-title check and release automation |
 
 ### Definition of Passing

@@ -1,0 +1,29 @@
+"use client";
+
+import { useEffect, type ReactNode } from "react";
+import { useRouter } from "next/navigation";
+import type { Session, SupabaseClient } from "@supabase/supabase-js";
+import { supabase } from "@/lib/supabase";
+import { homePathFor, useSession, type Profile, type Role } from "@/lib/session";
+
+type Props = {
+  role?: Role;
+  client?: SupabaseClient | null;
+  children: (ctx: { session: Session; profile: Profile }) => ReactNode;
+};
+
+// Sends signed-out users to /login and users with the wrong role to their own home page.
+export default function RequireRole({ role, client = supabase, children }: Props) {
+  const router = useRouter();
+  const { loading, session, profile } = useSession(client);
+  const allowed = Boolean(session && profile && (!role || profile.role === role));
+
+  useEffect(() => {
+    if (loading) return;
+    if (!session || !profile) router.replace("/login");
+    else if (!allowed) router.replace(homePathFor(profile));
+  }, [loading, session, profile, allowed, router]);
+
+  if (!allowed) return <p className="p-6 text-center text-zinc-500">Loading…</p>;
+  return <>{children({ session: session!, profile: profile! })}</>;
+}

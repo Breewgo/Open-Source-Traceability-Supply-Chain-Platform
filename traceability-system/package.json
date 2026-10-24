@@ -12,7 +12,8 @@
     "lint": "eslint --max-warnings 0",
     "typecheck": "next typegen && tsc --noEmit",
     "test": "node --experimental-vm-modules --no-warnings=ExperimentalWarning node_modules/jest/bin/jest.js",
-    "test:ci": "npm test -- --ci --coverage"
+    "test:ci": "npm test -- --ci --coverage",
+    "qr": "node scripts/make-test-qr.mjs"
   },
   "dependencies": {
     "@serwist/turbopack": "^9.5.13",
@@ -23,11 +24,13 @@
     "react-dom": "19.3.0"
   },
   "devDependencies": {
+    "@electric-sql/pglite": "^0.5.11",
     "@tailwindcss/turbopack": "^4",
     "@testing-library/dom": "^10.4.2",
     "@testing-library/react": "^16.3.3",
     "@types/jest": "^30.0.0",
     "@types/node": "^20",
+    "@types/qrcode": "^1.5.6",
     "@types/react": "^19",
     "@types/react-dom": "^19",
     "babel-plugin-react-compiler": "1.0.0",
@@ -35,6 +38,7 @@
     "eslint-config-next": "^16.4.2",
     "jest": "^30.5.2",
     "jest-environment-jsdom": "^30.5.2",
+    "qrcode": "^1.5.4",
     "tailwindcss": "^4",
     "typescript": "^5"
   }
