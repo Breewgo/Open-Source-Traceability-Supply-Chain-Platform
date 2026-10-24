@@ -16,6 +16,9 @@ const config = {
   coverageThreshold: Object.fromEntries(
     [
       "./src/lib/supabase.ts",
+      "./src/lib/session.ts",
+      "./src/components/LoginScreen.tsx",
+      "./src/components/RequireRole.tsx",
     ].map((file) => [file, { lines: 70, statements: 70 }])
   ),
 };
