@@ -6,7 +6,6 @@ A web application that provides complete traceability from raw resources to the 
 
 </div>
 
-
 ## Overview
 
 Many farm companies utilize spreadsheets, clipboards, and other crude ways to manage their production cycle. As you scale up production managing raw resources, intermediary products, and final products can prove to be a nightmare. Manual entries can be prone to human error and other small issues that employees may waste a great deal of time fixing.
@@ -41,7 +40,8 @@ The goal of this traceability system is to develop a web application that farm c
 ### Software Stack / Technologies Used
 
 - Language: JavaScript/TypeScript
-- Framework: React, Next.js
+- Framework: React 19, Next.js 16 (App Router), TypeScript
+- Styling: Tailwind CSS 4
 - Database: PostgreSQL (vis Supabase)
 - Backend/Authentication: Supabase
 - Local Storage: IndexedDB
@@ -49,46 +49,55 @@ The goal of this traceability system is to develop a web application that farm c
 
 ## Quickstart
 
-To be determined at this point in time.
-
-### Instructions
-
-First, run the development server:
+Prerequisites: Node 22+ and, from Sprint 1's backend PR on, a free Supabase project.
+The app lives in `traceability-system/`; run every `npm` command from there.
 
 ```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
+git clone https://github.com/cse120-ucm/F26-CSE-407.git
+cd F26-CSE-407/traceability-system
+npm ci
+cp .env.example .env.local   # then paste your Supabase project URL and anon key
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+Then:
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+```bash
+npm run dev        # http://localhost:3000
+```
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+`NEXT_PUBLIC_*` values are built into the browser code, so set them before `npm run build`
+(on Vercel: Project → Settings → Environment Variables).
 
+### Scripts
 
-Create an initial branch (e.g., `setup`), never commit directly to `main` (unless instructed). 
-Open an Issue for each lab / feature before starting work.
-Use Pull Requests to merge changes (each PR should reference at least one Issue).
+| Command | What it does |
+|---|---|
+| `npm run dev` | Dev server on port 3000 |
+| `npm run build` | Production build |
+| `npm run lint` | ESLint, warnings fail |
+| `npm run typecheck` | Generates Next.js route types, then `tsc --noEmit` |
+| `npm test` | Jest unit, component tests |
+| `npm run test:ci` | Tests with coverage; fails if a new file drops below 70% |
 
 ## Structure
 
 ### Repository Layout
-> Layout not yet confirmed; will be updated as the project develops.
+
+| Folder | What's in it |
+|---|---|
+| `traceability-system/src/app/` | Routes (App Router) |
+| `traceability-system/src/lib/` | Supabase client (no UI) |
+| `traceability-system/__tests__/` | Jest tests; `helpers/` has fakes |
+| `.github/workflows/` | CI, PR-title check and release automation |
 
 ### Definition of Passing
 A pull request is ready to merge when:
-- It references at least one open Issue
-- `npm run lint` passes with no errors
+- It links and closes at least one Sprint issue (`Closes #<n>` in the description)
+- `npm run lint` and `npm run typecheck` pass with no errors
 - `npm run build` completes successfully
 - All tests pass (`npm test`)
-- New features include tests, keeping coverage at or above 70%
-- At least one teammate has reviewed and approved it
+- New features include tests, keeping coverage at or above 70% (enforced per file in `jest.config.mjs`)
+- At least two teammates have reviewed and approved it
 - No secrets or credentials are committed
 
 ## Coding & Collaboration Conventions
@@ -110,3 +119,23 @@ A pull request is ready to merge when:
 - Separate database logic from UI components.
 - Handle loading, errors, and offline states.
 - Never commit API secrets or sensitive credentials.
+
+### Pull requests, CI and releases
+
+- Branch from `main`, open a PR, get **two approving reviews**, then **squash-merge**.
+- PR titles must be [Conventional Commits](https://www.conventionalcommits.org/) (`feat(scan): ...`, `fix: ...`, `ci: ...`).
+  The squash commit uses the PR title, and release-please reads it.
+- Every feature PR adds or updates tests.
+
+GitHub Actions, all on runner `arc-runner-cse120`:
+
+- **CI** (`ci.yml`): lint + type check, Jest with the 70% coverage gate, `next build`, and a gitleaks scan of the full git history.
+- **PR title** (`pr-title.yml`): rejects non-Conventional-Commit titles.
+- **Release** (`release.yml`): release-please keeps a release PR open on `main`; merging it bumps
+  `traceability-system/package.json`, writes `CHANGELOG.md`, tags `vX.Y.Z` and publishes a GitHub Release.
+
+One-time repo settings: *Settings → Actions → General → Workflow permissions*: **Read and write**, and tick
+**Allow GitHub Actions to create and approve pull requests**. *Settings → General → Pull Requests*: allow
+**squash merging**. If branch protection requires status checks, add a fine-grained PAT
+(contents + pull requests: read/write) as the `RELEASE_PLEASE_TOKEN` secret so the release PR gets CI runs.
+The build downloads the Geist font from Google Fonts, so the runner needs internet access.
