@@ -41,14 +41,6 @@ function DB() {
     return dbPromise
 }
 
-// to use:
-// addTrace({
-//      id: 'traceID',
-//      productId: 'productID',
-//      timestamp: new Date().toISOString()
-//      + more if needed
-//})
-
 // saves a trace to the database
 export async function addTrace(trace) {
     const database = await DB();
@@ -69,7 +61,7 @@ export async function addTrace(trace) {
         };
 
         transaction.oncomplete = () => {
-            r;esolve(key);
+            resolve(key);
         }
 
         request.onerror = () => {
