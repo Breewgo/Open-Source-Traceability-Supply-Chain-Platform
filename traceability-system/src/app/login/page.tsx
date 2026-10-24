@@ -13,8 +13,8 @@ export default function LoginPage() {
 
         const formData = new FormData(event.currentTarget);
 
-        const username = formData.get("username");
-        const password = formData.get("password");
+        // const username = formData.get("username");
+        // const password = formData.get("password");
 
         // TODO: Authenticate with your backend using these values.
         // Only redirect after the backend confirms login succeeded.
