@@ -30,6 +30,7 @@
     "@types/node": "^20",
     "@types/react": "^19",
     "@types/react-dom": "^19",
+    "@types/ungap__structured-clone": "^1.2.0",
     "@ungap/structured-clone": "^1.4.0",
     "babel-plugin-react-compiler": "1.0.0",
     "eslint": "^9",

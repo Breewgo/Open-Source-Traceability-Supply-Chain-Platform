@@ -2,10 +2,16 @@
  * @jest-environment jsdom
  */
 
-import structuredClone from '@ungap/structured-clone';
+import structuredClonePolyfill from '@ungap/structured-clone';
 
-if (typeof globalThis.structuredClone === 'undefined') {
-  globalThis.structuredClone = structuredClone;
+if (typeof globalThis.structuredClone !== 'function') {
+  globalThis.structuredClone = <T>(
+    value: T,
+    options?: StructuredSerializeOptions
+  ): T => {
+    void options;
+    return structuredClonePolyfill(value);
+  };
 }
 
 import 'fake-indexeddb/auto';
