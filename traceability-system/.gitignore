@@ -39,3 +39,12 @@ yarn-error.log*
 # typescript
 *.tsbuildinfo
 next-env.d.ts
+
+# keep the env template in git
+!.env.example
+
+# generated test QR codes
+qr-*.svg
+
+# SWC compiler cache
+.swc/

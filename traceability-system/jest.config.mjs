@@ -1,0 +1,26 @@
+import nextJest from "next/jest.js";
+
+// next/jest compiles TypeScript/TSX with Next's SWC and loads .env files like the app does.
+const createJestConfig = nextJest({ dir: "./" });
+
+/** @type {import('jest').Config} */
+const config = {
+  // Unit tests run in Node. Component tests opt into a browser-like DOM with a
+  // `@jest-environment jsdom` docblock at the top of the file.
+  testEnvironment: "node",
+  testMatch: ["<rootDir>/__tests__/**/*.test.{ts,tsx}"],
+  moduleNameMapper: { "^@/(.*)$": "<rootDir>/src/$1" },
+  collectCoverageFrom: ["src/**/*.{ts,tsx}", "!src/**/*.d.ts"],
+  // README "Definition of Passing": new code keeps at least 70% coverage.
+  // Add each new file here.
+  coverageThreshold: Object.fromEntries(
+    [
+      "./src/lib/supabase.ts",
+      "./src/lib/session.ts",
+      "./src/components/LoginScreen.tsx",
+      "./src/components/RequireRole.tsx",
+    ].map((file) => [file, { lines: 70, statements: 70 }])
+  ),
+};
+
+export default createJestConfig(config);

@@ -1,0 +1,25 @@
+name: Release
+
+# On every merge to main, release-please opens or updates a "chore(main): release x.y.z"
+# PR that bumps the version (traceability-system/package.json) and writes CHANGELOG.md.
+# Merging that PR creates the vX.Y.Z tag and the GitHub Release.
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: write
+  pull-requests: write
+  issues: write # to create the "autorelease" labels
+
+jobs:
+  release-please:
+    runs-on: arc-runner-cse120
+    steps:
+      - uses: googleapis/release-please-action@v5
+        with:
+          # PRs opened with the default GITHUB_TOKEN don't trigger CI. If main requires
+          # status checks, add a fine-grained PAT as the RELEASE_PLEASE_TOKEN secret.
+          token: ${{ secrets.RELEASE_PLEASE_TOKEN || secrets.GITHUB_TOKEN }}
+          config-file: release-please-config.json
+          manifest-file: .release-please-manifest.json
