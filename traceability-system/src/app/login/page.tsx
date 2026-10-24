@@ -11,7 +11,7 @@ export default function LoginPage() {
     function handleSubmit(event: SubmitEvent<HTMLFormElement>) {
         event.preventDefault(); // Stops the default page reload/submission
 
-        const formData = new FormData(event.currentTarget);
+        // const formData = new FormData(event.currentTarget);
 
         // const username = formData.get("username");
         // const password = formData.get("password");

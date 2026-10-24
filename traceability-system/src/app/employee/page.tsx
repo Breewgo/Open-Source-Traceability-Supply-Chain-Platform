@@ -89,10 +89,10 @@ export default function EmployeePage() {
             <nav
                 aria-label="Employee Navigation"
                 /* pb-[] is to keep navigation buttons away from the phone's button home indicator, like prevent the button being outside in a unsafe area.*/
-                className="
+                className={`
                     shrink-0 bg-primary px-4 pt-2
                     pb-[max(0.5rem,env(safe-area-inset-bottom))]
-                "
+                    `}
             >
                 <div className="flex gap-2">
                     {tabs.map((item) => {
