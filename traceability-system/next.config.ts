@@ -5,14 +5,44 @@ const nextConfig: NextConfig = {
   cacheComponents: true,
   partialPrefetching: true,
   reactCompiler: true,
-  turbopack: {
-    rules: {
-      "*.css": {
-        loaders: ["@tailwindcss/turbopack"],
-        as: "*.css",
-      },
+    compiler: {
+        define: {
+            __DEV__: false,
+            "process.env.EXPO_OS": "web",
+        },
     },
-  },
+    transpilePackages: [
+        "expo",
+        "expo-camera",
+        "expo-modules-core",
+        "react-native",
+        "react-native-web",
+    ],
+  allowedDevOrigins: ["192.168.1.118", "localhost"],
+    turbopack: {
+        resolveAlias: {
+            "react-native": "react-native-web",
+        },
+        rules: {
+            "*.css": {
+                loaders: ["@tailwindcss/turbopack"],
+                as: "*.css",
+            },
+        },
+        resolveExtensions: [
+            ".web.tsx",
+            ".web.ts",
+            ".web.jsx",
+            ".web.js",
+            ".tsx",
+            ".ts",
+            ".jsx",
+            ".js",
+            ".mjs",
+            ".json",
+            ".node",
+        ],
+    },
 };
 
 export default nextConfig;
