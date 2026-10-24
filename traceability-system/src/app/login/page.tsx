@@ -1,7 +1,28 @@
+"use client";
+
+import type { SubmitEvent } from "react";
+import { useRouter } from "next/navigation";
 import Button from "../../components/ButtonMobile";
 import Card from "../../components/MobileCard";
 
 export default function LoginPage() {
+    const router = useRouter();
+
+    function handleSubmit(event: SubmitEvent<HTMLFormElement>) {
+        event.preventDefault(); // Stops the default page reload/submission
+
+        const formData = new FormData(event.currentTarget);
+
+        const username = formData.get("username");
+        const password = formData.get("password");
+
+        // TODO: Authenticate with your backend using these values.
+        // Only redirect after the backend confirms login succeeded.
+
+        // For testing navigation only:
+        router.replace("/employee");
+    }
+
     return (
         <main className="flex flex-col bg-primary min-h-screen px-5">
             <div className="flex flex-1 items-center justify-center py-8 lg:py-64">
@@ -9,7 +30,7 @@ export default function LoginPage() {
                     <h1 className="text-tertiary text-4xl font-bold">
                         Langers
                     </h1>
-                    <form>
+                    <form onSubmit={handleSubmit}>
                         <Card>
                             <div className="flex flex-col gap-1">
                                 <h2 className="text-gray-900 text-xl font-bold">
@@ -67,9 +88,7 @@ export default function LoginPage() {
                                 />
                             </div>
 
-                            <Button>
-                                Login
-                            </Button>
+                            <Button type="submit">Login</Button>
                         </Card>
                     </form>
                     <footer className="text-center text-tertiary text-sm">
