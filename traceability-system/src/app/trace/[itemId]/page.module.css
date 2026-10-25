@@ -1,7 +1,12 @@
 @reference "../../globals.css";
 
+:root{
+  --green: #143f33;
+  --red: #b81e13;
+}
+
 .page {
-  max-width: none;
+  max-width: 430px;
   min-height: 100vh;
   background: #d9d9d9;
   color: #14182b
@@ -10,7 +15,7 @@
 /*heading bar, proper terminology is supposedly hero hence the comment */
 .hero {
   padding: 48px 24px 24px;
-  background: #143f33;
+  background: var(--green);
   color: var(--background); 
 }
 
@@ -62,7 +67,7 @@
 .stop{
   display: flex;
   align-items: center;
-  gap 16px;
+  gap: 16px;
   padding: 16px;
   border-bottom: 1px solid #e5e7eb;
 }
@@ -72,3 +77,26 @@
 }
 
 /* if we want to remove either map or stops if we wanted, for now both are listed */
+
+.icon{
+  width: 48px;
+  height: 48px;
+  border-radius: 50%;
+  background: var(--green);
+}
+
+.report{
+  width: 100%;
+  padding: 16px;
+  border: 1px solid var(--red);
+  border-radius: 12px;
+  background: var(--background);
+  color: var(--red);
+  font-weight: 600; 
+}
+
+.footer{
+  padding: 32px 24px;
+  text-align: center;
+  color: #6b7280;
+}
