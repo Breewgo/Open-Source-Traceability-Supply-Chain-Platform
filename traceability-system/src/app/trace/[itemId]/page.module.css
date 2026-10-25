@@ -34,3 +34,41 @@
   border-radius: 12px;
   background: rgba(255, 255, 255, 0.1);
 }
+
+/* end of hero, again see screen 11 */
+
+/* start of journey page */
+
+.body{
+  padding: 24px;
+}
+
+.map {
+  height: 320px;
+  margin: 16px 0;
+  border-radius: 16px;
+  overflow: hidden;
+}
+
+.stopDisplay{
+  margin: 16px 0;
+  padding: 0;
+  list-style: none;
+  border-radius: 16px;
+  background: var(--background);
+  overflow: hidden;
+}
+
+.stop{
+  display: flex;
+  align-items: center;
+  gap 16px;
+  padding: 16px;
+  border-bottom: 1px solid #e5e7eb;
+}
+
+.stop:last-child{
+  border-bottom: none;
+}
+
+/* if we want to remove either map or stops if we wanted, for now both are listed */
