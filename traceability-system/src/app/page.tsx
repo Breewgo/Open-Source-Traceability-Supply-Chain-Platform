@@ -6,6 +6,7 @@ import { isConfigured } from "@/lib/supabase";
 import { homePathFor, useSession } from "@/lib/session";
 
 // Entry point: send the user to login or to their role's home page.
+// TODO: We should redirect to login page, for now I will asume this is okay.
 export default function Home() {
   const router = useRouter();
   const { loading, session, profile } = useSession();
