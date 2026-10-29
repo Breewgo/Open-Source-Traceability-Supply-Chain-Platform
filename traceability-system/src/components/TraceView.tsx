@@ -1,5 +1,7 @@
 import { Card, Muted } from "@/components/ui";
 import type { Trace } from "@/lib/trace";
+import TraceMap from "@/components/TraceMap";
+import type { TraceMapStop } from "@/lib/traceMap";
 
 // Consumer Web Application: what someone sees after scanning a product's QR code.
 // Everything comes from trace_item(), which only returns fields marked public.
@@ -30,7 +32,14 @@ export function journeyOf(trace: Trace): Stop[] {
   ];
 }
 
-export default function TraceView({ trace }: { trace: Trace }) {
+export default function TraceView({
+  trace,
+  mapStops = [],
+}: {
+  trace: Trace;
+  mapStops?: TraceMapStop[];
+}) {
+  
   const stops = journeyOf(trace);
   const facts = trace.details.slice(0, 3);
 
@@ -59,6 +68,12 @@ export default function TraceView({ trace }: { trace: Trace }) {
           </div>
         )}
       </header>
+
+      <section className="px-6 pt-6">
+        <h2 className="text-2xl font-bold">Traceability map</h2>
+        <Muted className="mb-4">Follow this item’s recorded locations along its journey.</Muted>
+        <TraceMap stops={mapStops} />
+      </section>
 
       <section className="px-6 py-6">
         <h2 className="text-2xl font-bold">Its journey to you</h2>
