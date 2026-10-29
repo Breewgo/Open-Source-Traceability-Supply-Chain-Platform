@@ -12,12 +12,19 @@ const TRACE_PATH = new RegExp(`/trace/(${UUID})/?$`, "i");
 export function parseItemId(text: unknown): string | null {
   const s = String(text ?? "").trim();
   if (BARE_ID.test(s)) return s.toLowerCase();
-  let path: string;
-  try {
-    path = new URL(s).pathname;
-  } catch {
-    return null;
-  }
-  const m = path.match(TRACE_PATH);
+  const m = pathOf(s)?.match(TRACE_PATH);
   return m ? m[1].toLowerCase() : null;
+}
+
+// The URL's path, ignoring any ?query or #hash. Some scanner apps drop the
+// "https://", so "fruit.example.com/trace/<id>" is read as a URL too.
+function pathOf(s: string): string | null {
+  for (const candidate of [s, `https://${s}`]) {
+    try {
+      return new URL(candidate).pathname;
+    } catch {
+      // not a URL; try the next form
+    }
+  }
+  return null;
 }

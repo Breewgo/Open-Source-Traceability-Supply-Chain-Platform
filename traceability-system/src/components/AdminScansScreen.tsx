@@ -1,11 +1,12 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import Link from "next/link";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { Button, Card, ErrorText, Muted, Screen } from "@/components/ui";
 import { traceUrl } from "@/lib/items";
+import { printLabel } from "@/lib/printLabel";
 import { qrSvgDataUrl } from "@/lib/qrImage";
 import { fetchRecentScans, subscribeToScans, type RecentScan } from "@/lib/recentScans";
 
@@ -23,6 +24,7 @@ export default function AdminScansScreen({
 }) {
   const [scans, setScans] = useState<RecentScan[] | null>(null);
   const [label, setLabel] = useState<Label | null>(null);
+  const sheet = useRef<HTMLElement>(null);
   const [error, setError] = useState("");
   const [live, setLive] = useState(false);
 
@@ -47,16 +49,15 @@ export default function AdminScansScreen({
   }, [client, load]);
 
   // Prints the scanned item's QR label: put it on the (print-only) sheet, open the
-  // print dialog, then clear it. The code opens the item's consumer page.
+  // print dialog, and clear it once printing is over. The code opens the item's consumer page.
   async function printQr(s: RecentScan) {
     try {
       const qr = await qrSvgDataUrl(traceUrl(origin ?? window.location.origin, s.itemId));
       flushSync(() => setLabel({ itemId: s.itemId, itemType: s.itemType, qr }));
-      window.print();
+      await printLabel(sheet.current, () => setLabel(null));
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
-    } finally {
       setLabel(null);
+      setError(e instanceof Error ? e.message : String(e));
     }
   }
 
@@ -112,6 +113,7 @@ export default function AdminScansScreen({
 
       {/* Only shown when printing. */}
       <section
+        ref={sheet}
         aria-label="Label to print"
         className="hidden print:flex print:flex-col print:items-center print:gap-1 print:p-4 print:text-black"
       >

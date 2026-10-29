@@ -70,7 +70,10 @@ it("prints the QR code of a scanned item", async () => {
   expect(printed!.src).toMatch(/^data:image\/svg\+xml/);
   expect(printed!.text).toContain("Bin 0b1001");
   expect(printed!.text).toContain("00000000-0000-0000-0000-0000000b1001");
-  // Cleared again once the print dialog closes.
+  // Some mobile browsers return from print() before printing, so the label
+  // stays until the browser says printing is over.
+  expect(screen.getByRole("region", { name: "Label to print" }).textContent).toContain("Bin 0b1001");
+  await act(async () => window.dispatchEvent(new Event("afterprint")));
   expect(screen.getByRole("region", { name: "Label to print" }).textContent).toBe("");
   print.mockRestore();
 });
@@ -83,5 +86,6 @@ it("shows an error if printing fails", async () => {
   const button = await screen.findByRole("button", { name: /Print QR code/ });
   await act(async () => fireEvent.click(button));
   expect(screen.getByText("Printing is blocked")).toBeTruthy();
+  expect(screen.getByRole("region", { name: "Label to print" }).textContent).toBe("");
   print.mockRestore();
 });

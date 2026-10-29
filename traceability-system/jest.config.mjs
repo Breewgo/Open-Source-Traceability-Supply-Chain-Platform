@@ -31,6 +31,7 @@ const config = {
       "./src/app/employee/SettingsView.tsx",
       "./src/app/employee/page.tsx",
       "./src/components/AdminScansScreen.tsx",
+      "./src/lib/printLabel.ts",
       "./src/components/TraceView.tsx",
       "./src/lib/items.ts",
       "./src/lib/qrImage.ts",
