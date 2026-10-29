@@ -49,25 +49,44 @@ export function newScan({
 const isScan = (t: unknown): t is QueuedScan =>
   typeof t === "object" && t !== null && "item_id" in t && "scanned_at" in t;
 
-// The app's queue, on top of lib/database.js.
-export const scanQueue: ScanQueue = {
-  async enqueue(scan) {
-    await addTrace(scan);
-    return scan;
-  },
-  // Oldest scan first, so they reach the server in the order they happened.
-  async list() {
-    const all = ((await listTraces()) as unknown[]).filter(isScan);
-    return all.sort((a, b) => a.scanned_at.localeCompare(b.scanned_at));
-  },
-  async count() {
-    return (await this.list()).length;
-  },
-  async remove(id) {
-    await removeTrace(id);
-  },
-  async recordFailure(id, message) {
-    const scan = (await getTrace(id)) as QueuedScan | undefined;
-    if (scan) await updateTrace({ ...scan, attempts: scan.attempts + 1, last_error: message });
-  },
-};
+const isDuplicate = (e: unknown) => (e as { name?: string } | null)?.name === "ConstraintError";
+
+// The queue on top of lib/database.js. With a userId it only shows that user's
+// scans, so whoever signs in next on a shared phone can't see or send the last
+// person's scans; theirs stay on the device and sync when they sign in again.
+function createScanQueue(userId?: string): ScanQueue {
+  return {
+    // Saving the same scan again (a retried Proceed) keeps the one already saved.
+    async enqueue(scan) {
+      try {
+        await addTrace(scan);
+        return scan;
+      } catch (e) {
+        if (!isDuplicate(e)) throw e;
+        return ((await getTrace(scan.id)) as QueuedScan | undefined) ?? scan;
+      }
+    },
+    // Oldest scan first, so they reach the server in the order they happened.
+    async list() {
+      const all = ((await listTraces()) as unknown[]).filter(isScan);
+      const mine = userId ? all.filter((s) => s.scanned_by === userId) : all;
+      return mine.sort((a, b) => a.scanned_at.localeCompare(b.scanned_at));
+    },
+    async count() {
+      return (await this.list()).length;
+    },
+    async remove(id) {
+      await removeTrace(id);
+    },
+    async recordFailure(id, message) {
+      const scan = (await getTrace(id)) as QueuedScan | undefined;
+      if (scan) await updateTrace({ ...scan, attempts: scan.attempts + 1, last_error: message });
+    },
+  };
+}
+
+// Every scan on the device, whoever made it.
+export const scanQueue: ScanQueue = createScanQueue();
+
+// Only the signed-in user's scans. The employee app uses this one.
+export const scanQueueFor = (userId: string): ScanQueue => createScanQueue(userId);

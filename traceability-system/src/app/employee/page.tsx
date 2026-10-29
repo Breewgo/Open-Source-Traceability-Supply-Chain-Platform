@@ -1,9 +1,10 @@
 "use client";
 
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import RequireRole from "@/components/RequireRole";
 import { signOut, type Profile } from "@/lib/session";
+import { scanQueueFor } from "@/lib/scanQueue";
 import { useOnline, useScanSync } from "@/lib/useScanSync";
 import HistoryView from "./HistoryView";
 import QRView from "./QRView";
@@ -72,7 +73,8 @@ function EmployeeApp({ userId, profile }: { userId: string; profile: Profile }) 
     const router = useRouter();
     const [tab, setTab] = useState<Tab>("qr");
     // One sync loop for the whole app; every tab reads the same queue state.
-    const sync = useScanSync();
+    const queue = useMemo(() => scanQueueFor(userId), [userId]);
+    const sync = useScanSync({ queue });
     const online = useOnline();
     const initials = initialsOf(profile.full_name);
 
@@ -114,6 +116,7 @@ function EmployeeApp({ userId, profile }: { userId: string; profile: Profile }) 
                         pendingCount={sync.pending.length}
                         online={online}
                         onQueued={sync.syncNow}
+                        queue={queue}
                     />
                 )}
                 {tab === "settings" && (

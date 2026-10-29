@@ -3,7 +3,7 @@ import Link from "next/link";
 import { useCallback, useState } from "react";
 import Button from '../../components/ButtonMobile';
 import { parseItemId } from "@/lib/qr";
-import { newScan, scanQueue, type ScanQueue } from "@/lib/scanQueue";
+import { newScan, scanQueue, type QueuedScan, type ScanQueue } from "@/lib/scanQueue";
 
 const ExpoQRScanner = dynamic(
     () => import("../../components/ExpoQRScanner"),
@@ -22,7 +22,9 @@ type QRViewProps = {
 const shortId = (id: string) => id.slice(-6);
 
 export default function QRViewPage({ userId, companyId, pendingCount, online, onQueued, queue = scanQueue }: QRViewProps) {
-    const [scannedBins, setScannedBins] = useState<string[]>([]);
+    // One scan per bin, made the moment its code is read: that's the scan's id and
+    // its scanned_at time, however long it takes to press Proceed.
+    const [scannedBins, setScannedBins] = useState<QueuedScan[]>([]);
     const [lastScannedBin, setLastScannedBin] = useState<string | null>(null);
     const [scanError, setScanError] = useState("");
     const [manualOpen, setManualOpen] = useState(false);
@@ -41,33 +43,38 @@ export default function QRViewPage({ userId, companyId, pendingCount, online, on
         setNotice("");
         setLastScannedBin(binId);
         setScannedBins((current) =>
-            current.includes(binId)
+            current.some((scan) => scan.item_id === binId)
                 ? current
-                : [...current, binId],
+                : [...current, newScan({ itemId: binId, userId, companyId })],
         );
         return true;
-    }, []);
+    }, [userId, companyId]);
 
     function handleManualAdd() {
         if (addBin(manualCode)) setManualCode("");
     }
 
-    // Proceed: every scanned bin is saved on the device first, then synced.
+    // Proceed: every scanned bin is saved on the device first, then synced. Only the
+    // bins that were saved leave the list, so a bin scanned while saving stays, and
+    // pressing Proceed again after an error saves the rest with the same scan ids.
     async function handleProceed() {
-        if (scannedBins.length === 0) return;
+        const toSave = scannedBins;
+        if (toSave.length === 0) return;
         setSaving(true);
+        const saved = new Set<string>();
         try {
-            for (const binId of scannedBins) {
-                await queue.enqueue(newScan({ itemId: binId, userId, companyId }));
+            for (const scan of toSave) {
+                await queue.enqueue(scan);
+                saved.add(scan.id);
             }
-            const n = scannedBins.length;
+            const n = saved.size;
             setNotice(`${n} ${n === 1 ? "scan" : "scans"} saved on this device.`);
-            setScannedBins([]);
-            setLastScannedBin(null);
             onQueued();
         } catch (e) {
             setScanError(`Couldn't save on this device: ${e instanceof Error ? e.message : String(e)}`);
         } finally {
+            setScannedBins((current) => current.filter((scan) => !saved.has(scan.id)));
+            setLastScannedBin((last) => (toSave.some((scan) => scan.item_id === last && saved.has(scan.id)) ? null : last));
             setSaving(false);
         }
     }
@@ -131,9 +138,9 @@ export default function QRViewPage({ userId, companyId, pendingCount, online, on
 
             {scannedBins.length > 0 && (
                 <ul aria-label="Scanned bins" className="flex flex-wrap justify-center gap-2">
-                    {scannedBins.map((id) => (
+                    {scannedBins.map(({ id, item_id }) => (
                         <li key={id} className="rounded-full bg-tertiary px-3 py-1 text-xs font-semibold text-gray-700 outline-1 outline-gray-300">
-                            Bin {shortId(id)}
+                            Bin {shortId(item_id)}
                         </li>
                     ))}
                 </ul>
