@@ -1,0 +1,48 @@
+/**
+ * @jest-environment jsdom
+ */
+import { render, screen } from "@testing-library/react";
+import TraceView, { journeyOf } from "@/components/TraceView";
+import type { Trace } from "@/lib/trace";
+
+const trace: Trace = {
+  id: "00000000-0000-0000-0000-0000000b1001",
+  item_type: "Bin",
+  company: "Demo Pomegranate Farm",
+  created_at: "2026-10-01T16:00:00Z",
+  details: [{ label: "Harvest Date", value: "2026-10-01" }],
+  scans: [
+    { id: "s2", scanned_at: "2026-10-22T21:00:00Z" },
+    { id: "s1", scanned_at: "2026-10-22T20:00:00Z" },
+  ],
+};
+
+it("shows the real item, its public details and where it came from", () => {
+  render(<TraceView trace={trace} />);
+  expect(screen.getByRole("heading", { name: "Bin" })).toBeTruthy();
+  expect(screen.getByText("#0B1001 · From Demo Pomegranate Farm")).toBeTruthy();
+  expect(screen.getByText("Harvest Date")).toBeTruthy();
+  expect(screen.getByText("2026-10-01")).toBeTruthy();
+});
+
+it("lists the journey oldest first: registered, then each scan", () => {
+  render(<TraceView trace={trace} />);
+  const stops = screen.getAllByRole("listitem").map((li) => li.textContent);
+  expect(stops).toEqual([
+    "Registered by Demo Pomegranate FarmBinOct 1",
+    "Scanned in the fieldOct 22, 1:00 PM PTOct 22",
+    "Scanned againOct 22, 2:00 PM PTOct 22",
+  ]);
+});
+
+it("says so when there are no scans yet", () => {
+  render(<TraceView trace={{ ...trace, scans: [] }} />);
+  expect(screen.getByText("No scans recorded yet.")).toBeTruthy();
+  expect(journeyOf({ ...trace, scans: [] })).toHaveLength(1);
+});
+
+it("doesn't contain the old hard-coded product", () => {
+  render(<TraceView trace={trace} />);
+  expect(screen.queryByText("Pomegranate Concentrate")).toBeNull();
+  expect(screen.queryByText(/HV-0412/)).toBeNull();
+});
