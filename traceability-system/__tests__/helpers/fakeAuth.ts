@@ -12,6 +12,9 @@ export function fakeAuthClient({
   const state = { session, profile, signInCalls: [] as unknown[], signedOut: false };
   const client = {
     auth: {
+      async getSession() {
+        return { data: { session: state.session }, error: null };
+      },
       onAuthStateChange(cb: Listener) {
         listeners.push(cb);
         cb("INITIAL_SESSION", state.session);

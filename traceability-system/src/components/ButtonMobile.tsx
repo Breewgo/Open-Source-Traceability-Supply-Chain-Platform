@@ -1,17 +1,18 @@
-import type {ReactNode} from "react";
+import type { ButtonHTMLAttributes, ReactNode } from "react";
 
-type MobileButtonProps = {
+type MobileButtonProps = Omit<ButtonHTMLAttributes<HTMLButtonElement>, "className"> & {
     children: ReactNode,
     size?: "sm" | "md" | "lg",
-    type?: "button" | "submit" | "reset",
     variant?: "primary" | "secondary",
 }
 
+// Other button props (onClick, disabled, aria-*) are passed straight through.
 export default function MobileButton({
                                          children,
                                          size = "md",
                                          type = "button",
                                          variant = "primary",
+                                         ...rest
                                      }: MobileButtonProps) {
     const sizeClasses = {
         sm: "px-3 py-2 text-sm",
@@ -29,6 +30,7 @@ export default function MobileButton({
     return (
         <button
             type={type}
+            {...rest}
             className={`
             self-stretch rounded-lg
             inline-flex justify-center items-center gap-2
@@ -37,6 +39,7 @@ export default function MobileButton({
             cursor-pointer transition duration-150
             hover:brightness-110
             active:brightness-90 active:scale-95
+            disabled:cursor-not-allowed disabled:opacity-60
             
             `}
         >

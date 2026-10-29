@@ -70,7 +70,7 @@ export function useSession(client: SupabaseClient | null = supabase): SessionSta
 }
 
 export function homePathFor(profile: Pick<Profile, "role"> | null) {
-  return profile?.role === "admin" ? "/admin" : "/scan";
+  return profile?.role === "admin" ? "/admin" : "/employee";
 }
 
 export async function signOut(client: SupabaseClient | null = supabase) {

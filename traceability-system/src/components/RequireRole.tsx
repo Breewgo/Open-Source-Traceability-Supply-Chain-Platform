@@ -20,9 +20,20 @@ export default function RequireRole({ role, client = supabase, children }: Props
 
   useEffect(() => {
     if (loading) return;
-    if (!session || !profile) router.replace("/login");
-    else if (!allowed) router.replace(homePathFor(profile));
-  }, [loading, session, profile, allowed, router]);
+    if (session && !profile) router.replace("/login"); // signed in but no profile: login explains
+    else if (session && profile && !allowed) router.replace(homePathFor(profile));
+    else if (!session) {
+      // Next keeps visited pages alive in the background, so this state can be from before
+      // the user logged in. Check the saved session before sending them to /login.
+      let cancelled = false;
+      (client ? client.auth.getSession() : Promise.resolve({ data: { session: null } })).then(({ data }) => {
+        if (!cancelled && !data.session) router.replace("/login");
+      });
+      return () => {
+        cancelled = true;
+      };
+    }
+  }, [loading, session, profile, allowed, router, client]);
 
   if (!allowed) return <p className="p-6 text-center text-zinc-500">Loading…</p>;
   return <>{children({ session: session!, profile: profile! })}</>;
