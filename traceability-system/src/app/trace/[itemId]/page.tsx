@@ -3,6 +3,7 @@ import { notFound } from "next/navigation";
 import TraceView from "@/components/TraceView";
 import { Muted } from "@/components/ui";
 import { loadTrace } from "@/lib/trace";
+import { getTraceMapStops } from "@/lib/traceMap";
 
 // Consumer Web Application: public, no login. The QR code on a bin opens this page.
 export default function TracePage({ params }: PageProps<"/trace/[itemId]">) {
@@ -19,7 +20,8 @@ async function ItemTrace({ params }: { params: PageProps<"/trace/[itemId]">["par
   const result = await loadTrace(itemId);
   if ("notFound" in result) notFound();
   if ("error" in result) return <Message text={result.error} />;
-  return <TraceView trace={result.trace} />;
+  const mapStops = await getTraceMapStops(itemId);
+  return <TraceView trace={result.trace} mapStops={mapStops} />;
 }
 
 function Message({ text }: { text: string }) {

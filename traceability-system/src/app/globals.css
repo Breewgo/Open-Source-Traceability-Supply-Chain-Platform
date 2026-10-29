@@ -1,4 +1,5 @@
 @import "tailwindcss";
+@import "leaflet/dist/leaflet.css";
 
 @theme {
     /* These are the main two colors we are using for the project. The other colors are TailwindCSS colors mainly using bg-gray-###*/
