@@ -1,6 +1,7 @@
 /**
  * @jest-environment jsdom
  */
+import "../helpers/jsdomGlobals";
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import AdminScansScreen from "@/components/AdminScansScreen";
 import { fakeScansClient, scanRow } from "../helpers/fakeScansClient";
@@ -52,4 +53,35 @@ it("leaves the Realtime channel when the page closes", async () => {
   await screen.findByText("No scans yet.");
   unmount();
   expect(client.fake.removed).toEqual(client.fake.channels);
+});
+
+it("prints the QR code of a scanned item", async () => {
+  const client = fakeScansClient({ rows: [scanRow("s1")] });
+  let printed: { src: string; text: string } | null = null;
+  const print = jest.spyOn(window, "print").mockImplementation(() => {
+    const sheet = screen.getByRole("region", { name: "Label to print" });
+    printed = { src: sheet.querySelector("img")!.getAttribute("src")!, text: sheet.textContent! };
+  });
+  render(<AdminScansScreen client={client} origin="https://trace.example" />);
+
+  const button = await screen.findByRole("button", { name: "Print QR code for Bin 0b1001" });
+  await act(async () => fireEvent.click(button));
+  expect(print).toHaveBeenCalledTimes(1);
+  expect(printed!.src).toMatch(/^data:image\/svg\+xml/);
+  expect(printed!.text).toContain("Bin 0b1001");
+  expect(printed!.text).toContain("00000000-0000-0000-0000-0000000b1001");
+  // Cleared again once the print dialog closes.
+  expect(screen.getByRole("region", { name: "Label to print" }).textContent).toBe("");
+  print.mockRestore();
+});
+
+it("shows an error if printing fails", async () => {
+  const print = jest.spyOn(window, "print").mockImplementation(() => {
+    throw new Error("Printing is blocked");
+  });
+  render(<AdminScansScreen client={fakeScansClient({ rows: [scanRow("s1")] })} />);
+  const button = await screen.findByRole("button", { name: /Print QR code/ });
+  await act(async () => fireEvent.click(button));
+  expect(screen.getByText("Printing is blocked")).toBeTruthy();
+  print.mockRestore();
 });
