@@ -1,7 +1,57 @@
-export default function SettingsViewPage() {
+import Button from "../../components/ButtonMobile";
+import type { Profile } from "@/lib/session";
+
+type SettingsViewProps = {
+    profile: Profile;
+    online: boolean;
+    pendingCount: number;
+    syncing: boolean;
+    lastError: string | null;
+    onSyncNow: () => void;
+    onSignOut: () => void;
+};
+
+// Who's signed in, whether the app is online, and scans still waiting to upload.
+export default function SettingsViewPage({ profile, online, pendingCount, syncing, lastError, onSyncNow, onSignOut }: SettingsViewProps) {
     return (
-        <main className="flex flex-col bg-primary min-h-screen px-5">
-            <p>test3</p>
-        </main>
+        <section className="flex flex-col gap-4">
+            <div className="flex flex-col gap-1">
+                <p className="text-xs font-medium text-gray-600">Employee / Settings</p>
+                <h1 className="text-2xl font-bold text-gray-900">Settings</h1>
+            </div>
+
+            <dl className="flex flex-col gap-3 rounded-xl bg-tertiary p-4 outline-1 outline-gray-300">
+                <div className="flex justify-between">
+                    <dt className="text-sm font-normal text-gray-600">Signed in as</dt>
+                    <dd className="text-sm font-semibold text-gray-900">{profile.full_name || "Unknown"}</dd>
+                </div>
+                <div className="flex justify-between">
+                    <dt className="text-sm font-normal text-gray-600">Role</dt>
+                    <dd className="text-sm font-semibold capitalize text-gray-900">{profile.role}</dd>
+                </div>
+                <div className="flex justify-between">
+                    <dt className="text-sm font-normal text-gray-600">Connection</dt>
+                    <dd className="text-sm font-semibold text-gray-900">{online ? "Online" : "Offline"}</dd>
+                </div>
+                <div className="flex justify-between">
+                    <dt className="text-sm font-normal text-gray-600">Waiting to upload</dt>
+                    <dd className="text-sm font-semibold text-gray-900">{pendingCount}</dd>
+                </div>
+            </dl>
+
+            {lastError && (
+                <p role="alert" className="text-sm font-medium text-red-700">
+                    Last sync problem: {lastError}
+                </p>
+            )}
+
+            {pendingCount > 0 && (
+                <Button variant="secondary" onClick={onSyncNow} disabled={syncing || !online}>
+                    {syncing ? "Syncing…" : "Sync now"}
+                </Button>
+            )}
+
+            <Button onClick={onSignOut}>Log out</Button>
+        </section>
     );
 }

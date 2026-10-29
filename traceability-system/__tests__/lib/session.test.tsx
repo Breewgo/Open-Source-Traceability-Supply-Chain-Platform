@@ -11,8 +11,8 @@ afterEach(() => localStorage.clear());
 
 it("sends admins to /admin and everyone else to /scan", () => {
   expect(homePathFor({ role: "admin" })).toBe("/admin");
-  expect(homePathFor({ role: "employee" })).toBe("/scan");
-  expect(homePathFor(null)).toBe("/scan");
+  expect(homePathFor({ role: "employee" })).toBe("/employee");
+  expect(homePathFor(null)).toBe("/employee");
 });
 
 describe("profile cache (offline login)", () => {

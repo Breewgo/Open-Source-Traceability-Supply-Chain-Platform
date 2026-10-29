@@ -1,6 +1,11 @@
 "use client";
 
-import { useState } from "react";
+import { useMemo, useState } from "react";
+import { useRouter } from "next/navigation";
+import RequireRole from "@/components/RequireRole";
+import { signOut, type Profile } from "@/lib/session";
+import { scanQueueFor } from "@/lib/scanQueue";
+import { useOnline, useScanSync } from "@/lib/useScanSync";
 import HistoryView from "./HistoryView";
 import QRView from "./QRView";
 import SettingsView from "./SettingsView";
@@ -50,11 +55,33 @@ function NavIcon({ tab }: { tab: Tab }) {
     );
 }
 
+// Employee Field App. Signed-in users only; admins can use it too.
 export default function EmployeePage() {
-    const [tab, setTab] = useState<Tab>("qr");
+    return (
+        <RequireRole>
+            {({ session, profile }) => <EmployeeApp userId={session.user.id} profile={profile} />}
+        </RequireRole>
+    );
+}
 
-    // TODO: Replace with the signed-in user's initials. Backend should provide this information after login, and it should be stored in a global state or context for access throughout the app.
-    const initials = "JD";
+function initialsOf(name: string | null) {
+    const parts = (name ?? "").trim().split(/\s+/).filter(Boolean);
+    return (parts.length ? parts.slice(0, 2).map((p) => p[0]) : ["?"]).join("").toUpperCase();
+}
+
+function EmployeeApp({ userId, profile }: { userId: string; profile: Profile }) {
+    const router = useRouter();
+    const [tab, setTab] = useState<Tab>("qr");
+    // One sync loop for the whole app; every tab reads the same queue state.
+    const queue = useMemo(() => scanQueueFor(userId), [userId]);
+    const sync = useScanSync({ queue });
+    const online = useOnline();
+    const initials = initialsOf(profile.full_name);
+
+    async function handleSignOut() {
+        await signOut();
+        router.replace("/login");
+    }
 
     return (
         <div className ="flex h-dvh flex-col bg-gray-100 text-gray-900">
@@ -81,9 +108,28 @@ export default function EmployeePage() {
             </header>
 
             <main className="min-h-0 flex-1 overflow-y-auto p-5">
-                {tab === "history" && <HistoryView />}
-                {tab === "qr" && <QRView />}
-                {tab === "settings" && <SettingsView />}
+                {tab === "history" && <HistoryView pending={sync.pending} online={online} />}
+                {tab === "qr" && (
+                    <QRView
+                        userId={userId}
+                        companyId={profile.company_id}
+                        pendingCount={sync.pending.length}
+                        online={online}
+                        onQueued={sync.syncNow}
+                        queue={queue}
+                    />
+                )}
+                {tab === "settings" && (
+                    <SettingsView
+                        profile={profile}
+                        online={online}
+                        pendingCount={sync.pending.length}
+                        syncing={sync.syncing}
+                        lastError={sync.lastResult?.error ?? sync.pending.find((s) => s.last_error)?.last_error ?? null}
+                        onSyncNow={sync.syncNow}
+                        onSignOut={handleSignOut}
+                    />
+                )}
             </main>
 
             <nav

@@ -28,7 +28,7 @@ function fill(email: string, password: string) {
   fireEvent.change(screen.getByLabelText("Password"), { target: { value: password } });
 }
 
-it("logs an employee in and sends them to the scan screen", async () => {
+it("logs an employee in and sends them to the employee app", async () => {
   const { client, state } = fakeAuthClient({
     profile: { id: "user-1", company_id: "co-1", full_name: "E", role: "employee" },
   });
@@ -37,7 +37,7 @@ it("logs an employee in and sends them to the scan screen", async () => {
   await act(async () => fireEvent.click(screen.getByRole("button", { name: "Login" })));
 
   expect(state.signInCalls).toEqual([{ email: "employee@test.com", password: "pw" }]);
-  await waitFor(() => expect(replace).toHaveBeenCalledWith("/scan"));
+  await waitFor(() => expect(replace).toHaveBeenCalledWith("/employee"));
 });
 
 it("shows Supabase's error for a wrong password", async () => {

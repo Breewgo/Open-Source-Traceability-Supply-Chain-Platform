@@ -1,0 +1,136 @@
+/**
+ * @jest-environment jsdom
+ */
+import "../helpers/jsdomGlobals";
+import "fake-indexeddb/auto";
+import { clearTraces } from "../../lib/database.js";
+import { newScan, scanQueue as queue, type QueuedScan } from "@/lib/scanQueue";
+import { syncScans, syncScansOnce, toRow } from "@/lib/syncScans";
+import { fakeSupabase } from "../helpers/fakeSupabase";
+
+const online = () => true;
+const offline = () => false;
+const NETWORK_ERROR = { message: "TypeError: Failed to fetch" }; // supabase-js: no code
+const RLS_ERROR = { code: "42501", message: "new row violates row-level security policy" };
+
+const queueScans = async (count: number) => {
+  const scans: QueuedScan[] = [];
+  for (let i = 0; i < count; i++) {
+    const s = newScan({ itemId: `item-${i}`, userId: "user-1", companyId: "co-1", now: new Date(Date.UTC(2026, 9, 22, 20, i)) });
+    scans.push(await queue.enqueue(s));
+  }
+  return scans;
+};
+
+beforeEach(() => clearTraces());
+
+describe("toRow", () => {
+  it("sends only the scans table's columns", () => {
+    const scan = newScan({ itemId: "i", userId: "u", companyId: "c" });
+    expect(Object.keys(toRow({ ...scan, attempts: 3, last_error: "x" })).sort()).toEqual(
+      ["company_id", "id", "item_id", "scanned_at", "scanned_by"]
+    );
+  });
+});
+
+describe("syncScans", () => {
+  it("uploads every queued scan with its device id and empties the queue", async () => {
+    const scans = await queueScans(3);
+    const client = fakeSupabase();
+
+    const result = await syncScans({ queue, client, isOnline: online });
+
+    expect(result).toEqual({ synced: 3, failed: 0, skipped: false });
+    expect(await queue.count()).toBe(0);
+    expect([...client.rows.keys()]).toEqual(scans.map((s) => s.id));
+    for (const call of client.calls) {
+      expect(call.table).toBe("scans");
+      expect(call.options).toEqual({ onConflict: "id", ignoreDuplicates: true });
+    }
+  });
+
+  it("does nothing while offline and keeps the scans queued", async () => {
+    await queueScans(2);
+    const client = fakeSupabase();
+    const result = await syncScans({ queue, client, isOnline: offline });
+    expect(result.skipped).toBe(true);
+    expect(client.calls).toHaveLength(0);
+    expect(await queue.count()).toBe(2);
+  });
+
+  it("keeps a scan and stops when the connection drops mid-sync", async () => {
+    const [first, second, third] = await queueScans(3);
+    const client = fakeSupabase({ respond: (_row: unknown, call: number) => (call === 2 ? NETWORK_ERROR : null) });
+
+    const result = await syncScans({ queue, client, isOnline: online });
+
+    expect(result).toEqual({ synced: 1, failed: 1, skipped: false });
+    expect(client.calls.map((c) => c.row.id)).toEqual([first.id, second.id]); // third not tried
+    const left = await queue.list();
+    expect(left.map((s) => s.id)).toEqual([second.id, third.id]);
+    expect(left[0]).toMatchObject({ attempts: 1, last_error: NETWORK_ERROR.message });
+  });
+
+  it("treats a thrown fetch error like a dropped connection", async () => {
+    await queueScans(1);
+    const client = fakeSupabase({
+      respond: () => {
+        throw new Error("Load failed");
+      },
+    });
+    const result = await syncScans({ queue, client, isOnline: online });
+    expect(result.failed).toBe(1);
+    expect((await queue.list())[0].last_error).toBe("Load failed");
+  });
+
+  it("keeps going past a scan the server rejects, and keeps the rejected one", async () => {
+    const [bad, good] = await queueScans(2);
+    const client = fakeSupabase({ respond: (row: { id: string }) => (row.id === bad.id ? RLS_ERROR : null) });
+
+    const result = await syncScans({ queue, client, isOnline: online });
+
+    expect(result).toEqual({ synced: 1, failed: 1, skipped: false });
+    expect(client.rows.has(good.id)).toBe(true);
+    expect((await queue.list()).map((s) => s.id)).toEqual([bad.id]);
+  });
+
+  it("never creates a duplicate row when a saved scan's reply was lost and it is retried", async () => {
+    const [scan] = await queueScans(1);
+    let lose = true;
+    const client = fakeSupabase({
+      respond: () => {
+        if (!lose) return null;
+        lose = false;
+        return { storeThenError: NETWORK_ERROR };
+      },
+    });
+
+    await syncScans({ queue, client, isOnline: online }); // saved on server, reply lost
+    expect(await queue.count()).toBe(1);
+
+    const retry = await syncScans({ queue, client, isOnline: online });
+
+    expect(retry.synced).toBe(1);
+    expect(client.calls.map((c) => c.row.id)).toEqual([scan.id, scan.id]);
+    expect(client.rows.size).toBe(1);
+    expect(await queue.count()).toBe(0);
+  });
+
+  it("is skipped when Supabase isn't configured", async () => {
+    await queueScans(1);
+    expect((await syncScans({ queue, client: null, isOnline: online })).skipped).toBe(true);
+  });
+});
+
+describe("syncScansOnce", () => {
+  it("shares one run between overlapping triggers", async () => {
+    await queueScans(2);
+    const client = fakeSupabase();
+    const [a, b] = await Promise.all([
+      syncScansOnce({ queue, client, isOnline: online }),
+      syncScansOnce({ queue, client, isOnline: online }),
+    ]);
+    expect(a).toBe(b);
+    expect(client.calls).toHaveLength(2); // each scan sent once, not twice
+  });
+});

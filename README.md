@@ -23,11 +23,11 @@ The goal of this traceability system is to develop a web application that farm c
 - [ ] Friendly UI for Administrator to Create Traceability
 - [ ] Role-Based Data Access
 - [ ] View and Search for Users
-- [ ] Local Cache
-- [ ] Offline Scanning and Syncing
-- [ ] Item Registration and QR Generation
+- [x] Local Cache
+- [x] Offline Scanning and Syncing
+- [x] Item Registration and QR Generation
 - [ ] Linking of Items
-- [ ] Customer Trace Lookup
+- [x] Customer Trace Lookup
 
 - [ ] Status Page for Administrators
 - [ ] Employee Help Button
@@ -103,8 +103,40 @@ without Docker or a Supabase project.
 | Route | Who | What |
 |---|---|---|
 | `/` | everyone | Sends you to login or your role's home |
-| `/login` | everyone | Email/password login; admins go to `/admin`, employees to `/scan` |
+| `/login` | everyone | Email/password login; admins go to `/admin`, employees to `/employee` |
+| `/employee` | signed-in users | Field app: scan bin QR codes (or type the ID), **Proceed** saves them on the phone and syncs; History shows scans still waiting; Settings has sync status and logout |
+| `/items/new` | signed-in users | Register an item (pick a type, fill in its fields) and print its QR code |
 | `/admin` | admin | Management home |
+| `/admin/scans` | admin | Recent scans, live via Supabase Realtime (with a Refresh fallback) |
+| `/trace/[itemId]` | anyone, no login | Consumer page the QR code opens: the item, its public details and every scan |
+
+## The walking skeleton (try it end to end)
+
+1. Log in as `employee@test.com` → **Register a new item** → pick **Bin**, fill in the fields →
+   **Register and create QR code** → **Print label** (or use the seeded Bin: `npm run qr -- <app-url>`).
+2. **QR** tab → scan the code (or **Enter bin ID manually**) → **Proceed**.
+   Try it in airplane mode: the scan waits on the phone (History tab) and syncs when you reconnect.
+3. Log in as `admin@test.com` → **View recent scans**: the scan appears without refreshing.
+4. Scan the same QR code with a normal phone camera app: `/trace/<id>` shows the Bin and its scan, no login.
+
+`__tests__/integration/steelThread.test.ts` runs the same path in CI against the real schema:
+QR text → IndexedDB → sync (offline, then online, then a retry) → Postgres with RLS → anonymous `trace_item()`.
+
+## Offline scan queue
+
+Every scan is saved on the device first, in the IndexedDB `traces` store (`lib/database.js`), and only
+removed once Supabase has it. `src/lib/syncScans.ts` sends each one as
+`upsert(row, { onConflict: "id", ignoreDuplicates: true })` (`INSERT ... ON CONFLICT (id) DO NOTHING`).
+The id is a UUID made on the phone, so a retry after a lost reply can't create a second row.
+`src/lib/useScanSync.ts` syncs when the app opens, when the phone comes back online, every 30 s, and
+right after **Proceed**.
+
+## Scanning on a phone
+
+The camera (`expo-camera` on react-native-web) needs a secure page: HTTPS, or `localhost` on the same
+machine. Over plain `http://<laptop-ip>:3000`, use **Enter bin ID manually**. To test on a phone, deploy
+(e.g. Vercel) or run `npx next dev --experimental-https -H 0.0.0.0`, and add your laptop's IP to
+`allowedDevOrigins` in `next.config.ts`. On the laptop itself, always use `http://localhost:3000`.
 
 ## Security (Row Level Security)
 
@@ -126,9 +158,10 @@ After one online login, reopening the app with no signal still signs you in.
 
 | Folder | What's in it |
 |---|---|
-| `traceability-system/src/app/` | Routes (App Router): `admin/`, `login/` |
-| `traceability-system/src/components/` | Shared UI (`ui.tsx`) and screens |
-| `traceability-system/src/lib/` | Supabase client, session, data helpers (no UI) |
+| `traceability-system/src/app/` | Routes (App Router): `admin/`, `employee/`, `items/new/`, `login/`, `trace/[itemId]/` |
+| `traceability-system/src/components/` | Shared UI (`ui.tsx`, `ButtonMobile.tsx`, `MobileCard.tsx`) and screens |
+| `traceability-system/src/lib/` | Supabase client, session, scan queue and sync, trace data (no UI) |
+| `traceability-system/lib/` | `database.js`: the IndexedDB store on the device |
 | `traceability-system/supabase/` | `schema.sql` (tables, RLS, functions), `seed.sql`, `verify_scans.sql` |
 | `traceability-system/scripts/` | Dev tools, e.g. `make-test-qr.mjs` |
 | `traceability-system/__tests__/` | Jest tests; `helpers/` has fakes and the PGlite database |
