@@ -44,7 +44,7 @@ export default function TraceView({
   const facts = trace.details.slice(0, 3);
 
   return (
-    <main className="mx-auto w-full max-w-md flex-1 bg-zinc-100 dark:bg-zinc-950">
+    <main className="mx-auto w-full max-w-md flex-1 bg-zinc-100">
       <header className="bg-green-900 px-6 pb-6 pt-12 text-white">
         <div className="flex items-center justify-between">
           <span className="text-3xl font-bold">Langers</span>
@@ -80,7 +80,7 @@ export default function TraceView({
         <Muted className="mb-4">Every stop this product made, from our orchard to processing.</Muted>
 
         <Card>
-          <ol className="divide-y divide-zinc-200 dark:divide-zinc-800">
+          <ol className="divide-y divide-zinc-200">
             {stops.map((stop, i) => (
               <li key={stop.key} className="flex items-center gap-4 py-3">
                 <span

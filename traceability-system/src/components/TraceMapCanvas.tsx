@@ -126,12 +126,12 @@ export default function TraceMapCanvas({ stops }: { stops: TraceMapStop[] }) {
   return (
     <div>
       {routeStatus === "loading" && (
-        <p className="mb-2 text-sm text-zinc-600 dark:text-zinc-300" role="status">
+        <p className="mb-2 text-sm text-zinc-600" role="status">
           Loading driving route…
         </p>
       )}
       {routeStatus === "error" && (
-        <p className="mb-2 text-sm text-amber-800 dark:text-amber-300" role="alert">
+        <p className="mb-2 text-sm text-amber-800" role="alert">
           The driving route could not be loaded. Recorded locations are still shown.
         </p>
       )}
@@ -139,7 +139,7 @@ export default function TraceMapCanvas({ stops }: { stops: TraceMapStop[] }) {
         center={center}
         zoom={2}
         scrollWheelZoom={false}
-        className="h-80 w-full rounded-2xl border border-zinc-200 dark:border-zinc-800"
+        className="h-80 w-full rounded-2xl border border-zinc-200"
         aria-label="Traceability route map"
       >
         <TileLayer

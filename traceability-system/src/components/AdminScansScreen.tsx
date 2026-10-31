@@ -102,7 +102,7 @@ export default function AdminScansScreen({
                 >
                   Print QR
                 </Button>
-                <Link href={`/trace/${s.itemId}`} className="text-green-700 underline dark:text-green-400">
+                <Link href={`/trace/${s.itemId}`} className="text-green-700 underline">
                   Consumer view
                 </Link>
               </div>
