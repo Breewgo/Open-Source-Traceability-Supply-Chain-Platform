@@ -7,7 +7,7 @@ const TraceMapCanvas = dynamic(() => import("./TraceMapCanvas"), {
   ssr: false,
   loading: () => (
     <div
-      className="flex h-80 items-center justify-center rounded-2xl border border-zinc-200 bg-zinc-200 text-sm text-zinc-600 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-300"
+      className="flex h-80 items-center justify-center rounded-2xl border border-zinc-200 bg-zinc-200 text-sm text-zinc-600"
       role="status"
     >
       Loading map…
@@ -35,7 +35,7 @@ export default function TraceMap({
 
   return (
     <div>
-      <div aria-live="polite" className="mb-3 min-h-6 text-sm text-zinc-600 dark:text-zinc-300">
+      <div aria-live="polite" className="mb-3 min-h-6 text-sm text-zinc-600">
         {error ? (
           <p role="alert">{error}</p>
         ) : validStops.length === 0 ? (
@@ -49,7 +49,7 @@ export default function TraceMap({
           <p>Showing recorded locations in trace order, connected by an OSRM driving route.</p>
         )}
         {invalidLocationCount > 0 && (
-          <p role="alert" className="mt-1 text-amber-800 dark:text-amber-300">
+          <p role="alert" className="mt-1 text-amber-800">
             {invalidLocationCount} recorded location{invalidLocationCount === 1 ? "" : "s"} could
             not be shown because its coordinates are invalid.
           </p>
