@@ -30,6 +30,11 @@ export default function AdminHome() {
             <Button onClick={() => router.push("/items/new")}>Register item</Button>
           </Card>
           <Card>
+            <h2 className="mb-1 text-lg font-semibold">Item Types &amp; Forms</h2>
+            <Muted className="mb-3">Choose what each kind of item records. Each type&apos;s fields become its registration form.</Muted>
+            <Button onClick={() => router.push("/admin/item-types")}>Edit item types</Button>
+          </Card>
+          <Card>
             <h2 className="mb-1 text-lg font-semibold">Field App</h2>
             <Muted className="mb-3">Open the employee scanner.</Muted>
             <Button variant="secondary" onClick={() => router.push("/employee")}>Open scanner</Button>
