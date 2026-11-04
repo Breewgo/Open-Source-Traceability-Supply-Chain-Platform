@@ -57,7 +57,10 @@ export default function ItemTypesScreen({ client, onBack }: { client: SupabaseCl
               Back
             </Button>
           )}
-          <Link href="/admin/item-types/new" className="rounded-lg bg-green-700 px-4 py-2.5 font-semibold text-white hover:bg-green-800">
+          <Link
+            href="/admin/item-types/new"
+            className="rounded-lg bg-green-700 px-4 py-2.5 font-semibold text-white hover:bg-green-800"
+          >
             + New type
           </Link>
         </>
@@ -68,7 +71,7 @@ export default function ItemTypesScreen({ client, onBack }: { client: SupabaseCl
         consumer page.
       </Muted>
       {notice && (
-        <p role="status" className="mb-2 text-sm text-green-800 dark:text-green-400">
+        <p role="status" className="mb-2 text-sm text-green-800">
           {notice}
         </p>
       )}
@@ -89,14 +92,14 @@ export default function ItemTypesScreen({ client, onBack }: { client: SupabaseCl
             <div className="flex gap-2">
               <Link
                 href={`/admin/item-types/${t.id}`}
-                className="rounded-lg border border-zinc-300 px-4 py-2.5 font-semibold hover:bg-green-50 dark:border-zinc-700"
+                className="rounded-lg border border-zinc-300 px-4 py-2.5 font-semibold hover:bg-green-50"
                 aria-label={`Edit ${t.name}`}
               >
                 Edit
               </Link>
               <Button
                 variant="secondary"
-                className="text-red-700 dark:text-red-400"
+                className="text-red-700"
                 aria-label={`Delete ${t.name}`}
                 onClick={() => {
                   setNotice("");
@@ -111,7 +114,7 @@ export default function ItemTypesScreen({ client, onBack }: { client: SupabaseCl
           {t.fields.length > 0 && (
             <ul aria-label={`${t.name} fields`} className="mt-3 flex flex-wrap gap-1.5">
               {t.fields.map((f) => (
-                <li key={f.id} className="rounded-full bg-zinc-100 px-2.5 py-1 text-xs dark:bg-zinc-800">
+                <li key={f.id} className="rounded-full bg-zinc-100 px-2.5 py-1 text-xs">
                   {f.label}
                   {f.required && <span className="text-red-700"> *</span>}
                   <span className="text-zinc-500">
@@ -128,9 +131,9 @@ export default function ItemTypesScreen({ client, onBack }: { client: SupabaseCl
             <div
               role="alertdialog"
               aria-label={`Delete ${t.name}?`}
-              className="mt-3 rounded-lg border border-red-300 bg-red-50 p-3 dark:border-red-900 dark:bg-red-950"
+              className="mt-3 rounded-lg border border-red-300 bg-red-50 p-3"
             >
-              <p className="text-sm text-red-900 dark:text-red-200">
+              <p className="text-sm text-red-900">
                 {t.itemCount > 0
                   ? `${t.itemCount} item${t.itemCount === 1 ? " was" : "s were"} registered as ${t.name}, so it can't be deleted. Remove those items first.`
                   : `Delete ${t.name} and its ${t.fields.length} field${t.fields.length === 1 ? "" : "s"}? This can't be undone.`}
