@@ -5,6 +5,7 @@ import Link from "next/link";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import Button from "@/components/ButtonMobile";
 import Card from "@/components/MobileCard";
+import ItemFields, { inputClasses } from "@/components/ItemFields";
 import {
   fetchFieldDefinitions,
   fetchItemTypes,
@@ -23,8 +24,6 @@ type Props = {
   profile: Profile;
   origin?: string; // where the app is served; the QR code links back to it
 };
-
-const inputClasses = "w-full rounded-lg border border-gray-300 bg-tertiary px-3.5 py-3 text-base font-normal text-gray-900";
 
 // Item Registration and QR Generation (#21): pick a type, fill in its fields, save,
 // then print the QR code. The code opens the item's consumer page and is what
@@ -132,40 +131,14 @@ export default function RegisterItem({ client, userId, profile, origin }: Props)
         {typeId && !fields && !loadError && <p className="text-sm font-normal text-gray-600">Loading fields…</p>}
         {fields?.length === 0 && <p className="text-sm font-normal text-gray-600">This type has no fields yet.</p>}
 
-        {fields?.map((def) => (
-          <div key={def.key} className="flex flex-col gap-1.5">
-            <label htmlFor={`field-${def.key}`} className="text-sm font-medium text-gray-700">
-              {def.label}
-              {def.required && <span className="text-red-700"> *</span>}
-              {!def.is_public && <span className="font-normal text-gray-500"> (private)</span>}
-            </label>
-            {def.field_type === "select" ? (
-              <select
-                id={`field-${def.key}`}
-                value={values[def.key] ?? ""}
-                onChange={(e) => setValues((v) => ({ ...v, [def.key]: e.target.value }))}
-                className={inputClasses}
-              >
-                <option value="">Choose…</option>
-                {def.options.map((o) => (
-                  <option key={o} value={o}>
-                    {o}
-                  </option>
-                ))}
-              </select>
-            ) : (
-              <input
-                id={`field-${def.key}`}
-                type={def.field_type === "number" ? "number" : def.field_type === "date" ? "date" : "text"}
-                inputMode={def.field_type === "number" ? "decimal" : undefined}
-                value={values[def.key] ?? ""}
-                onChange={(e) => setValues((v) => ({ ...v, [def.key]: e.target.value }))}
-                className={inputClasses}
-              />
-            )}
-            {errors[def.key] && <p className="text-sm font-medium text-red-700">{errors[def.key]}</p>}
-          </div>
-        ))}
+        {fields && (
+          <ItemFields
+            fields={fields}
+            values={values}
+            errors={errors}
+            onChange={(key, value) => setValues((v) => ({ ...v, [key]: value }))}
+          />
+        )}
 
         {(loadError || submitError) && (
           <p role="alert" className="text-sm font-medium text-red-700">

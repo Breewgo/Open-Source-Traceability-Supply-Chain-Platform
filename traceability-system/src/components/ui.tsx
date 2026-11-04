@@ -2,9 +2,19 @@ import type { ButtonHTMLAttributes, InputHTMLAttributes, ReactNode } from "react
 
 // Small shared building blocks so every screen looks the same.
 
-export function Screen({ title, actions, children }: { title: string; actions?: ReactNode; children: ReactNode }) {
+export function Screen({
+  title,
+  actions,
+  wide = false,
+  children,
+}: {
+  title: string;
+  actions?: ReactNode;
+  wide?: boolean; // for side-by-side layouts like the form builder
+  children: ReactNode;
+}) {
   return (
-    <main className="mx-auto w-full max-w-2xl flex-1 px-4 py-6">
+    <main className={`mx-auto w-full ${wide ? "max-w-5xl" : "max-w-2xl"} flex-1 px-4 py-6`}>
       <header className="mb-4 flex items-center justify-between gap-3">
         <h1 className="text-2xl font-bold">{title}</h1>
         {actions && <div className="flex gap-2">{actions}</div>}
