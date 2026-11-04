@@ -9,8 +9,7 @@ jest.mock("@/lib/itemTypes", () => ({
   ...jest.requireActual("@/lib/itemTypes"),
   listItemTypes: jest.fn(),
   loadItemType: jest.fn(),
-  createItemType: jest.fn(),
-  updateItemType: jest.fn(),
+  saveItemType: jest.fn(),
 }));
 const lib = jest.mocked(itemTypes);
 const client = {} as never;
@@ -28,7 +27,7 @@ const type = (label: string, value: string) => fireEvent.change(screen.getByLabe
 
 it("builds a new type and previews the form as it goes", async () => {
   const onDone = jest.fn();
-  lib.createItemType.mockResolvedValue("new-id");
+  lib.saveItemType.mockResolvedValue(undefined);
   render(<ItemTypeBuilder client={client} companyId="co-1" onDone={onDone} />);
   await screen.findByRole("option", { name: "Truck" });
 
@@ -57,7 +56,7 @@ it("builds a new type and previews the form as it goes", async () => {
   expect((screen.getAllByLabelText("Label")[0] as HTMLInputElement).value).toBe("Press");
 
   await act(async () => fireEvent.click(screen.getByRole("button", { name: "Save" })));
-  expect(lib.createItemType).toHaveBeenCalledWith(
+  expect(lib.saveItemType).toHaveBeenCalledWith(
     client,
     "co-1",
     expect.objectContaining({
@@ -77,7 +76,7 @@ it("shows what's wrong instead of saving", async () => {
   await act(async () => fireEvent.click(screen.getByRole("button", { name: "Save" })));
   expect(screen.getByText("Give the item type a name.")).toBeTruthy();
   expect(screen.getByText("Give this field a label.")).toBeTruthy();
-  expect(lib.createItemType).not.toHaveBeenCalled();
+  expect(lib.saveItemType).not.toHaveBeenCalled();
 
   // Fixing a problem clears its message.
   type("Name", "Crate");
@@ -96,11 +95,26 @@ it("catches a name that only differs in capitals before saving", async () => {
   type("Label", "Notes");
   await act(async () => fireEvent.click(screen.getByRole("button", { name: "Save" })));
   expect(screen.getByText('An item type called "Truck" already exists.')).toBeTruthy();
-  expect(lib.createItemType).not.toHaveBeenCalled();
+  expect(lib.saveItemType).not.toHaveBeenCalled();
+});
+
+it("retries a failed save with the same ids, so it can't make a duplicate", async () => {
+  lib.saveItemType.mockRejectedValueOnce(new Error("Failed to fetch")).mockResolvedValueOnce(undefined);
+  const onDone = jest.fn();
+  render(<ItemTypeBuilder client={client} companyId="co-1" onDone={onDone} />);
+  type("Name", "Press Run");
+  type("Label", "Press Date");
+  await act(async () => fireEvent.click(screen.getByRole("button", { name: "Save" })));
+  expect(screen.getByRole("alert").textContent).toBe("Failed to fetch");
+  await act(async () => fireEvent.click(screen.getByRole("button", { name: "Save" })));
+  const [first, second] = lib.saveItemType.mock.calls.map((c) => c[2]);
+  expect(second.id).toBe(first.id);
+  expect(second.fields.map((f) => f.localId)).toEqual(first.fields.map((f) => f.localId));
+  expect(onDone).toHaveBeenCalledTimes(1);
 });
 
 it("shows a save error and lets you try again", async () => {
-  lib.createItemType.mockRejectedValue(new Error('An item type called "Bin" already exists.'));
+  lib.saveItemType.mockRejectedValue(new Error('An item type called "Bin" already exists.'));
   const onDone = jest.fn();
   render(<ItemTypeBuilder client={client} companyId="co-1" onDone={onDone} />);
   type("Name", "Bin");
@@ -113,6 +127,7 @@ it("shows a save error and lets you try again", async () => {
 
 describe("editing", () => {
   const original: itemTypes.ItemTypeDraft = {
+    id: "bin",
     name: "Bin",
     childTypeId: null,
     fields: [
@@ -123,7 +138,7 @@ describe("editing", () => {
 
   it("loads the type, keeps saved keys and types fixed, and saves the changes", async () => {
     lib.loadItemType.mockResolvedValue(original);
-    lib.updateItemType.mockResolvedValue(undefined);
+    lib.saveItemType.mockResolvedValue(undefined);
     const onDone = jest.fn();
     render(<ItemTypeBuilder client={client} companyId="co-1" typeId="bin" onDone={onDone} />);
 
@@ -137,11 +152,10 @@ describe("editing", () => {
     expect(screen.getByText(/Removing Weight \(lbs\)/)).toBeTruthy();
 
     await act(async () => fireEvent.click(screen.getByRole("button", { name: "Save" })));
-    expect(lib.updateItemType).toHaveBeenCalledWith(
+    expect(lib.saveItemType).toHaveBeenCalledWith(
       client,
-      "bin",
-      expect.objectContaining({ fields: [expect.objectContaining({ id: "f1", key: "harvest_date", label: "Picked On" })] }),
-      original
+      "co-1",
+      expect.objectContaining({ id: "bin", fields: [expect.objectContaining({ id: "f1", key: "harvest_date", label: "Picked On" })] })
     );
     expect(onDone).toHaveBeenCalled();
   });

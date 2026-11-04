@@ -1,5 +1,6 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { FieldDefinition } from "./items";
+import { newId } from "./uuid";
 
 // Form builder: admins define item types (Bin, Truck, Juice Batch...) and the fields
 // each one collects. Those field definitions drive the registration form (#21) and
@@ -14,8 +15,9 @@ export const FIELD_TYPES: { value: FieldType; label: string }[] = [
   { value: "select", label: "Dropdown" },
 ];
 
-// One field while it's being edited. Saved fields keep their id and key; the key is
-// where values live in items.data, so it never changes once items may use it.
+// One field while it's being edited. localId is the row id it will be saved with (made
+// here, so retrying a save repeats it instead of duplicating it). Saved fields also
+// have id and key; the key is where values live in items.data, so it never changes.
 export type DraftField = {
   localId: string;
   id?: string;
@@ -27,7 +29,8 @@ export type DraftField = {
   is_public: boolean;
 };
 
-export type ItemTypeDraft = { name: string; childTypeId: string | null; fields: DraftField[] };
+// id is made when a new type is started, for the same reason as DraftField.localId.
+export type ItemTypeDraft = { id: string; name: string; childTypeId: string | null; fields: DraftField[] };
 
 export type ItemTypeSummary = {
   id: string;
@@ -37,14 +40,18 @@ export type ItemTypeSummary = {
   itemCount: number;
 };
 
-type DbClient = Pick<SupabaseClient, "from">;
+type DbClient = Pick<SupabaseClient, "from" | "rpc">;
 type DbError = { code?: string; message: string };
 
-let localCounter = 0;
 export function blankField(): DraftField {
-  localCounter += 1;
-  return { localId: `new-${localCounter}`, label: "", field_type: "text", optionsText: "", required: false, is_public: false };
+  return { localId: newId(), label: "", field_type: "text", optionsText: "", required: false, is_public: false };
 }
+
+export const newItemTypeDraft = (): ItemTypeDraft => ({ id: newId(), name: "", childTypeId: null, fields: [blankField()] });
+
+// Keys that every JavaScript object already has ("constructor", "toString"...). A field
+// stored under one would collide with it in the forms, so they can't be used.
+export const isReservedKey = (key: string) => key in Object.prototype;
 
 // "Harvest Date" → "harvest_date", "Weight (lbs)" → "weight_lbs"
 export function toKey(label: string) {
@@ -92,6 +99,8 @@ export function validateItemType(draft: ItemTypeDraft, selfId?: string, otherNam
     const key = keyOf(field);
     if (!field.label.trim()) errors[field.localId] = "Give this field a label.";
     else if (!key) errors[field.localId] = "Use at least one letter or number in the label.";
+    else if (isReservedKey(key))
+      errors[field.localId] = `"${field.label.trim()}" can't be used as a field name. Try something more specific, like "${field.label.trim()} Name".`;
     else if (seen.has(key)) errors[field.localId] = "Two fields have the same name.";
     else if (field.field_type === "select" && parseOptions(field.optionsText).length === 0)
       errors[field.localId] = "A dropdown needs at least one option.";
@@ -101,23 +110,13 @@ export function validateItemType(draft: ItemTypeDraft, selfId?: string, otherNam
 }
 
 function friendly(error: DbError, name?: string) {
-  if (error.code === "23505") return `An item type called "${name}" already exists.`;
+  if (error.code === "23505" && /item_types/.test(error.message)) return `An item type called "${name}" already exists.`;
+  if (error.code === "23505") return "Two fields have the same name.";
   if (error.code === "42501") return "Only admins can change item types.";
+  if (error.code === "23514") return "One of the field names isn't allowed. Use letters, numbers and spaces.";
+  if (/failed to fetch|network|load failed/i.test(error.message))
+    return "Couldn't reach the server. Check your connection and press Save again (it won't save twice).";
   return error.message;
-}
-
-function rowsFor(itemTypeId: string, fields: DraftField[]) {
-  return fields.map((f, i) => ({ ...fieldValues(f, i), item_type_id: itemTypeId, key: keyOf(f), field_type: f.field_type }));
-}
-
-function fieldValues(f: DraftField, sortOrder: number) {
-  return {
-    label: f.label.trim(),
-    options: f.field_type === "select" ? parseOptions(f.optionsText) : [],
-    required: f.required,
-    is_public: f.is_public,
-    sort_order: sortOrder,
-  };
 }
 
 type SummaryRow = {
@@ -159,6 +158,7 @@ export async function loadItemType(client: DbClient, id: string): Promise<ItemTy
     .order("sort_order");
   if (fields.error) throw new Error(fields.error.message);
   return {
+    id: type.data.id,
     name: type.data.name,
     childTypeId: type.data.child_type_id,
     fields: (fields.data as FieldRow[]).map((f) => ({
@@ -174,54 +174,28 @@ export async function loadItemType(client: DbClient, id: string): Promise<ItemTy
   };
 }
 
-// Creates the type and its fields; returns the new type's id. If the fields can't be
-// saved, the type is removed again so no half-made type is left behind.
-export async function createItemType(client: DbClient, companyId: string, draft: ItemTypeDraft): Promise<string> {
+// Saves a new or edited type and all its fields in one database transaction
+// (save_item_type in schema.sql): either all of it is saved or none of it is. The ids
+// come from the draft, so retrying after an error or a lost reply repeats the same save.
+// Fields no longer in the draft are deleted; saved fields keep their key and type.
+export async function saveItemType(client: DbClient, companyId: string, draft: ItemTypeDraft) {
   const name = draft.name.trim();
-  const type = await client
-    .from("item_types")
-    .insert({ company_id: companyId, name, child_type_id: draft.childTypeId })
-    .select("id")
-    .single();
-  if (type.error) throw new Error(friendly(type.error, name));
-  const id = (type.data as { id: string }).id;
-  const fields = await client.from("field_definitions").insert(rowsFor(id, draft.fields));
-  if (fields.error) {
-    await client.from("item_types").delete().eq("id", id);
-    throw new Error(friendly(fields.error));
-  }
-  return id;
-}
-
-// Saves an edited type. Removed fields are deleted first (so a field can be removed and
-// added back), then saved fields are updated and new ones inserted.
-export async function updateItemType(client: DbClient, id: string, draft: ItemTypeDraft, original: ItemTypeDraft) {
-  const name = draft.name.trim();
-  const type = await client.from("item_types").update({ name, child_type_id: draft.childTypeId }).eq("id", id).select("id");
-  if (type.error) throw new Error(friendly(type.error, name));
-  if (!type.data?.length) throw new Error("Only admins can change item types.");
-
-  const kept = new Set(draft.fields.filter((f) => f.id).map((f) => f.id));
-  const removed = original.fields.filter((f) => f.id && !kept.has(f.id)).map((f) => f.id as string);
-  if (removed.length) {
-    const del = await client.from("field_definitions").delete().in("id", removed);
-    if (del.error) throw new Error(friendly(del.error));
-  }
-
-  for (const [i, f] of draft.fields.entries()) {
-    if (!f.id) continue;
-    const upd = await client.from("field_definitions").update(fieldValues(f, i)).eq("id", f.id);
-    if (upd.error) throw new Error(friendly(upd.error));
-  }
-
-  const added = draft.fields
-    .map((f, i) => ({ f, i }))
-    .filter(({ f }) => !f.id)
-    .map(({ f, i }) => ({ ...rowsFor(id, [f])[0], sort_order: i }));
-  if (added.length) {
-    const ins = await client.from("field_definitions").insert(added);
-    if (ins.error) throw new Error(friendly(ins.error));
-  }
+  const { error } = await client.rpc("save_item_type", {
+    p_id: draft.id,
+    p_company_id: companyId,
+    p_name: name,
+    p_child_type_id: draft.childTypeId,
+    p_fields: draft.fields.map((f) => ({
+      id: f.id ?? f.localId,
+      key: keyOf(f),
+      label: f.label.trim(),
+      field_type: f.field_type,
+      options: f.field_type === "select" ? parseOptions(f.optionsText) : [],
+      required: f.required,
+      is_public: f.is_public,
+    })),
+  });
+  if (error) throw new Error(friendly(error, name));
 }
 
 // Deletes a type and its fields. Types that items were registered with can't be deleted

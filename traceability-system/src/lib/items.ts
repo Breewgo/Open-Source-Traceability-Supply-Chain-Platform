@@ -37,11 +37,16 @@ const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 
 // Checks the form against the item type's fields and converts values to their types.
 // Returns { errors: {key: message}, data: {key: value} }; no errors means it's valid.
+// A form value by field key, ignoring anything inherited by every object (a field
+// keyed "constructor" must read as empty, not as Object's constructor function).
+export const fieldValue = (values: Record<string, string>, key: string) =>
+  Object.hasOwn(values, key) && typeof values[key] === "string" ? values[key] : "";
+
 export function validateItemData(definitions: FieldDefinition[], values: Record<string, string>) {
   const errors: Record<string, string> = {};
   const data: Record<string, string | number> = {};
   for (const def of definitions) {
-    const raw = (values[def.key] ?? "").trim();
+    const raw = fieldValue(values, def.key).trim();
     if (!raw) {
       if (def.required) errors[def.key] = `${def.label} is required.`;
       continue;

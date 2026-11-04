@@ -193,3 +193,54 @@ $$;
 
 revoke all on function public.trace_item(uuid) from public;
 grant execute on function public.trace_item(uuid) to anon, authenticated;
+
+-- ============================================================================
+-- Form builder (Sprint 2). Safe to run again on an existing project.
+-- ============================================================================
+
+-- Item type names are unique per company ignoring capitals ("Bin" and "bin"),
+-- enforced here so two admins saving at once can't both get through.
+create unique index if not exists item_types_company_name_ci on item_types (company_id, lower(name));
+
+-- Field keys are where values live in items.data: lowercase letters, digits and
+-- underscores, and never "constructor" (it collides with a built-in on every
+-- JavaScript object, so a field with that key would break the forms).
+alter table field_definitions drop constraint if exists field_definitions_key_format;
+alter table field_definitions add constraint field_definitions_key_format
+  check (key ~ '^[a-z][a-z0-9_]{0,39}$' and key <> 'constructor');
+
+-- Saves an item type and all its fields in one transaction: either everything is
+-- saved or nothing is. The app makes the ids, so calling it again with the same
+-- ids (say, after a lost reply) gives the same result instead of a duplicate.
+-- Fields left out are deleted; a saved field's key and type never change.
+-- security invoker: it runs as the caller, so the "admins write" RLS policies apply.
+create or replace function public.save_item_type(
+  p_id uuid,
+  p_company_id uuid,
+  p_name text,
+  p_child_type_id uuid,
+  p_fields jsonb
+) returns void language plpgsql security invoker set search_path = public as $$
+begin
+  insert into item_types (id, company_id, name, child_type_id)
+  values (p_id, p_company_id, btrim(p_name), p_child_type_id)
+  on conflict (id) do update set name = excluded.name, child_type_id = excluded.child_type_id;
+
+  delete from field_definitions
+  where item_type_id = p_id
+    and id not in (select (f ->> 'id')::uuid from jsonb_array_elements(p_fields) f);
+
+  insert into field_definitions (id, item_type_id, key, label, field_type, options, required, is_public, sort_order)
+  select (f ->> 'id')::uuid, p_id, f ->> 'key', btrim(f ->> 'label'), f ->> 'field_type',
+         coalesce(f -> 'options', '[]'::jsonb), coalesce((f ->> 'required')::boolean, false),
+         coalesce((f ->> 'is_public')::boolean, false), (n - 1)::int
+  from jsonb_array_elements(p_fields) with ordinality as t(f, n)
+  on conflict (id) do update
+    set label = excluded.label, options = excluded.options, required = excluded.required,
+        is_public = excluded.is_public, sort_order = excluded.sort_order
+    where field_definitions.item_type_id = p_id;
+end;
+$$;
+
+revoke all on function public.save_item_type(uuid, uuid, text, uuid, jsonb) from public;
+grant execute on function public.save_item_type(uuid, uuid, text, uuid, jsonb) to authenticated;

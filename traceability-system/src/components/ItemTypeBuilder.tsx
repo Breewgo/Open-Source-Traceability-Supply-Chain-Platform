@@ -8,13 +8,13 @@ import { Button, Card, ErrorText, Muted, Screen } from "@/components/ui";
 import {
   FIELD_TYPES,
   blankField,
-  createItemType,
   keyOf,
   listItemTypes,
   loadItemType,
+  newItemTypeDraft,
+  saveItemType,
   parseOptions,
   toFieldDefinition,
-  updateItemType,
   validateItemType,
   type DraftField,
   type FieldType,
@@ -28,19 +28,16 @@ type Props = {
   onDone: () => void;
 };
 
-const control =
-  "w-full rounded-lg border border-zinc-300 bg-white px-3 py-2.5 text-base text-zinc-900 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100";
+const control = "w-full rounded-lg border border-zinc-300 bg-white px-3 py-2.5 text-base text-zinc-900";
 const labelText = "mb-1 block text-sm font-semibold";
 
 // Form builder: name an item type, add the fields it collects, and see the registration
 // form employees will get, live, as you build it.
-const newDraft = (): ItemTypeDraft => ({ name: "", childTypeId: null, fields: [blankField()] });
-
 export default function ItemTypeBuilder({ client, companyId, typeId, onDone }: Props) {
   // Unique ids: Next keeps pages you've left alive in the background, so another
   // copy of this form can still be in the document.
   const uid = useId();
-  const [draft, setDraft] = useState<ItemTypeDraft | null>(typeId ? null : newDraft);
+  const [draft, setDraft] = useState<ItemTypeDraft | null>(typeId ? null : newItemTypeDraft);
   const [original, setOriginal] = useState<ItemTypeDraft | null>(null);
   const [otherTypes, setOtherTypes] = useState<{ id: string; name: string }[]>([]);
   const [errors, setErrors] = useState<Record<string, string>>({});
@@ -53,7 +50,7 @@ export default function ItemTypeBuilder({ client, companyId, typeId, onDone }: P
     let active = true;
     listItemTypes(client).then(
       (types) => active && setOtherTypes(types.filter((t) => t.id !== typeId).map(({ id, name }) => ({ id, name }))),
-      (e: Error) => active && setLoadError(e.message)
+      (e: Error) => active && setLoadError(e.message),
     );
     if (typeId) {
       loadItemType(client, typeId).then(
@@ -65,7 +62,7 @@ export default function ItemTypeBuilder({ client, companyId, typeId, onDone }: P
             setOriginal(loaded);
           }
         },
-        (e: Error) => active && setLoadError(e.message)
+        (e: Error) => active && setLoadError(e.message),
       );
     }
     return () => {
@@ -76,7 +73,7 @@ export default function ItemTypeBuilder({ client, companyId, typeId, onDone }: P
   // Leaving the page (saved or cancelled) starts the next visit with a clean form,
   // since Next keeps this page's state when you navigate away.
   function leave() {
-    if (!typeId) setDraft(newDraft());
+    if (!typeId) setDraft(newItemTypeDraft());
     setErrors({});
     setPreview({});
     setSaving(false);
@@ -128,13 +125,16 @@ export default function ItemTypeBuilder({ client, companyId, typeId, onDone }: P
 
   async function save() {
     if (!draft) return;
-    const errs = validateItemType(draft, typeId, otherTypes.map((t) => t.name));
+    const errs = validateItemType(
+      draft,
+      typeId,
+      otherTypes.map((t) => t.name),
+    );
     setErrors(errs);
     if (Object.keys(errs).length) return;
     setSaving(true);
     try {
-      if (typeId && original) await updateItemType(client, typeId, draft, original);
-      else await createItemType(client, companyId, draft);
+      await saveItemType(client, companyId, draft);
       leave();
     } catch (e) {
       setErrors({ form: e instanceof Error ? e.message : String(e) });
@@ -343,7 +343,7 @@ function FieldEditor({ uid, field, index, count, error, onChange, onMove, onRemo
           {options.length > 0 && (
             <ul aria-label={`${name} choices`} className="mt-2 flex flex-wrap gap-1.5">
               {options.map((o) => (
-                <li key={o} className="rounded-full bg-zinc-100 px-2.5 py-0.5 text-xs dark:bg-zinc-800">
+                <li key={o} className="rounded-full bg-zinc-100 px-2.5 py-0.5 text-xs">
                   {o}
                 </li>
               ))}
@@ -397,9 +397,7 @@ function IconButton({
       title={label}
       onClick={onClick}
       disabled={disabled}
-      className={`size-8 rounded-md border border-zinc-300 text-sm disabled:opacity-30 dark:border-zinc-700 ${
-        danger ? "text-red-700 dark:text-red-400" : ""
-      }`}
+      className={`size-8 rounded-md border border-zinc-300 text-sm disabled:opacity-30 ${danger ? "text-red-700" : ""}`}
     >
       {children}
     </button>

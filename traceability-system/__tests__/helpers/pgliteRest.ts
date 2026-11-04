@@ -121,6 +121,21 @@ class Query implements PromiseLike<Result> {
   }
 }
 
+// rpc("fn", { p_a: 1 }) → select public.fn(p_a => $1), in one transaction like PostgREST.
+async function rpc(db: PGlite, userId: string | null, fn: string, args: Record<string, unknown>): Promise<Result> {
+  const names = Object.keys(args);
+  const sql = `select public.${ident(fn)}(${names.map((n, i) => `${ident(n)} => $${i + 1}`).join(", ")}) as r`;
+  try {
+    const { rows } = await as(db, userId, (tx) => tx.query<{ r: unknown }>(sql, names.map((n) => param(args[n]))));
+    return { data: rows[0]?.r ?? null, error: null };
+  } catch (e) {
+    return { data: null, error: { code: (e as { code?: string }).code, message: (e as Error).message } };
+  }
+}
+
 export function pgliteRest(db: PGlite, userId: string | null) {
-  return { from: (table: string) => new Query(db, userId, table) };
+  return {
+    from: (table: string) => new Query(db, userId, table),
+    rpc: (fn: string, args: Record<string, unknown>) => rpc(db, userId, fn, args),
+  };
 }

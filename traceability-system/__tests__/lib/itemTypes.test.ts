@@ -1,13 +1,16 @@
 import {
   blankField,
+  isReservedKey,
   listItemTypes,
+  newItemTypeDraft,
   parseOptions,
+  saveItemType,
   toFieldDefinition,
   toKey,
-  updateItemType,
   validateItemType,
   type ItemTypeDraft,
 } from "@/lib/itemTypes";
+import { fieldValue, validateItemData } from "@/lib/items";
 
 const field = (label: string, extra: Partial<ReturnType<typeof blankField>> = {}) => ({ ...blankField(), label, ...extra });
 
@@ -35,13 +38,13 @@ it("previews a field the way the registration form will show it", () => {
   });
   const blank = toFieldDefinition(blankField());
   expect(blank.label).toBe("Untitled field");
-  expect(blank.key).toMatch(/^new-/);
+  expect(blank.key).toMatch(/^[0-9a-f-]{36}$/); // its row id until it has a label
   // A saved field keeps its key even if relabelled.
   expect(toFieldDefinition({ ...field("Picked On"), id: "f1", key: "harvest_date" }).key).toBe("harvest_date");
 });
 
 describe("validateItemType", () => {
-  const ok: ItemTypeDraft = { name: "Bin", childTypeId: null, fields: [field("Harvest Date")] };
+  const ok: ItemTypeDraft = { ...newItemTypeDraft(), name: "Bin", fields: [field("Harvest Date")] };
 
   it("accepts a valid type", () => {
     expect(validateItemType(ok)).toEqual({});
@@ -53,7 +56,7 @@ describe("validateItemType", () => {
     const a = field("Notes");
     const dup = field("notes");
     const dropdown = field("Variety", { field_type: "select", optionsText: " , " });
-    const errs = validateItemType({ name: " ", childTypeId: null, fields: [empty, symbols, a, dup, dropdown] });
+    const errs = validateItemType({ ...newItemTypeDraft(), name: " ", fields: [empty, symbols, a, dup, dropdown] });
     expect(errs).toEqual({
       name: "Give the item type a name.",
       [empty.localId]: "Give this field a label.",
@@ -61,6 +64,17 @@ describe("validateItemType", () => {
       [dup.localId]: "Two fields have the same name.",
       [dropdown.localId]: "A dropdown needs at least one option.",
     });
+  });
+
+  it("refuses field names every JavaScript object already has", () => {
+    const ctor = field("Constructor");
+
+    expect(validateItemType({ ...ok, fields: [ctor] })[ctor.localId]).toBe(
+      '"Constructor" can\'t be used as a field name. Try something more specific, like "Constructor Name".'
+    );
+    expect(validateItemType({ ...ok, fields: [field("Constructor Name")] })).toEqual({});
+    expect(isReservedKey("constructor")).toBe(true);
+    expect(isReservedKey("tostring")).toBe(false); // keys are lowercase, so only exact matches matter
   });
 
   it("needs a field, a short name, and can't contain itself", () => {
@@ -101,29 +115,48 @@ it("lists types with their fields in order and item counts", async () => {
   await expect(listItemTypes(failing as never)).rejects.toThrow("JWT expired");
 });
 
-it("stops an edit at the first failed step and explains it", async () => {
-  const draft: ItemTypeDraft = { name: "Bin", childTypeId: null, fields: [{ ...field("Harvest"), id: "f1", key: "harvest" }] };
-  const fails = (step: string, error: { code?: string; message: string }) => ({
-    from: (table: string) => {
-      const chain = {
-        update: () => chain,
-        delete: () => chain,
-        insert: async () => ({ error: step === `${table}.insert` ? error : null }),
-        eq: () => (table === "field_definitions" ? Promise.resolve({ error: step === "field_definitions.update" ? error : null }) : chain),
-        in: async () => ({ error: step === "field_definitions.delete" ? error : null }),
-        select: async () => ({ data: step === "item_types.update" ? null : [{ id: "t1" }], error: step === "item_types.update" ? error : null }),
-      };
-      return chain;
+it("saves the whole type in one call, with stable ids for retries", async () => {
+  const calls: { fn: string; args: Record<string, unknown> }[] = [];
+  const client = { rpc: async (fn: string, args: Record<string, unknown>) => (calls.push({ fn, args }), { error: null }) };
+  const saved = { ...field("Picked On"), id: "f1", key: "harvest_date", field_type: "date" as const };
+  const added = field("Variety", { field_type: "select", optionsText: "Wonderful, Granada", is_public: true });
+  const draft: ItemTypeDraft = { id: "t1", name: "  Bin ", childTypeId: "truck", fields: [added, saved] };
+
+  await saveItemType(client as never, "co-1", draft);
+  await saveItemType(client as never, "co-1", draft);
+  expect(calls[0]).toEqual({
+    fn: "save_item_type",
+    args: {
+      p_id: "t1",
+      p_company_id: "co-1",
+      p_name: "Bin",
+      p_child_type_id: "truck",
+      p_fields: [
+        { id: added.localId, key: "variety", label: "Variety", field_type: "select", options: ["Wonderful", "Granada"], required: false, is_public: true },
+        { id: "f1", key: "harvest_date", label: "Picked On", field_type: "date", options: [], required: false, is_public: false },
+      ],
     },
   });
-  const original = { ...draft, fields: [...draft.fields, { ...field("Old"), id: "f0", key: "old" }] };
-  const withNew = { ...draft, fields: [...draft.fields, field("New")] };
-  await expect(updateItemType(fails("item_types.update", { code: "23505", message: "dup" }) as never, "t1", draft, draft)).rejects.toThrow(
+  expect(calls[1]).toEqual(calls[0]); // a retry sends exactly the same save
+});
+
+it("turns database errors into messages people understand", async () => {
+  const failing = (error: { code?: string; message: string }) => ({ rpc: async () => ({ error }) });
+  const draft: ItemTypeDraft = { ...newItemTypeDraft(), name: "Bin", fields: [field("Notes")] };
+  const save = (error: { code?: string; message: string }) => saveItemType(failing(error) as never, "co-1", draft);
+  await expect(save({ code: "23505", message: 'duplicate key value violates unique constraint "item_types_company_name_ci"' })).rejects.toThrow(
     'An item type called "Bin" already exists.'
   );
-  await expect(updateItemType(fails("field_definitions.delete", { message: "boom" }) as never, "t1", draft, original)).rejects.toThrow("boom");
-  await expect(updateItemType(fails("field_definitions.update", { code: "42501", message: "rls" }) as never, "t1", draft, draft)).rejects.toThrow(
-    "Only admins can change item types."
-  );
-  await expect(updateItemType(fails("field_definitions.insert", { message: "bad" }) as never, "t1", withNew, draft)).rejects.toThrow("bad");
+  await expect(save({ code: "23505", message: "field_definitions_item_type_id_key_key" })).rejects.toThrow("Two fields have the same name.");
+  await expect(save({ code: "42501", message: "rls" })).rejects.toThrow("Only admins can change item types.");
+  await expect(save({ code: "23514", message: "check" })).rejects.toThrow(/isn't allowed/);
+  await expect(save({ message: "TypeError: Failed to fetch" })).rejects.toThrow(/Couldn't reach the server.*won't save twice/);
+  await expect(save({ message: "something else" })).rejects.toThrow("something else");
+});
+
+it('reads a field keyed "constructor" as empty instead of crashing', () => {
+  const def = { key: "constructor", label: "Constructor", field_type: "text" as const, options: [], required: true, is_public: false };
+  expect(fieldValue({}, "constructor")).toBe("");
+  expect(fieldValue({ constructor: "Acme" } as Record<string, string>, "constructor")).toBe("Acme");
+  expect(validateItemData([def], {})).toEqual({ errors: { constructor: "Constructor is required." }, data: {} });
 });

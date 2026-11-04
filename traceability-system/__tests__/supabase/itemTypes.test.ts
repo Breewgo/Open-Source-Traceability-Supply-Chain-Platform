@@ -1,5 +1,5 @@
 import type { PGlite } from "@electric-sql/pglite";
-import { blankField, createItemType, deleteItemType, loadItemType, updateItemType, type ItemTypeDraft } from "@/lib/itemTypes";
+import { blankField, deleteItemType, loadItemType, newItemTypeDraft, saveItemType, type ItemTypeDraft } from "@/lib/itemTypes";
 import { fetchFieldDefinitions, registerItem } from "@/lib/items";
 import { ADMIN_ID, COMPANY_ID, EMPLOYEE_ID, createDb } from "../helpers/pgdb";
 import { pgliteRest } from "../helpers/pgliteRest";
@@ -14,9 +14,11 @@ afterEach(() => db.close());
 
 const admin = () => pgliteRest(db, ADMIN_ID) as never;
 const employee = () => pgliteRest(db, EMPLOYEE_ID) as never;
+const count = async (sql: string, params: unknown[] = []) => (await db.query<{ n: number }>(`select count(*)::int as n from ${sql}`, params)).rows[0].n;
 
 const field = (label: string, extra: Partial<ReturnType<typeof blankField>> = {}) => ({ ...blankField(), label, ...extra });
 const pressDraft = (): ItemTypeDraft => ({
+  ...newItemTypeDraft(),
   name: "Press Run",
   childTypeId: BIN_TYPE,
   fields: [
@@ -27,50 +29,43 @@ const pressDraft = (): ItemTypeDraft => ({
 });
 
 it("lets an admin create a type whose fields become the registration form", async () => {
-  const id = await createItemType(admin(), COMPANY_ID, pressDraft());
-  const defs = await fetchFieldDefinitions(admin(), id);
+  const draft = pressDraft();
+  await saveItemType(admin(), COMPANY_ID, draft);
+  const defs = await fetchFieldDefinitions(admin(), draft.id);
   expect(defs).toEqual([
     { key: "press_date", label: "Press Date", field_type: "date", options: [], required: true, is_public: true },
     { key: "machine", label: "Machine", field_type: "select", options: ["Press A", "Press B"], required: false, is_public: false },
     { key: "yield_l", label: "Yield (L)", field_type: "number", options: [], required: false, is_public: false },
   ]);
   // Employees can read it (they need the form) and register an item with it.
-  expect(await fetchFieldDefinitions(employee(), id)).toHaveLength(3);
-  await registerItem(employee(), { itemTypeId: id, data: { press_date: "2026-11-02" }, userId: EMPLOYEE_ID, companyId: COMPANY_ID });
+  expect(await fetchFieldDefinitions(employee(), draft.id)).toHaveLength(3);
+  await registerItem(employee(), { itemTypeId: draft.id, data: { press_date: "2026-11-02" }, userId: EMPLOYEE_ID, companyId: COMPANY_ID });
 });
 
 it("won't let an employee create, change or delete item types", async () => {
-  await expect(createItemType(employee(), COMPANY_ID, pressDraft())).rejects.toThrow(/Only admins/);
+  await expect(saveItemType(employee(), COMPANY_ID, pressDraft())).rejects.toThrow(/Only admins/);
   const original = (await loadItemType(employee(), BIN_TYPE))!;
-  await expect(updateItemType(employee(), BIN_TYPE, { ...original, name: "Crate" }, original)).rejects.toThrow(/Only admins/);
+  await expect(saveItemType(employee(), COMPANY_ID, { ...original, name: "Crate", fields: [] })).rejects.toThrow(/Only admins/);
   await expect(deleteItemType(employee(), BIN_TYPE, "Bin")).rejects.toThrow(/Only admins/);
-  expect((await loadItemType(admin(), BIN_TYPE))!.name).toBe("Bin");
-});
-
-it("explains a duplicate name and leaves nothing half-made", async () => {
-  await expect(createItemType(admin(), COMPANY_ID, { ...pressDraft(), name: "Bin" })).rejects.toThrow('An item type called "Bin" already exists.');
-  const dupFields = { ...pressDraft(), fields: [field("Notes"), { ...field("Notes"), key: "notes" }] };
-  await expect(createItemType(admin(), COMPANY_ID, dupFields)).rejects.toThrow();
-  const { rows } = await db.query("select 1 from item_types where name = 'Press Run'");
-  expect(rows).toEqual([]);
+  const bin = (await loadItemType(admin(), BIN_TYPE))!;
+  expect(bin.name).toBe("Bin");
+  expect(bin.fields).toHaveLength(2); // the employee's save removed nothing
 });
 
 it("edits a type: renames, reorders, removes, re-adds and adds fields, keeping saved keys", async () => {
   const original = (await loadItemType(admin(), BIN_TYPE))!;
   expect(original.fields.map((f) => f.key)).toEqual(["harvest_date", "weight_lbs"]);
-  const [harvest, weight] = original.fields;
+  const [harvest] = original.fields;
 
-  const draft: ItemTypeDraft = {
+  await saveItemType(admin(), COMPANY_ID, {
+    ...original,
     name: "Field Bin",
-    childTypeId: null,
     fields: [
       field("Variety", { field_type: "select", optionsText: "Wonderful, Granada", is_public: true }),
       { ...harvest, label: "Picked On" }, // relabelled: key stays harvest_date
-      field("Weight (lbs)", { field_type: "number" }), // removed and added back
+      field("Weight (lbs)", { field_type: "number" }), // removed and added back in the same save
     ],
-  };
-  void weight;
-  await updateItemType(admin(), BIN_TYPE, draft, original);
+  });
 
   const saved = (await loadItemType(admin(), BIN_TYPE))!;
   expect(saved.name).toBe("Field Bin");
@@ -79,23 +74,64 @@ it("edits a type: renames, reorders, removes, re-adds and adds fields, keeping s
     ["harvest_date", "Picked On"],
     ["weight_lbs", "Weight (lbs)"],
   ]);
-  // The seeded bin's saved values still line up with the kept key.
-  const { rows } = await db.query<{ v: string }>(
-    "select data->>'harvest_date' as v from items where id = '00000000-0000-0000-0000-0000000b1001'"
-  );
-  expect(rows[0].v).toBeTruthy();
+  expect(saved.fields[1].id).toBe(harvest.id);
+});
+
+describe("regressions from review", () => {
+  it("saves all or nothing: a failing step leaves the type exactly as it was", async () => {
+    const original = (await loadItemType(admin(), BIN_TYPE))!;
+    // Rename, drop a field, and add two new fields that clash: the clash is only
+    // found at the very end, after the rename and the delete have already run.
+    const broken: ItemTypeDraft = {
+      ...original,
+      name: "Renamed Bin",
+      fields: [original.fields[0], { ...field("Notes"), key: "notes" }, { ...field("Notes 2"), key: "notes" }],
+    };
+    await expect(saveItemType(admin(), COMPANY_ID, broken)).rejects.toThrow("Two fields have the same name.");
+    expect(await loadItemType(admin(), BIN_TYPE)).toEqual(original);
+  });
+
+  it("retrying a save whose reply was lost repeats it instead of failing or duplicating", async () => {
+    const draft = pressDraft();
+    await saveItemType(admin(), COMPANY_ID, draft); // reached the database, reply lost
+    await saveItemType(admin(), COMPANY_ID, draft); // the user presses Save again
+    expect(await count("item_types where name = 'Press Run'")).toBe(1);
+    expect(await count("field_definitions where item_type_id = $1", [draft.id])).toBe(3);
+
+    // Same for an edit retried after adding a field.
+    const edited = { ...(await loadItemType(admin(), draft.id))!, fields: [...(await loadItemType(admin(), draft.id))!.fields] };
+    edited.fields.push(field("Operator"));
+    await saveItemType(admin(), COMPANY_ID, edited);
+    await saveItemType(admin(), COMPANY_ID, edited);
+    expect(await count("field_definitions where item_type_id = $1", [draft.id])).toBe(4);
+  });
+
+  it('refuses "Press Run" and "press run" from two builders that were already open', async () => {
+    // Both builders loaded before either saved, so neither saw the other's name.
+    await saveItemType(admin(), COMPANY_ID, pressDraft());
+    await expect(saveItemType(admin(), COMPANY_ID, { ...pressDraft(), name: "press run" })).rejects.toThrow(
+      'An item type called "press run" already exists.'
+    );
+    expect(await count("item_types where lower(name) = 'press run'")).toBe(1);
+  });
+
+  it('never stores a field keyed "constructor", even if the app check is skipped', async () => {
+    const draft = { ...pressDraft(), fields: [{ ...field("Constructor"), key: "constructor" }] };
+    await expect(saveItemType(admin(), COMPANY_ID, draft)).rejects.toThrow(/isn't allowed/);
+    expect(await count("item_types where name = 'Press Run'")).toBe(0);
+  });
 });
 
 it("won't delete a type that items were registered with, but deletes an unused one with its fields", async () => {
   await expect(deleteItemType(admin(), BIN_TYPE, "Bin")).rejects.toThrow("Can't delete Bin: items have already been registered with it.");
 
-  const id = await createItemType(admin(), COMPANY_ID, pressDraft());
-  await deleteItemType(admin(), id, "Press Run");
-  expect(await loadItemType(admin(), id)).toBeNull();
-  const { rows } = await db.query("select 1 from field_definitions where item_type_id = $1", [id]);
-  expect(rows).toEqual([]);
+  const draft = pressDraft();
+  await saveItemType(admin(), COMPANY_ID, draft);
+  await deleteItemType(admin(), draft.id, "Press Run");
+  expect(await loadItemType(admin(), draft.id)).toBeNull();
+  expect(await count("field_definitions where item_type_id = $1", [draft.id])).toBe(0);
 });
 
-it("hides other companies' and anonymous access to item types", async () => {
+it("hides item types from anonymous visitors", async () => {
   expect(await loadItemType(pgliteRest(db, null) as never, BIN_TYPE)).toBeNull();
 });

@@ -1,4 +1,4 @@
-import type { FieldDefinition } from "@/lib/items";
+import { fieldValue, type FieldDefinition } from "@/lib/items";
 
 type Props = {
   fields: FieldDefinition[];
@@ -26,7 +26,7 @@ export default function ItemFields({ fields, values, onChange, errors = {}, idPr
               {!def.is_public && <span className="font-normal text-gray-500"> (private)</span>}
             </label>
             {def.field_type === "select" ? (
-              <select id={id} value={values[def.key] ?? ""} onChange={(e) => onChange(def.key, e.target.value)} className={inputClasses}>
+              <select id={id} value={fieldValue(values, def.key)} onChange={(e) => onChange(def.key, e.target.value)} className={inputClasses}>
                 <option value="">Choose…</option>
                 {def.options.map((o) => (
                   <option key={o} value={o}>
@@ -39,12 +39,12 @@ export default function ItemFields({ fields, values, onChange, errors = {}, idPr
                 id={id}
                 type={def.field_type === "number" ? "number" : def.field_type === "date" ? "date" : "text"}
                 inputMode={def.field_type === "number" ? "decimal" : undefined}
-                value={values[def.key] ?? ""}
+                value={fieldValue(values, def.key)}
                 onChange={(e) => onChange(def.key, e.target.value)}
                 className={inputClasses}
               />
             )}
-            {errors[def.key] && <p className="text-sm font-medium text-red-700">{errors[def.key]}</p>}
+            {Object.hasOwn(errors, def.key) && <p className="text-sm font-medium text-red-700">{errors[def.key]}</p>}
           </div>
         );
       })}
