@@ -4,10 +4,16 @@ import { useRouter } from "next/navigation";
 import RequireRole from "@/components/RequireRole";
 import { Button, Card, Muted, Screen } from "@/components/ui";
 import { signOut } from "@/lib/session";
+import {useState} from "react";
+
+// All sections.
+const sections = ["Trace Data", "Object Data", "Customer Reports", "Users"] as const;
+type Section = (typeof sections)[number];
 
 // Management home.
 export default function AdminHome() {
   const router = useRouter();
+  const [section, setSection] = useState<Section>("Trace Data");
 
   async function handleSignOut() {
     await signOut();
@@ -17,29 +23,46 @@ export default function AdminHome() {
   return (
     <RequireRole role="admin">
       {({ profile }) => (
-        <Screen title="Management" actions={<Button variant="secondary" onClick={handleSignOut}>Sign out</Button>}>
-          <Muted className="mb-3">Signed in as {profile.full_name || "admin"}</Muted>
-          <Card>
-            <h2 className="mb-1 text-lg font-semibold">Recent Scans</h2>
-            <Muted className="mb-3">Bins scanned by employees, updated live as their phones sync.</Muted>
-            <Button onClick={() => router.push("/admin/scans")}>View recent scans</Button>
-          </Card>
-          <Card>
-            <h2 className="mb-1 text-lg font-semibold">Items</h2>
-            <Muted className="mb-3">Register a bin, truck or batch and print its QR code.</Muted>
-            <Button onClick={() => router.push("/items/new")}>Register item</Button>
-          </Card>
-          <Card>
-            <h2 className="mb-1 text-lg font-semibold">Item Types &amp; Forms</h2>
-            <Muted className="mb-3">Choose what each kind of item records. Each type&apos;s fields become its registration form.</Muted>
-            <Button onClick={() => router.push("/admin/item-types")}>Edit item types</Button>
-          </Card>
-          <Card>
-            <h2 className="mb-1 text-lg font-semibold">Field App</h2>
-            <Muted className="mb-3">Open the employee scanner.</Muted>
-            <Button variant="secondary" onClick={() => router.push("/employee")}>Open scanner</Button>
-          </Card>
-        </Screen>
+          <div className={`flex min-h-dvh flex-col bg-gray-100 text-gray-900 md:flex-row`}>
+              <aside className={`shrink-0 bg-primary p-4 text-tertiary md:w-64`}>
+                  <div className={`border-b border-white/30 px-3 py-4 text-4xl font-bold`}>
+                      Langers
+                  </div>
+
+                  <p className ="px-3 pt-4 pb-2 text-xs text-gray-300">
+                      Manager Dashboard
+                  </p>
+
+                  <nav aria-label={`Manager Dashboard`} className={`flex flex-wrap gap-2 md:flex-col`}>
+                      {sections.map((item) => (
+                          <button
+                              key={item}
+                              type={`button`}
+                              aria-pressed={section === item}
+                              onClick={() => setSection(item)}
+                              className={`rounded-lg px-4 py-3 text-left font-semibold ${
+                                  section === item
+                              }`}
+                          >
+                              {item}
+                          </button>
+                      ))}
+                  </nav>
+              </aside>
+
+              <div className={`min-w-0 flex-1`}>
+                  <header className={`flex items-center justify-between border-b border-gray-200 bg-tertiary px-6 py-4`}>
+                      <span className={`text-sm font-normal text-gray-600`}>
+                          Management / {section}
+                      </span>
+                      <Muted>Signed in as {profile.full_name || "admin"}</Muted>
+                      <span className={`grid size-11 place-items-center rounded-full bg-primary font-bold text-tertiary`}>
+                          {(profile.full_name || "Admin").trim().split(/\s+/).map((word) => word.charAt(0)).join("").toUpperCase()}
+                      </span>
+                  </header>
+              </div>
+
+          </div>
       )}
     </RequireRole>
   );
