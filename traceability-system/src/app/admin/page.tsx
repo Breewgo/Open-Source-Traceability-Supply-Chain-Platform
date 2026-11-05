@@ -35,6 +35,11 @@ export default function AdminHome() {
             <Button onClick={() => router.push("/admin/item-types")}>Edit item types</Button>
           </Card>
           <Card>
+            <h2 className="mb-1 text-lg font-semibold">Team</h2>
+            <Muted className="mb-3">See who has access and invite new employees or admins.</Muted>
+            <Button onClick={() => router.push("/admin/team")}>Manage team</Button>
+          </Card>
+          <Card>
             <h2 className="mb-1 text-lg font-semibold">Field App</h2>
             <Muted className="mb-3">Open the employee scanner.</Muted>
             <Button variant="secondary" onClick={() => router.push("/employee")}>Open scanner</Button>

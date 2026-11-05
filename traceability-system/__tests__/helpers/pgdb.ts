@@ -20,7 +20,7 @@ const SUPABASE_SHIM = `
   create role anon nologin;
   create role authenticated nologin;
   create schema auth;
-  create table auth.users (id uuid primary key, email text unique);
+  create table auth.users (id uuid primary key, email text unique, email_confirmed_at timestamptz, last_sign_in_at timestamptz);
   create function auth.uid() returns uuid language sql stable as $$
     select nullif(current_setting('request.jwt.claim.sub', true), '')::uuid
   $$;
@@ -35,7 +35,8 @@ export async function createDb(): Promise<PGlite> {
   const db = await PGlite.create({ extensions: { pgcrypto } });
   await db.exec(SUPABASE_SHIM);
   await db.exec(read("supabase/schema.sql"));
-  await db.query("insert into auth.users (id, email) values ($1, 'admin@test.com'), ($2, 'employee@test.com')", [
+  // Both test accounts have signed in before (so they aren't "pending" invites).
+  await db.query("insert into auth.users (id, email, email_confirmed_at, last_sign_in_at) values ($1, 'admin@test.com', now(), now()), ($2, 'employee@test.com', now(), now())", [
     ADMIN_ID,
     EMPLOYEE_ID,
   ]);

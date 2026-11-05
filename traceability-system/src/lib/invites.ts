@@ -1,0 +1,155 @@
+import type { SupabaseClient, User } from "@supabase/supabase-js";
+import type { Role } from "./session";
+
+// Admin invites an employee (#5, #32, #33): Supabase emails them a link to set their
+// own password, and their profile is created in the admin's company. Runs on the
+// server with the service key (see src/app/api/invites/).
+
+export type InviteInput = { fullName: string; email: string; role: Role };
+export type InviteResult = { status: number; body: { message: string; userId?: string; field?: keyof InviteInput } };
+type Admin = Pick<SupabaseClient, "auth" | "from">;
+type AuthError = { message: string; status?: number; code?: string } | null;
+
+const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+// How long after an account is created we still treat it as "made by this request".
+const JUST_CREATED_MS = 2 * 60 * 1000;
+
+export function validateInvite(input: unknown) {
+  const raw = input && typeof input === "object" ? (input as Record<string, unknown>) : {};
+  const fullName = typeof raw.fullName === "string" ? raw.fullName.trim() : "";
+  const email = typeof raw.email === "string" ? raw.email.trim().toLowerCase() : "";
+  const role = raw.role;
+  const errors: Partial<Record<keyof InviteInput, string>> = {};
+  if (!fullName) errors.fullName = "Enter their name.";
+  else if (fullName.length > 80) errors.fullName = "Keep the name under 80 characters.";
+  if (!email) errors.email = "Enter their email.";
+  else if (!EMAIL.test(email) || email.length > 254) errors.email = "That doesn't look like an email address.";
+  if (role !== "admin" && role !== "employee") errors.role = "Choose a role.";
+  return { errors, value: { fullName, email, role: role as Role } };
+}
+
+const fail = (status: number, message: string, field?: keyof InviteInput): InviteResult => ({ status, body: { message, field } });
+const ok = (status: number, message: string, userId?: string): InviteResult => ({ status, body: { message, userId } });
+const hasSignedIn = (user: Pick<User, "last_sign_in_at"> | null | undefined) => Boolean(user?.last_sign_in_at);
+
+// Only a signed-in admin may manage invites, and only in their own company.
+async function requireAdmin(admin: Admin, accessToken: string | null) {
+  if (!accessToken) return fail(401, "Sign in again to manage invites.");
+  const caller = await admin.auth.getUser(accessToken);
+  if (caller.error || !caller.data.user) return fail(401, "Sign in again to manage invites.");
+  const me = await admin.from("profiles").select("company_id, role").eq("id", caller.data.user.id).maybeSingle();
+  if (me.error) return fail(500, me.error.message);
+  if (!me.data || me.data.role !== "admin") return fail(403, "Only admins can manage invites.");
+  return { id: caller.data.user.id, companyId: me.data.company_id as string };
+}
+
+export async function inviteEmployee({
+  admin,
+  accessToken,
+  input,
+  redirectTo,
+}: {
+  admin: Admin;
+  accessToken: string | null;
+  input: unknown;
+  redirectTo: string;
+}): Promise<InviteResult> {
+  const me = await requireAdmin(admin, accessToken);
+  if ("status" in me) return me;
+
+  const { errors, value } = validateInvite(input);
+  const first = (Object.keys(errors) as (keyof InviteInput)[])[0];
+  if (first) return fail(400, errors[first]!, first);
+  const { email, fullName, role } = value;
+  const options = { redirectTo, data: { full_name: fullName } };
+
+  // Already invited? (profiles.email is written only here, always lowercase.)
+  const existing = await admin.from("profiles").select("id, company_id").eq("email", email).maybeSingle();
+  if (existing.error) return fail(500, existing.error.message);
+  if (existing.data) return resendOrRefuse(admin, me.companyId, existing.data, email, options);
+
+  // Send the invite. If the address already has an account that was never confirmed,
+  // Supabase re-sends to that account instead of failing, so the user below may not be new.
+  const invited = await admin.auth.admin.inviteUserByEmail(email, options);
+  if (invited.error || !invited.data.user) return fail(...inviteError(invited.error, email));
+  const user = invited.data.user;
+
+  const profile = await admin
+    .from("profiles")
+    .insert({ id: user.id, company_id: me.companyId, full_name: fullName, role, email });
+  if (!profile.error) return ok(201, `Invite sent to ${email}.`, user.id);
+
+  // A profile already exists for this account (another admin just invited them, or it
+  // predates the email column). Never delete someone else's account.
+  const owner = await admin.from("profiles").select("id, company_id").eq("id", user.id).maybeSingle();
+  if (owner.data) {
+    if (owner.data.company_id !== me.companyId) return fail(409, `${email} already has an account.`, "email");
+    await admin.from("profiles").update({ email }).eq("id", user.id);
+    return ok(200, `Invite sent to ${email}.`, user.id);
+  }
+
+  // Undo only an account this request just created, so nobody is left with a login
+  // that can't use the app.
+  const justCreated = !hasSignedIn(user) && Date.now() - Date.parse(user.created_at) < JUST_CREATED_MS;
+  if (!justCreated) return fail(500, "The invite couldn't be finished. Try again.");
+  const removed = await admin.auth.admin.deleteUser(user.id);
+  if (removed.error) {
+    return fail(500, `The invite couldn't be finished. Remove ${email} under Supabase → Authentication → Users, then try again.`);
+  }
+  return fail(500, "The invite couldn't be finished, so the link in that email won't work. Try again.");
+}
+
+async function resendOrRefuse(
+  admin: Admin,
+  companyId: string,
+  existing: { id: string; company_id: string },
+  email: string,
+  options: { redirectTo: string; data: { full_name: string } }
+): Promise<InviteResult> {
+  // Don't say which company: just that the address is taken.
+  if (existing.company_id !== companyId) return fail(409, `${email} already has an account.`, "email");
+  const account = await admin.auth.admin.getUserById(existing.id);
+  if (account.error) return fail(500, account.error.message);
+  if (hasSignedIn(account.data.user)) return fail(409, `${email} is already on your team.`, "email");
+  // Still pending: send the invite again (same account, new link).
+  const resent = await admin.auth.admin.inviteUserByEmail(email, options);
+  if (resent.error) return fail(...inviteError(resent.error, email));
+  return ok(200, `Invite sent to ${email} again.`, existing.id);
+}
+
+// Cancels an invite nobody has accepted yet: deletes the account (its profile goes with it).
+export async function cancelInvite({
+  admin,
+  accessToken,
+  userId,
+}: {
+  admin: Admin;
+  accessToken: string | null;
+  userId: string;
+}): Promise<InviteResult> {
+  const me = await requireAdmin(admin, accessToken);
+  if ("status" in me) return me;
+  if (userId === me.id) return fail(400, "You can't cancel your own account.");
+  const target = await admin.from("profiles").select("id, company_id, email").eq("id", userId).maybeSingle();
+  if (target.error) return fail(500, target.error.message);
+  if (!target.data || target.data.company_id !== me.companyId) return fail(404, "That invite doesn't exist anymore.");
+  const account = await admin.auth.admin.getUserById(userId);
+  if (account.error) return fail(500, account.error.message);
+  if (hasSignedIn(account.data.user)) return fail(409, "They've already accepted the invite, so it can't be cancelled.");
+  const removed = await admin.auth.admin.deleteUser(userId);
+  if (removed.error) return fail(500, removed.error.message);
+  return ok(200, `Invite to ${target.data.email ?? "them"} cancelled.`);
+}
+
+export function inviteError(error: AuthError, email: string): [number, string, (keyof InviteInput)?] {
+  const code = error?.code ?? "";
+  const text = error?.message ?? "";
+  if (code === "email_exists" || code === "user_already_exists" || /already (been )?registered/i.test(text))
+    return [409, `${email} already has an account.`, "email"];
+  if (code === "email_address_invalid" || code === "email_address_not_authorized")
+    return [400, "Supabase won't send email to that address. Check it's spelled right.", "email"];
+  if (error?.status === 429 || code === "over_email_send_rate_limit" || code === "over_request_rate_limit")
+    return [429, "Too many emails were sent recently. Wait a bit and try again (see the email setup in the README)."];
+  if (/error sending|smtp/i.test(text)) return [502, "The invite email couldn't be sent. Check the email (SMTP) settings in Supabase."];
+  return [500, text || "The invite couldn't be sent."];
+}

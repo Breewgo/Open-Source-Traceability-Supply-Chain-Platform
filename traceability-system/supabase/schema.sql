@@ -244,3 +244,37 @@ $$;
 
 revoke all on function public.save_item_type(uuid, uuid, text, uuid, jsonb) from public;
 grant execute on function public.save_item_type(uuid, uuid, text, uuid, jsonb) to authenticated;
+
+-- ============================================================================
+-- Account invites (Sprint 2, #5). Safe to run again on an existing project.
+-- ============================================================================
+
+-- The email an employee was invited with. Only the invite route (service key)
+-- writes it, and only admins can read it, through team_members() below.
+alter table profiles add column if not exists email text;
+
+-- Column permissions: everyone keeps reading names and roles (scans and the
+-- recent-scans page need them), but nobody reads or edits email directly.
+revoke select, update on profiles from anon, authenticated;
+grant select (id, company_id, full_name, role, created_at) on profiles to authenticated;
+grant update (full_name, role) on profiles to authenticated;
+
+-- The admin's team, with each person's email and whether they've accepted their
+-- invite yet (signed in at least once). Admins only.
+create or replace function public.team_members()
+returns table (id uuid, full_name text, email text, role text, created_at timestamptz, pending boolean)
+language plpgsql stable security definer set search_path = public as $$
+begin
+  if not is_admin() then
+    raise exception 'Only admins can see the team.' using errcode = '42501';
+  end if;
+  return query
+    select p.id, p.full_name, p.email, p.role, p.created_at, (u.last_sign_in_at is null)
+    from profiles p join auth.users u on u.id = p.id
+    where p.company_id = my_company_id()
+    order by p.full_name;
+end;
+$$;
+
+revoke all on function public.team_members() from public;
+grant execute on function public.team_members() to authenticated;
