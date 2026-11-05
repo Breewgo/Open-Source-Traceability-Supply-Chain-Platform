@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState, type FormEvent } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import Button from "@/components/ButtonMobile";
@@ -45,7 +46,7 @@ export default function LoginScreen({ client = supabase }: { client?: SupabaseCl
 
     const noProfile = !loading && session && !profile;
     const message =
-        error || (noProfile ? "Signed in, but this account has no profile yet. Ask an admin (see supabase/seed.sql)." : "");
+        error || (noProfile ? "Signed in, but this account isn't set up yet. Ask your manager to invite you." : "");
 
     return (
         <main className="flex flex-col bg-primary min-h-screen px-5">
@@ -95,6 +96,10 @@ export default function LoginScreen({ client = supabase }: { client?: SupabaseCl
                                     className={inputClasses}
                                 />
                             </div>
+
+                            <Link href="/forgot-password" className="-mt-2 self-end text-sm font-medium text-primary underline">
+                                Forgot password?
+                            </Link>
 
                             {message && (
                                 <p role="alert" className="text-sm font-medium text-red-700">

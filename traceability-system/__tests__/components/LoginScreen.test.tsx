@@ -94,3 +94,9 @@ it("uses the app's own Supabase client when the page doesn't pass one", async ()
   await waitFor(() => expect(replace).toHaveBeenCalledWith("/admin"));
   shared.client = null;
 });
+
+it("links to forgot password", () => {
+  const { client } = fakeAuthClient();
+  render(<LoginScreen client={client} />);
+  expect(screen.getByRole("link", { name: "Forgot password?" }).getAttribute("href")).toBe("/forgot-password");
+});

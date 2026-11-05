@@ -44,6 +44,12 @@ const config = {
       "./src/lib/itemTypes.ts",
       "./src/components/ItemTypeBuilder.tsx",
       "./src/components/ItemTypesScreen.tsx",
+      "./src/lib/invites.ts",
+      "./src/lib/team.ts",
+      "./src/app/api/invites/route.ts",
+      "./src/components/TeamScreen.tsx",
+      "./src/components/SetPasswordScreen.tsx",
+      "./src/components/ForgotPasswordScreen.tsx",
     ].map((file) => [file, { lines: 70, statements: 70 }])
   ),
 };
