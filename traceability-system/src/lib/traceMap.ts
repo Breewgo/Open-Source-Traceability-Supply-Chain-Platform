@@ -1,7 +1,5 @@
 import { createClient } from '@supabase/supabase-js';
-import { Coords } from 'leaflet';
 
-const TRUCK_TYPE_ID = "00000000-0000-0000-0000-0000000000a1"; // temporary hard-coded truck type ID for now; will be replaced with a real value momentarily
 
 export type TraceMapStop = {
   id: string;
