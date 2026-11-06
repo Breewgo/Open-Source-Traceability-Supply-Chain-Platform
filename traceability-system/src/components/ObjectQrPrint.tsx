@@ -7,7 +7,7 @@ import { traceUrl } from "@/lib/items";
 import { qrSvgDataUrl } from "@/lib/qrImage";
 import { shortObjectId, type ObjectRecord } from "@/lib/objectRecords";
 
-type Props = { records: ObjectRecord[]; name: string; origin?: string };
+type Props = { records: Pick<ObjectRecord, "id">[]; name: string; origin?: string };
 type Label = { id: string; qr: string };
 
 export default function ObjectQrPrint({ records, name, origin }: Props) {

@@ -1,5 +1,5 @@
 /** @jest-environment jsdom */
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import ObjectRecordsTable from "@/components/ObjectRecordsTable";
 import { fetchObjectRecords, type ObjectRecord } from "@/lib/objectRecords";
 
@@ -9,7 +9,8 @@ jest.mock("@/lib/objectRecords", () => ({
 const fetchRecords = jest.mocked(fetchObjectRecords);
 const client = {} as never;
 const id = (number: number) => `00000000-0000-0000-0000-${String(number).padStart(12, "0")}`;
-const rows = (count: number) => Array.from({ length: count }, (_, index) => ({ id: id(index + 1) }));
+const record = (number: number): ObjectRecord => ({ id: id(number), created_at: "2026-11-06T18:00:00+00:00" });
+const rows = (count: number) => Array.from({ length: count }, (_, index) => record(index + 1));
 const originalCreateUrl = Object.getOwnPropertyDescriptor(URL, "createObjectURL");
 const originalRevokeUrl = Object.getOwnPropertyDescriptor(URL, "revokeObjectURL");
 
@@ -84,8 +85,29 @@ it("selects only the current page, preserves other pages and reports mixed selec
   expect((screen.getByRole("checkbox", { name: `Select ${id(1)}` }) as HTMLInputElement).checked).toBe(false);
 });
 
+it("displays each record's creation time in the Created column", async () => {
+  fetchRecords.mockResolvedValue([
+    { id: id(1), created_at: "2026-11-06T18:00:00+00:00" },
+    { id: id(2), created_at: "2026-11-07T21:30:00+00:00" },
+  ]);
+  render(<ObjectRecordsTable client={client} typeId="bins" name="Bin" />);
+  const table = await screen.findByRole("table", { name: "Registered Bin records" });
+  expect(within(table).getAllByRole("columnheader").map((header) => header.textContent)).toEqual([
+    "", "Bin ID", "UUID", "Created", "Actions",
+  ]);
+  const firstRow = screen.getByText(id(1)).closest("tr")!;
+  const secondRow = screen.getByText(id(2)).closest("tr")!;
+  const firstTime = within(firstRow).getAllByRole("cell")[3].querySelector("time")!;
+  const secondTime = within(secondRow).getAllByRole("cell")[3].querySelector("time")!;
+  expect(firstTime.dateTime).toBe("2026-11-06T18:00:00+00:00");
+  expect(secondTime.dateTime).toBe("2026-11-07T21:30:00+00:00");
+  expect(firstTime.textContent).not.toBe("");
+  expect(firstTime.textContent).not.toBe("Invalid Date");
+  expect(secondTime.textContent).not.toBe(firstTime.textContent);
+});
+
 it("filters case-insensitively, resets page/selection and handles zero matches", async () => {
-  fetchRecords.mockResolvedValue([{ id: "abcdefab-0000-0000-0000-000000000001" }, ...rows(7)]);
+  fetchRecords.mockResolvedValue([{ ...record(1), id: "abcdefab-0000-0000-0000-000000000001" }, ...rows(7)]);
   render(<ObjectRecordsTable client={client} typeId="bins" name="Bin" />);
   await screen.findByText(id(1));
   fireEvent.click(screen.getByRole("checkbox", { name: `Select ${id(1)}` }));
@@ -94,7 +116,7 @@ it("filters case-insensitively, resets page/selection and handles zero matches",
   expect(screen.getByText("Showing 1–1 of 1 records")).toBeTruthy();
   expect((screen.getByRole("button", { name: "Print QR" }) as HTMLButtonElement).disabled).toBe(true);
   fireEvent.change(screen.getByRole("searchbox"), { target: { value: "missing" } });
-  expect(screen.getByText("No records match your search.")).toBeTruthy();
+  expect(screen.getByText("No records match your search.").closest("td")?.colSpan).toBe(5);
   expect(screen.getByText("Showing 0–0 of 0 records")).toBeTruthy();
   expect((screen.getByRole("button", { name: "Export" }) as HTMLButtonElement).disabled).toBe(true);
 });
@@ -136,13 +158,13 @@ it("clears selection and pagination on refresh even when the server returns the 
 
 it("hides old rows on a category change and ignores a late response from the old category", async () => {
   const old = deferred<ObjectRecord[]>();
-  fetchRecords.mockReturnValueOnce(old.promise).mockResolvedValueOnce([{ id: id(50) }]);
+  fetchRecords.mockReturnValueOnce(old.promise).mockResolvedValueOnce([record(50)]);
   const { rerender } = render(<ObjectRecordsTable client={client} typeId="bins" name="Bin" />);
   const oldSignal = fetchRecords.mock.calls[0][2]!;
   rerender(<ObjectRecordsTable client={client} typeId="trucks" name="Truck" />);
   expect(oldSignal.aborted).toBe(true);
   await screen.findByText(id(50));
-  await act(async () => old.resolve([{ id: id(1) }]));
+  await act(async () => old.resolve([record(1)]));
   expect(screen.queryByText(id(1))).toBeNull();
   expect(screen.getByText(id(50))).toBeTruthy();
 });
@@ -175,7 +197,7 @@ it("shows a failed load and lets Retry recover without old rows or selection", a
 it("provides an honest empty state, registration link and row consumer action", async () => {
   fetchRecords.mockResolvedValueOnce([]).mockResolvedValueOnce(rows(1));
   render(<ObjectRecordsTable client={client} typeId="bins" name="Bin" />);
-  expect(await screen.findByText("No Bin instances yet.")).toBeTruthy();
+  expect((await screen.findByText("No Bin instances yet.")).closest("td")?.colSpan).toBe(5);
   expect(screen.getByRole("link", { name: "+ Create instance" }).getAttribute("href")).toBe("/items/new");
   expect((screen.getByRole("checkbox", { name: "Select all records on this page" }) as HTMLInputElement).disabled).toBe(true);
   fireEvent.click(screen.getByRole("button", { name: "Refresh records" }));

@@ -148,7 +148,7 @@ export default function ObjectRecordsTable({ client, typeId, name }: Props) {
                     </td>
                   </tr>
                 ))}
-                {!visible.length && <tr><td colSpan={4} className="px-6 py-12 text-center text-gray-500">
+                {!visible.length && <tr><td colSpan={5} className="px-6 py-12 text-center text-gray-500">
                   {search ? "No records match your search." : `No ${name} instances yet.`}
                 </td></tr>}
               </tbody>

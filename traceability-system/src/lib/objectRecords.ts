@@ -34,9 +34,9 @@ export async function fetchObjectRecords(
 }
 
 // A short display label, not a new business ID. The full UUID remains visible.
-export const shortObjectId = (record: ObjectRecord) => record.id.slice(-8);
+export const shortObjectId = (record: Pick<ObjectRecord, "id">) => record.id.slice(-8);
 
-export function objectRecordsCsv(name: string, records: ObjectRecord[]): string {
+export function objectRecordsCsv(name: string, records: Pick<ObjectRecord, "id">[]): string {
   const cell = (value: string) => {
     // Quoting alone does not stop spreadsheets from evaluating a formula.
     const text = /^\s*[=+\-@]/.test(value) ? `'${value}` : value;

@@ -1,6 +1,9 @@
 import { fetchObjectRecords, objectRecordsCsv, shortObjectId } from "@/lib/objectRecords";
 
 const id = (number: number) => `00000000-0000-0000-0000-${String(number).padStart(12, "0")}`;
+const record = (number: number) => ({
+  id: id(number), created_at: `2026-11-06T18:${String(number).padStart(2, "0")}:00+00:00`,
+});
 type Reply = { data: unknown; error: { message: string } | null };
 
 function fakeClient(replies: (Reply | (() => Promise<Reply>))[]) {
@@ -21,17 +24,17 @@ function fakeClient(replies: (Reply | (() => Promise<Reply>))[]) {
 
 it("reads every page with stable cursor ordering and the selected type filter", async () => {
   const { client, from, queries } = fakeClient([
-    { data: [{ id: id(1) }, { id: id(2) }], error: null },
-    { data: [{ id: id(3) }], error: null },
+    { data: [record(1), record(2)], error: null },
+    { data: [record(3)], error: null },
     { data: [], error: null },
   ]);
   const controller = new AbortController();
-  expect(await fetchObjectRecords(client, "bin-type", controller.signal)).toEqual([
-    { id: id(1) }, { id: id(2) }, { id: id(3) },
+  expect(await fetchObjectRecords(client, "bin-type", controller.signal)).toStrictEqual([
+    record(1), record(2), record(3),
   ]);
   expect(from.mock.calls).toEqual([["items"], ["items"], ["items"]]);
   for (const query of queries) {
-    expect(query.select).toHaveBeenCalledWith("id");
+    expect(query.select).toHaveBeenCalledWith("id, created_at");
     expect(query.eq).toHaveBeenCalledWith("item_type_id", "bin-type");
     expect(query.order).toHaveBeenCalledWith("id", { ascending: true });
     expect(query.limit).toHaveBeenCalledWith(500);
@@ -56,7 +59,7 @@ it("rejects a missing type before making any request", async () => {
 
 it("propagates a later-page error instead of returning an incomplete export", async () => {
   const { client, from } = fakeClient([
-    { data: [{ id: id(1) }], error: null },
+    { data: [record(1)], error: null },
     { data: null, error: { message: "JWT expired" } },
   ]);
   await expect(fetchObjectRecords(client, "bin-type")).rejects.toThrow("JWT expired");
@@ -75,8 +78,8 @@ it.each([null, {}, "wrong payload"])("rejects a malformed response: %p", async (
 });
 
 it.each([
-  { data: [{ id: id(2) }, { id: id(1) }] },
-  { data: [{ id: id(1) }, { id: id(1) }] },
+  { data: [record(2), record(1)] },
+  { data: [record(1), record(1)] },
   { data: [{ id: 42 }] },
   { data: [null] },
 ])("rejects invalid ordering or IDs instead of looping: %p", async ({ data }) => {
@@ -87,7 +90,7 @@ it.each([
 
 it("rejects a repeated cursor from the next page", async () => {
   const { client, from } = fakeClient([
-    { data: [{ id: id(1) }], error: null }, { data: [{ id: id(1) }], error: null },
+    { data: [record(1)], error: null }, { data: [record(1)], error: null },
   ]);
   await expect(fetchObjectRecords(client, "bin-type")).rejects.toThrow("out of order");
   expect(from).toHaveBeenCalledTimes(2);
@@ -107,7 +110,7 @@ it("stops pagination when its owner cancels a completed page", async () => {
   const reason = new Error("Screen closed");
   const { client, from } = fakeClient([async () => {
     controller.abort(reason);
-    return { data: [{ id: id(1) }], error: null };
+    return { data: [record(1)], error: null };
   }]);
   await expect(fetchObjectRecords(client, "bin-type", controller.signal)).rejects.toBe(reason);
   expect(from).toHaveBeenCalledTimes(1);
