@@ -2,9 +2,9 @@
 
 import { useRouter } from "next/navigation";
 import RequireRole from "@/components/RequireRole";
-import { Button, Card, Muted, Screen } from "@/components/ui";
+import { Button, Card, Muted } from "@/components/ui";
 import { signOut } from "@/lib/session";
-import {useState} from "react";
+import { useEffect, useRef, useState } from "react";
 import TraceDataScreen from "@/components/TraceDataScreen";
 import ItemTypesScreen from "@/components/ItemTypesScreen";
 import { supabase } from "@/lib/supabase";
@@ -17,10 +17,53 @@ type Section = (typeof sections)[number];
 export default function AdminHome() {
   const router = useRouter();
   const [section, setSection] = useState<Section>("Trace Data");
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [showSettings, setShowSettings] = useState(false);
+  const [signingOut, setSigningOut] = useState(false);
+  const [signOutError, setSignOutError] = useState<string | null>(null);
+  const accountMenu = useRef<HTMLDivElement>(null);
+  const settingsHeading = useRef<HTMLHeadingElement>(null);
+  const signOutInFlight = useRef(false);
+
+  useEffect(() => {
+    if (!menuOpen) return;
+    function closeOutside(event: PointerEvent) {
+      if (event.target instanceof Node && !accountMenu.current?.contains(event.target)) {
+        setMenuOpen(false);
+      }
+    }
+    function closeOnEscape(event: KeyboardEvent) {
+      if (event.key === "Escape") {
+        setMenuOpen(false);
+        accountMenu.current?.querySelector("button")?.focus();
+      }
+    }
+    document.addEventListener("pointerdown", closeOutside);
+    document.addEventListener("keydown", closeOnEscape);
+    return () => {
+      document.removeEventListener("pointerdown", closeOutside);
+      document.removeEventListener("keydown", closeOnEscape);
+    };
+  }, [menuOpen]);
+
+  useEffect(() => {
+    if (showSettings) settingsHeading.current?.focus();
+  }, [showSettings]);
 
   async function handleSignOut() {
-    await signOut();
-    router.replace("/login");
+    if (signOutInFlight.current) return;
+    signOutInFlight.current = true;
+    setSigningOut(true);
+    setSignOutError(null);
+    try {
+      await signOut();
+      router.replace("/login");
+    } catch (error) {
+      // Keep the account controls available so the user can retry.
+      signOutInFlight.current = false;
+      setSigningOut(false);
+      setSignOutError(error instanceof Error ? error.message : String(error));
+    }
   }
 
   return (
@@ -42,10 +85,10 @@ export default function AdminHome() {
                               key={item}
                               type={`button`}
                               variant={`secondary`}
-                              aria-pressed={section === item}
-                              onClick={() => setSection(item)}
+                              aria-pressed={!showSettings && section === item}
+                              onClick={() => { setSection(item); setShowSettings(false); }}
                               className={`rounded-lg px-4 py-3 text-left font-semibold ${
-                                  section === item ? "ring-2 ring-white" : ""
+                                  !showSettings && section === item ? "ring-2 ring-white" : ""
                               }`}
                           >
                               {item}
@@ -57,17 +100,88 @@ export default function AdminHome() {
               <div className={`min-w-0 flex-1`}>
                   <header className={`flex items-center justify-between border-b border-gray-200 bg-tertiary px-6 py-4`}>
                       <Muted className={`text-sm font-normal text-gray-600`}>
-                          Management / {section}
+                          Management / {showSettings ? "Settings" : section}
                       </Muted>
-                      <span className={`grid size-11 place-items-center rounded-full bg-primary font-bold text-tertiary`}>
-                          {(profile.full_name || "Admin").trim().split(/\s+/).map((word) => word.charAt(0)).join("").toUpperCase()}
-                      </span>
+                      <div
+                          ref={accountMenu}
+                          className="relative"
+                          onBlur={(event) => {
+                              if (!event.currentTarget.contains(event.relatedTarget)) setMenuOpen(false);
+                          }}
+                      >
+                          <Button
+                              aria-label={`Account menu for ${profile.full_name?.trim() || "Admin"}`}
+                              aria-expanded={menuOpen}
+                              aria-controls="admin-account-menu"
+                              onClick={() => setMenuOpen((open) => !open)}
+                              className="grid size-11 place-items-center focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
+                              style={{ backgroundColor: "var(--color-primary)", borderRadius: "50%", padding: 0 }}
+                          >
+                              {(profile.full_name?.trim() || "Admin").split(/\s+/).map((word) => word.charAt(0)).join("").toUpperCase()}
+                          </Button>
+                          {menuOpen && (
+                              <nav
+                                  id="admin-account-menu"
+                                  aria-label="Account"
+                                  className="absolute right-0 z-20 mt-2 flex w-48 flex-col gap-1 rounded-xl border border-gray-200 bg-white p-2 shadow-lg"
+                              >
+                                  <Button
+                                      variant="secondary"
+                                      disabled={signingOut}
+                                      onClick={() => {
+                                          setMenuOpen(false);
+                                          setShowSettings(true);
+                                          settingsHeading.current?.focus();
+                                      }}
+                                      className="w-full text-left text-sm"
+                                  >
+                                      Settings
+                                  </Button>
+                                  <Button
+                                      variant="secondary"
+                                      onClick={handleSignOut}
+                                      disabled={signingOut}
+                                      className="w-full text-left text-sm text-red-700"
+                                  >
+                                      {signingOut ? "Logging out…" : "Log out"}
+                                  </Button>
+                              </nav>
+                          )}
+                      </div>
                   </header>
+                  {signOutError && <p role="alert" className="px-6 pt-4 text-sm text-red-700">Could not log out: {signOutError}</p>}
                   {/* Content to display below the header to the right of the sidebar */}
-                  {section === "Trace Data" && (
+                  {showSettings && (
+                      <main className="flex flex-col gap-4 p-6">
+                          <h1 ref={settingsHeading} tabIndex={-1} className="text-3xl font-bold">Settings</h1>
+                          <Card className="max-w-xl">
+                              <dl className="flex flex-col gap-4">
+                                  <div className="flex justify-between gap-4">
+                                      <dt className="text-gray-500">Signed in as</dt>
+                                      <dd>{profile.full_name?.trim() || "Admin"}</dd>
+                                  </div>
+                                  <div className="flex justify-between gap-4">
+                                      <dt className="text-gray-500">Role</dt>
+                                      <dd className="capitalize">{profile.role}</dd>
+                                  </div>
+                              </dl>
+                          </Card>
+                          <Button
+                              variant="secondary"
+                              className="self-start"
+                              onClick={() => {
+                                  setShowSettings(false);
+                                  accountMenu.current?.querySelector("button")?.focus();
+                              }}
+                          >
+                              Back to {section}
+                          </Button>
+                      </main>
+                  )}
+                  {!showSettings && section === "Trace Data" && (
                       <TraceDataScreen />
                   )}
-                  {section === "Object Data" && (
+                  {!showSettings && section === "Object Data" && (
                       <ItemTypesScreen client={supabase!} onBack={() => router.push("/admin")} />
                   )}
 
