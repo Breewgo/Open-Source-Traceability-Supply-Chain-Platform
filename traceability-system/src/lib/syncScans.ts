@@ -17,12 +17,20 @@ export type ScansClient = {
     ): PromiseLike<{ error: SyncError | null }>;
   };
 };
-export type ScanRow = Pick<QueuedScan, "id" | "company_id" | "item_id" | "scanned_by" | "scanned_at">;
+export type ScanRow = Pick<QueuedScan, "id" | "company_id" | "item_id" | "scanned_by" | "scanned_at" | "trip_stop_id">;
 export type SyncResult = { synced: number; failed: number; skipped: boolean; error?: string };
 
 // Only the columns the scans table has; attempts/last_error stay on the device.
-export function toRow({ id, company_id, item_id, scanned_by, scanned_at }: QueuedScan): ScanRow {
-  return { id, company_id, item_id, scanned_by, scanned_at };
+export function toRow({ id, company_id, item_id, scanned_by, scanned_at, trip_stop_id }: QueuedScan): ScanRow {
+  return { id, company_id, item_id, scanned_by, scanned_at, trip_stop_id: trip_stop_id ?? null };
+}
+
+export function toTripRow({ id, company_id, truck_item_id, created_by, started_at }: QueuedTrip) {
+  return { id, company_id, truck_item_id, created_by, started_at };
+}
+
+export function toStopRow({ id, trip_id, stop_order, label, latitude, longitude, recorded_at, created_by, }: QueuedTripStop) {
+  return { id, trip_id, stop_order, label, latitude, longitude, recorded_at, created_by };
 }
 
 // Postgres/PostgREST errors carry a code (e.g. 42501 RLS, 23503 missing item).
