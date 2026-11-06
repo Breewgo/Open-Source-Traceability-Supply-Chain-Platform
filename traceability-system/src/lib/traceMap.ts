@@ -1,6 +1,28 @@
 import { createClient } from '@supabase/supabase-js';
+import { Coords } from 'leaflet';
 
 const TRUCK_TYPE_ID = "00000000-0000-0000-0000-0000000000a1"; // temporary hard-coded truck type ID for now; will be replaced with a real value momentarily
+
+export type TraceMapStop = {
+  id: string;
+  label: string;
+  latitude: number;
+  longitude: number;
+  recordedAt?: string;
+};
+
+type AddressData = { //this is currently being done through trucks, I would like to change how items are being registered and how the data of the items is being handled. See 11/6/2026 discord messages for more clarification.
+  street?: string;
+  city?: string;
+  state?: string;
+  postal?: string;
+  country?: string;
+}
+
+type coords = {
+  latitude: number;
+  longitude: number;
+}
 
 const TRUCK_TRACE_SUPABASE_URL = process.env.TRUCK_TRACE_SUPABASE_URL;
 const TRUCK_TRACE_SUPABASE_ANON_KEY = process.env.TRUCK_TRACE_SUPABASE_ANON_KEY;
@@ -12,29 +34,18 @@ function createTraceClient(){
   return createClient(TRUCK_TRACE_SUPABASE_URL, TRUCK_TRACE_SUPABASE_ANON_KEY);
 }
 
-type truckData = { //this is currently being done through trucks, I would like to change how items are being registered and how the data of the items is being handled. See 11/6/2026 discord messages for more clarification.
-  location? : string;
-  street?: string;
-  city?: string;
-  state?: string;
-  postal?: string;
-  country?: string;
-  latitude?: number;
-  longitude?: number;
+//geocoding aka getting longitude and latitude from an address
+const NOMINATIM_URL = "https://nominatim.openstreetmap.org/search";
+const NOMINATIM_USER_AGENT = "Traceability System (https://github.com/cse120-ucm/F26-CSE-407)";
+const MIN_REQUEST_INTERVAL = 1500; // nominatim's usage policy requests that queries happen no more than once per second. I added an additional .5 as a buffer, could realistically go down to .1 but for testing sake is .5.
+
+const cache: Map<string, Promise<Coords | null>> = new Map();
+
+let queue: Promise<void> = Promise.resolve();
+
+function rateLimited<T>(fn: () => Promise<T>): Promise<T> {
+  const result = queue.then(() => fn());
+  queue = result.then(() => new Promise((resolve) => setTimeout(resolve, MIN_REQUEST_INTERVAL)));
+  return result;
 }
 
-export type TraceMapStop = {
-  id: string;
-  label: string;
-  latitude: number;
-  longitude: number;
-  recordedAt?: string;
-};
-
-// Nominatim geocoding
-// Resolve saved truck address fields to coordinates on the server before building map stops.
-// Cache results and identify this app in requests; respect Nominatim's usage limits.
-export async function getTraceMapStops(itemId: string): Promise<TraceMapStop[]> {
-  void itemId;
-  return [];
-}
