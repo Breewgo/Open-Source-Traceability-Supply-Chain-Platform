@@ -1,0 +1,165 @@
+"use client";
+
+import { useEffect, useState } from "react";
+import Link from "next/link";
+import type { SupabaseClient } from "@supabase/supabase-js";
+import { Button, ErrorText, Input, Muted } from "@/components/ui";
+import ObjectQrPrint from "@/components/ObjectQrPrint";
+import { fetchObjectRecords, objectRecordsCsv, shortObjectId, type ObjectRecord } from "@/lib/objectRecords";
+
+type Props = { client: SupabaseClient; typeId: string; name: string };
+type Load = { client: SupabaseClient; typeId: string; revision: number; records: ObjectRecord[] | null; error: string };
+type View = { source: Load | null; query: string; page: number; selected: Set<string>; expanded: string | null };
+const freshView = (source: Load | null): View => ({ source, query: "", page: 1, selected: new Set(), expanded: null });
+const pageSize = 5;
+const cell = "whitespace-nowrap px-6 py-4";
+
+export default function ObjectRecordsTable({ client, typeId, name }: Props) {
+  const [revision, setRevision] = useState(0);
+  const [load, setLoad] = useState<Load | null>(null);
+  const [view, setView] = useState<View>(() => freshView(null));
+
+  useEffect(() => {
+    const controller = new AbortController();
+    fetchObjectRecords(client, typeId, controller.signal).then(
+      (records) => {
+        if (!controller.signal.aborted) setLoad({ client, typeId, revision, records, error: "" });
+      },
+      (cause) => {
+        if (!controller.signal.aborted) setLoad({ client, typeId, revision, records: null,
+          error: cause instanceof Error ? cause.message : String(cause) });
+      },
+    );
+    return () => controller.abort();
+  }, [client, typeId, revision]);
+
+  const current = load?.client === client && load.typeId === typeId && load.revision === revision ? load : null;
+  const records = current?.records ?? null;
+  // Bind view state to the exact loaded result, so a reload/client change cannot
+  // reuse old selection, search or pagination with a different set of records.
+  const state = view.source === current ? view : freshView(current);
+  const search = state.query.trim().toLowerCase();
+  const filtered = (records ?? []).filter((record) => record.id.toLowerCase().includes(search));
+  const pages = Math.max(1, Math.ceil(filtered.length / pageSize));
+  const page = Math.min(state.page, pages);
+  const start = (page - 1) * pageSize;
+  const visible = filtered.slice(start, start + pageSize);
+  const selected = filtered.filter((record) => state.selected.has(record.id));
+  const all = visible.length > 0 && visible.every((record) => state.selected.has(record.id));
+  const some = visible.some((record) => state.selected.has(record.id));
+
+  function updateView(update: (previous: View) => View) {
+    setView((previous) => update(previous.source === current ? previous : freshView(current)));
+  }
+
+  function toggle(ids: string[], remove: boolean) {
+    updateView((previous) => {
+      const next = new Set(previous.selected);
+      for (const id of ids) {
+        if (remove) next.delete(id);
+        else next.add(id);
+      }
+      return { ...previous, selected: next };
+    });
+  }
+
+  function exportRecords() {
+    const csv = objectRecordsCsv(name, selected.length ? selected : filtered);
+    const url = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8" }));
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = `${name.replace(/[^a-z0-9_-]+/gi, "-") || "objects"}-records.csv`;
+    document.body.append(link);
+    try {
+      link.click();
+    } finally {
+      link.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 0);
+    }
+  }
+
+  return (
+    <div className="flex min-w-0 flex-col gap-5">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <label className="w-full sm:w-80">
+          <span className="sr-only">Search records</span>
+          <Input type="search" placeholder="Search records..." value={state.query} disabled={!records}
+            className="w-full rounded-lg border border-gray-300 bg-white px-4 py-2.5 text-sm font-normal"
+            onChange={(event) => updateView((previous) => ({ ...previous, query: event.target.value,
+              page: 1, selected: new Set(), expanded: null }))} />
+        </label>
+        <div className="flex flex-wrap items-start gap-3">
+          <Button variant="secondary" disabled={!filtered.length} onClick={exportRecords}>Export</Button>
+          <ObjectQrPrint key={`${typeId}:${revision}:${Boolean(records)}`} records={selected} name={name} />
+          <Link href="/items/new" className="rounded-lg bg-primary px-4 py-2.5 text-sm font-semibold text-white">
+            + Create instance
+          </Link>
+          <Button variant="secondary" onClick={() => setRevision((value) => value + 1)}>Refresh records</Button>
+        </div>
+      </div>
+
+      {current?.error ? (
+        <div><ErrorText>{current.error}</ErrorText>
+          <Button variant="secondary" onClick={() => setRevision((value) => value + 1)}>Retry records</Button>
+        </div>
+      ) : !records ? <Muted>Loading records…</Muted> : (
+        <section aria-label={`${name} records`} className="overflow-hidden rounded-xl border border-gray-200 bg-white">
+          <div className="overflow-x-auto">
+            <table className="w-full min-w-[640px] text-left text-sm font-normal">
+              <caption className="sr-only">Registered {name} records</caption>
+              <thead className="border-b border-gray-200 bg-gray-100 text-xs font-semibold uppercase text-gray-500">
+                <tr>
+                  <th scope="col" className={cell}>
+                    <input type="checkbox" aria-label="Select all records on this page" checked={all}
+                      disabled={!visible.length} className="size-4 accent-primary"
+                      ref={(input) => { if (input) input.indeterminate = some && !all; }}
+                      onChange={() => toggle(visible.map((record) => record.id), all)} />
+                  </th>
+                  <th scope="col" className={`${cell} w-2/5`}>{name} ID</th>
+                  <th scope="col" className={cell}>UUID</th>
+                  <th scope="col" className={`${cell} text-right`}>Actions</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-gray-200">
+                {visible.map((record) => (
+                  <tr key={record.id} className={state.selected.has(record.id) ? "bg-green-50" : ""}>
+                    <td className={cell}>
+                      <input type="checkbox" aria-label={`Select ${record.id}`} className="size-4 accent-primary"
+                        checked={state.selected.has(record.id)}
+                        onChange={() => toggle([record.id], state.selected.has(record.id))} />
+                    </td>
+                    <td className={`${cell} font-medium`}><abbr title={record.id} className="no-underline">{shortObjectId(record)}</abbr></td>
+                    <td className={`${cell} font-mono text-xs`}>{record.id}</td>
+                    <td className={`${cell} text-right`}>
+                      <Button variant="secondary" aria-label={`Actions for ${record.id}`}
+                        aria-expanded={state.expanded === record.id} className="size-8" style={{ padding: 0 }}
+                        onClick={() => updateView((previous) => ({ ...previous,
+                          expanded: previous.expanded === record.id ? null : record.id }))}>⋮</Button>
+                      {state.expanded === record.id && (
+                        <Link href={`/trace/${record.id}`} className="ml-3 text-green-700 underline">Consumer view</Link>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+                {!visible.length && <tr><td colSpan={4} className="px-6 py-12 text-center text-gray-500">
+                  {search ? "No records match your search." : `No ${name} instances yet.`}
+                </td></tr>}
+              </tbody>
+            </table>
+          </div>
+          <footer className="flex flex-wrap items-center justify-between gap-3 border-t border-gray-200 px-6 py-4 text-sm font-normal text-gray-500">
+            <p aria-live="polite">Showing {filtered.length ? start + 1 : 0}–{Math.min(start + pageSize, filtered.length)} of {filtered.length} records
+              {selected.length > 0 && ` · ${selected.length} selected`}</p>
+            <nav aria-label="Records pagination" className="flex items-center gap-2">
+              <Button variant="secondary" aria-label="Previous page" disabled={page === 1}
+                className="size-8" style={{ padding: 0 }} onClick={() => updateView((previous) => ({ ...previous, page: page - 1 }))}>‹</Button>
+              <span aria-current="page" className="grid size-8 place-items-center rounded-md bg-primary text-white">{page}</span>
+              <Button variant="secondary" aria-label="Next page" disabled={page === pages}
+                className="size-8" style={{ padding: 0 }} onClick={() => updateView((previous) => ({ ...previous, page: page + 1 }))}>›</Button>
+            </nav>
+          </footer>
+        </section>
+      )}
+    </div>
+  );
+}

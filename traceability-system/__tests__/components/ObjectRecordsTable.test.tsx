@@ -1,0 +1,189 @@
+/** @jest-environment jsdom */
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import ObjectRecordsTable from "@/components/ObjectRecordsTable";
+import { fetchObjectRecords, type ObjectRecord } from "@/lib/objectRecords";
+
+jest.mock("@/lib/objectRecords", () => ({
+  ...jest.requireActual("@/lib/objectRecords"), fetchObjectRecords: jest.fn(),
+}));
+const fetchRecords = jest.mocked(fetchObjectRecords);
+const client = {} as never;
+const id = (number: number) => `00000000-0000-0000-0000-${String(number).padStart(12, "0")}`;
+const rows = (count: number) => Array.from({ length: count }, (_, index) => ({ id: id(index + 1) }));
+const originalCreateUrl = Object.getOwnPropertyDescriptor(URL, "createObjectURL");
+const originalRevokeUrl = Object.getOwnPropertyDescriptor(URL, "revokeObjectURL");
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((done) => { resolve = done; });
+  return { promise, resolve };
+}
+
+beforeEach(() => {
+  jest.resetAllMocks();
+  fetchRecords.mockResolvedValue(rows(7));
+  Object.defineProperty(URL, "createObjectURL", { configurable: true, value: jest.fn(() => "blob:object-export") });
+  Object.defineProperty(URL, "revokeObjectURL", { configurable: true, value: jest.fn() });
+  jest.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+});
+
+afterEach(() => {
+  cleanup();
+  jest.restoreAllMocks();
+  if (originalCreateUrl) Object.defineProperty(URL, "createObjectURL", originalCreateUrl);
+  else Reflect.deleteProperty(URL, "createObjectURL");
+  if (originalRevokeUrl) Object.defineProperty(URL, "revokeObjectURL", originalRevokeUrl);
+  else Reflect.deleteProperty(URL, "revokeObjectURL");
+});
+
+async function exportedText() {
+  const blob = jest.mocked(URL.createObjectURL).mock.calls[0][0] as Blob;
+  return new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result));
+    reader.onerror = () => reject(reader.error);
+    reader.readAsText(blob);
+  });
+}
+
+it("loads the selected type and renders real identifiers with bounded pagination", async () => {
+  render(<ObjectRecordsTable client={client} typeId="bins" name="Bin" />);
+  expect(screen.getByText("Loading records…")).toBeTruthy();
+  expect((screen.getByRole("button", { name: "Export" }) as HTMLButtonElement).disabled).toBe(true);
+  await screen.findByRole("table", { name: "Registered Bin records" });
+  expect(fetchRecords).toHaveBeenCalledWith(client, "bins", expect.any(AbortSignal));
+  expect(screen.getByText(id(1))).toBeTruthy();
+  expect(screen.getByText("00000001").getAttribute("title")).toBe(id(1));
+  expect(screen.queryByText(id(6))).toBeNull();
+  expect(screen.getByText("Showing 1–5 of 7 records")).toBeTruthy();
+  expect((screen.getByRole("button", { name: "Previous page" }) as HTMLButtonElement).disabled).toBe(true);
+  fireEvent.click(screen.getByRole("button", { name: "Next page" }));
+  expect(screen.getByText("Showing 6–7 of 7 records")).toBeTruthy();
+  expect(screen.queryByText(id(1))).toBeNull();
+  expect((screen.getByRole("button", { name: "Next page" }) as HTMLButtonElement).disabled).toBe(true);
+  fireEvent.click(screen.getByRole("button", { name: "Previous page" }));
+  expect(screen.getByText(id(1))).toBeTruthy();
+});
+
+it("selects only the current page, preserves other pages and reports mixed selection", async () => {
+  render(<ObjectRecordsTable client={client} typeId="bins" name="Bin" />);
+  await screen.findByText(id(1));
+  fireEvent.click(screen.getByRole("checkbox", { name: `Select ${id(1)}` }));
+  const all = screen.getByRole("checkbox", { name: "Select all records on this page" }) as HTMLInputElement;
+  expect(all.indeterminate).toBe(true);
+  expect(all.checked).toBe(false);
+  fireEvent.click(all);
+  expect(all.checked).toBe(true);
+  expect(screen.getByText(/5 selected/)).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Next page" }));
+  fireEvent.click(screen.getByRole("checkbox", { name: "Select all records on this page" }));
+  expect(screen.getByText(/7 selected/)).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Previous page" }));
+  fireEvent.click(screen.getByRole("checkbox", { name: "Select all records on this page" }));
+  expect(screen.getByText(/2 selected/)).toBeTruthy();
+  expect((screen.getByRole("checkbox", { name: `Select ${id(1)}` }) as HTMLInputElement).checked).toBe(false);
+});
+
+it("filters case-insensitively, resets page/selection and handles zero matches", async () => {
+  fetchRecords.mockResolvedValue([{ id: "abcdefab-0000-0000-0000-000000000001" }, ...rows(7)]);
+  render(<ObjectRecordsTable client={client} typeId="bins" name="Bin" />);
+  await screen.findByText(id(1));
+  fireEvent.click(screen.getByRole("checkbox", { name: `Select ${id(1)}` }));
+  fireEvent.click(screen.getByRole("button", { name: "Next page" }));
+  fireEvent.change(screen.getByRole("searchbox", { name: "Search records" }), { target: { value: " ABCDEFAB " } });
+  expect(screen.getByText("Showing 1–1 of 1 records")).toBeTruthy();
+  expect((screen.getByRole("button", { name: "Print QR" }) as HTMLButtonElement).disabled).toBe(true);
+  fireEvent.change(screen.getByRole("searchbox"), { target: { value: "missing" } });
+  expect(screen.getByText("No records match your search.")).toBeTruthy();
+  expect(screen.getByText("Showing 0–0 of 0 records")).toBeTruthy();
+  expect((screen.getByRole("button", { name: "Export" }) as HTMLButtonElement).disabled).toBe(true);
+});
+
+it("exports selected records across pages and releases the download resource", async () => {
+  render(<ObjectRecordsTable client={client} typeId="bins" name="Bin" />);
+  await screen.findByText(id(1));
+  fireEvent.click(screen.getByRole("checkbox", { name: `Select ${id(1)}` }));
+  fireEvent.click(screen.getByRole("button", { name: "Next page" }));
+  fireEvent.click(screen.getByRole("checkbox", { name: `Select ${id(7)}` }));
+  fireEvent.click(screen.getByRole("button", { name: "Export" }));
+  expect(await exportedText()).toBe(`"Bin ID","UUID"\r\n"00000001","${id(1)}"\r\n"00000007","${id(7)}"`);
+  expect(HTMLAnchorElement.prototype.click).toHaveBeenCalledTimes(1);
+  expect(document.querySelector('a[download]')).toBeNull();
+  await waitFor(() => expect(URL.revokeObjectURL).toHaveBeenCalledWith("blob:object-export"));
+});
+
+it("exports all filtered records when there is no explicit selection", async () => {
+  render(<ObjectRecordsTable client={client} typeId="bins" name="Bin" />);
+  await screen.findByText(id(1));
+  fireEvent.change(screen.getByRole("searchbox"), { target: { value: "00000007" } });
+  fireEvent.click(screen.getByRole("button", { name: "Export" }));
+  expect(await exportedText()).toBe(`"Bin ID","UUID"\r\n"00000007","${id(7)}"`);
+  await waitFor(() => expect(URL.revokeObjectURL).toHaveBeenCalledTimes(1));
+});
+
+it("clears selection and pagination on refresh even when the server returns the same array", async () => {
+  const sameArray = rows(7);
+  fetchRecords.mockResolvedValue(sameArray);
+  render(<ObjectRecordsTable client={client} typeId="bins" name="Bin" />);
+  await screen.findByText(id(1));
+  fireEvent.click(screen.getByRole("checkbox", { name: `Select ${id(1)}` }));
+  fireEvent.click(screen.getByRole("button", { name: "Next page" }));
+  fireEvent.click(screen.getByRole("button", { name: "Refresh records" }));
+  await screen.findByText("Showing 1–5 of 7 records");
+  expect((screen.getByRole("checkbox", { name: `Select ${id(1)}` }) as HTMLInputElement).checked).toBe(false);
+  expect((screen.getByRole("button", { name: "Print QR" }) as HTMLButtonElement).disabled).toBe(true);
+});
+
+it("hides old rows on a category change and ignores a late response from the old category", async () => {
+  const old = deferred<ObjectRecord[]>();
+  fetchRecords.mockReturnValueOnce(old.promise).mockResolvedValueOnce([{ id: id(50) }]);
+  const { rerender } = render(<ObjectRecordsTable client={client} typeId="bins" name="Bin" />);
+  const oldSignal = fetchRecords.mock.calls[0][2]!;
+  rerender(<ObjectRecordsTable client={client} typeId="trucks" name="Truck" />);
+  expect(oldSignal.aborted).toBe(true);
+  await screen.findByText(id(50));
+  await act(async () => old.resolve([{ id: id(1) }]));
+  expect(screen.queryByText(id(1))).toBeNull();
+  expect(screen.getByText(id(50))).toBeTruthy();
+});
+
+it("clears visible data on a client change and never shows a rejected stale load", async () => {
+  const otherClient = {} as never;
+  const pending = deferred<ObjectRecord[]>();
+  fetchRecords.mockResolvedValueOnce(rows(1)).mockReturnValueOnce(pending.promise);
+  const { rerender, unmount } = render(<ObjectRecordsTable client={client} typeId="bins" name="Bin" />);
+  await screen.findByText(id(1));
+  rerender(<ObjectRecordsTable client={otherClient} typeId="bins" name="Bin" />);
+  expect(screen.queryByText(id(1))).toBeNull();
+  const signal = fetchRecords.mock.calls[1][2]!;
+  unmount();
+  expect(signal.aborted).toBe(true);
+  await act(async () => pending.resolve(rows(2)));
+  expect(screen.queryByRole("table")).toBeNull();
+});
+
+it("shows a failed load and lets Retry recover without old rows or selection", async () => {
+  fetchRecords.mockRejectedValueOnce("Offline").mockResolvedValueOnce(rows(1));
+  render(<ObjectRecordsTable client={client} typeId="bins" name="Bin" />);
+  expect(await screen.findByRole("alert")).toHaveProperty("textContent", "Offline");
+  expect(screen.queryByRole("table")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Retry records" }));
+  await screen.findByText(id(1));
+  expect(screen.queryByRole("alert")).toBeNull();
+});
+
+it("provides an honest empty state, registration link and row consumer action", async () => {
+  fetchRecords.mockResolvedValueOnce([]).mockResolvedValueOnce(rows(1));
+  render(<ObjectRecordsTable client={client} typeId="bins" name="Bin" />);
+  expect(await screen.findByText("No Bin instances yet.")).toBeTruthy();
+  expect(screen.getByRole("link", { name: "+ Create instance" }).getAttribute("href")).toBe("/items/new");
+  expect((screen.getByRole("checkbox", { name: "Select all records on this page" }) as HTMLInputElement).disabled).toBe(true);
+  fireEvent.click(screen.getByRole("button", { name: "Refresh records" }));
+  await screen.findByText(id(1));
+  const action = screen.getByRole("button", { name: `Actions for ${id(1)}` });
+  fireEvent.click(action);
+  expect(action.getAttribute("aria-expanded")).toBe("true");
+  expect(screen.getByRole("link", { name: "Consumer view" }).getAttribute("href")).toBe(`/trace/${id(1)}`);
+  fireEvent.click(action);
+  expect(screen.queryByRole("link", { name: "Consumer view" })).toBeNull();
+});
