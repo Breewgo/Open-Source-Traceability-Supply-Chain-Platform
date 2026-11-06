@@ -78,6 +78,8 @@ create table trip_stops (
   unique (trip_id, stop_order)
 );
 
+
+
 create index on item_types (company_id);
 create index on field_definitions (item_type_id, sort_order);
 create index on items (company_id, item_type_id);
@@ -253,6 +255,22 @@ $$;
 
 revoke all on function public.trace_item(uuid) from public;
 grant execute on function public.trace_item(uuid) to anon, authenticated;
+
+create or replace function public.trace_stops(p_item_id uuid)
+returns table (id uuid, label text, latitude double precision, longitude double precision, recorded_at timestamptz) language sql stable security definer set search_path = public as $$
+  select s.id, s.label, s.latitude, s.longitude, s.recorded_at
+  from trip_stops s
+  join trips t on t.id = s.trip_id
+  where s.trip_id in (
+    select st.trip_id
+    from scans sc join trip_stops st on st.id = sc.trip_stop_id
+    where sc.item_id = p_item_id
+  )
+  order by t.started_at, s.stop_order
+$$;
+
+revoke all on function public.trace_stops(uuid) from public;
+grant execute on function public.trace_stops(uuid) to anon, authenticated;
 
 -- ============================================================================
 -- Form builder (Sprint 2). Safe to run again on an existing project.
