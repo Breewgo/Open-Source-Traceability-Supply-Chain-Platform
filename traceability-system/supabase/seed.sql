@@ -32,7 +32,12 @@ insert into field_definitions (item_type_id, key, label, field_type, options, re
   ('00000000-0000-0000-0000-0000000000b1', 'weight_lbs',   'Weight (lbs)', 'number', '[]', false, false, 1),
   -- Truck
   ('00000000-0000-0000-0000-0000000000a1', 'plate',        'License Plate','text',   '[]', true,  false, 0),
-  ('00000000-0000-0000-0000-0000000000a1', 'destination',  'Destination',  'text',   '[]', true,  true,  1), -- modify this line
+  ('00000000-0000-0000-0000-0000000000a1', 'location',  'Location Name',  'text',   '[]', true,  true,  1),
+  ('00000000-0000-0000-0000-0000000000a1', 'street',  'Street',  'text',   '[]', true,  false,  2),
+  ('00000000-0000-0000-0000-0000000000a1', 'city', 'City', 'text', '[]', true, false, 3),
+  ('00000000-0000-0000-0000-0000000000a1', 'postal',  'Postal/Zip Code',  'text',   '[]', true,  false,  4),
+  ('00000000-0000-0000-0000-0000000000a1', 'country',  'Country',  'text',   '[]', true,  false,  5),
+
   -- Juice Batch
   ('00000000-0000-0000-0000-0000000000c1', 'batch_number', 'Batch #',      'text',   '[]', true,  true,  0),
   ('00000000-0000-0000-0000-0000000000c1', 'volume_l',     'Volume (L)',   'number', '[]', false, false, 1),
