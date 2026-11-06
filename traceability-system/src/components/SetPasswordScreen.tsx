@@ -6,7 +6,7 @@ import { useRouter } from "next/navigation";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import AuthCard, { authInput } from "@/components/AuthCard";
 import Button from "@/components/ButtonMobile";
-import { authLink as pageLink, cameFromEmailLink, clearAuthLink, type AuthLink } from "@/lib/authLink";
+import { authLink as pageLink, cameFromEmailLink, clearAuthLink, linkVerified, type AuthLink } from "@/lib/authLink";
 import { homePathFor, useSession } from "@/lib/session";
 import { supabase } from "@/lib/supabase";
 
@@ -69,9 +69,9 @@ export default function SetPasswordScreen({
     );
   }
 
-  // A link that failed (used already, expired) shows that, even if someone else is
-  // still signed in on this device; and the form only appears for a fresh link, so a
-  // signed-in account can't have its password changed from a stale or typed-in URL.
+  // The form only appears when Supabase accepted this page's link (the session holds
+  // the link's token). A failed or expired link, a typed-in "#type=recovery", or a
+  // plain visit can't change the password of whoever is signed in on this device.
   if (done) {
     return (
       <AuthCard title="Password saved" subtitle="Taking you to the app…">
@@ -82,7 +82,7 @@ export default function SetPasswordScreen({
     );
   }
 
-  if (link.error || !session || !cameFromEmailLink(link)) {
+  if (link.error || !session || !linkVerified(link, session)) {
     const opened = cameFromEmailLink(link);
     return (
       <AuthCard

@@ -9,10 +9,12 @@ const replace = jest.fn();
 jest.mock("next/navigation", () => ({ useRouter: () => ({ replace, push: jest.fn() }) }));
 jest.mock("@/lib/supabase", () => ({ supabase: null }));
 
-const INVITE = { type: "invite" as const, error: null };
+// Supabase signs the person in with the token from the email link, so a real link's
+// token is the session's token.
+const INVITE = { type: "invite" as const, error: null, accessToken: "link-token" };
 const invited = () =>
   fakeAuthClient({
-    session: { user: { id: "u2", email: "maria@gmail.com" } },
+    session: { user: { id: "u2", email: "maria@gmail.com" }, access_token: "link-token" },
     profile: { id: "u2", company_id: "co-1", full_name: "Maria Lopez", role: "employee" },
   });
 const fill = (pw: string, confirm = pw) => {
@@ -55,7 +57,7 @@ it("explains what's wrong with a password", async () => {
 
 it("shows Supabase's error if saving fails", async () => {
   const { client } = fakeAuthClient({
-    session: { user: { id: "u-no-profile" } }, // not u2: that profile is in the offline cache from the test above
+    session: { user: { id: "u-no-profile" }, access_token: "link-token" }, // not u2: that profile is in the offline cache from the test above
     profile: null,
     updateError: { message: "New password should be different from the old password." },
   });
@@ -83,13 +85,13 @@ it("checks passwords", () => {
 describe("regression from review: links on a shared phone", () => {
   const adminSignedIn = () =>
     fakeAuthClient({
-      session: { user: { id: "admin-x", email: "admin@farm.com" } },
+      session: { user: { id: "admin-x", email: "admin@farm.com" }, access_token: "admin-token" },
       profile: { id: "admin-x", company_id: "co-1", full_name: "Ana Admin", role: "admin" },
     });
 
   it("an expired link shows 'expired', not a form for whoever is signed in", async () => {
     const { client, state } = adminSignedIn();
-    render(<SetPasswordScreen client={client} link={{ type: null, error: "Email link is invalid or has expired" }} />);
+    render(<SetPasswordScreen client={client} link={{ type: null, error: "Email link is invalid or has expired", accessToken: null }} />);
     expect(await screen.findByText("This link has expired")).toBeTruthy();
     expect(screen.queryByLabelText("New password")).toBeNull();
     expect(screen.queryByText(/admin@farm.com/)).toBeNull();
@@ -98,14 +100,28 @@ describe("regression from review: links on a shared phone", () => {
 
   it("opening /set-password without an email link doesn't offer to change the password", async () => {
     const { client } = adminSignedIn();
-    render(<SetPasswordScreen client={client} link={{ type: null, error: null }} />);
+    render(<SetPasswordScreen client={client} link={{ type: null, error: null, accessToken: null }} />);
     expect(await screen.findByText("Open the link from your email")).toBeTruthy();
     expect(screen.queryByLabelText("New password")).toBeNull();
   });
 
   it("a fresh reset link still shows the form", async () => {
     const { client } = adminSignedIn();
-    render(<SetPasswordScreen client={client} link={{ type: "recovery", error: null }} />);
+    render(<SetPasswordScreen client={client} link={{ type: "recovery", error: null, accessToken: "admin-token" }} />);
     expect(await screen.findByLabelText("New password")).toBeTruthy();
+  });
+
+  // Typing /set-password#type=recovery (or a made-up token) used to show the form to
+  // whoever was signed in. Supabase only switches the session to a link's token after
+  // checking it, so a link whose token isn't the session's wasn't verified.
+  it.each([
+    ["no token", null, "Open the link from your email"],
+    ["a token Supabase didn't accept", "made-up-token", "This link has expired"],
+  ])("a recovery link with %s doesn't offer to change the signed-in password", async (_, accessToken, title) => {
+    const { client, state } = adminSignedIn();
+    render(<SetPasswordScreen client={client} link={{ type: accessToken ? "recovery" : null, error: null, accessToken }} />);
+    expect(await screen.findByText(title)).toBeTruthy();
+    expect(screen.queryByLabelText("New password")).toBeNull();
+    expect(state.updateCalls).toEqual([]);
   });
 });
