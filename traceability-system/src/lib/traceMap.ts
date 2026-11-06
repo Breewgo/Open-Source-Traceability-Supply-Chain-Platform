@@ -101,3 +101,35 @@ export function geocodeAddress(a: AddressData): Promise<StopCoords | null> {
   return hit;
 }
 
+export async function mapStops(itemID: string): Promise<TraceMapStop[]> {
+  const client = createTraceClient();
+
+  const { data: truck, error} = await client
+    .from("items")
+    .select("id, data, item_types!inner(name)")
+    .eq("id", itemID)
+    .eq("item_types.name", "Truck")
+    .maybeSingle();
+
+  if (error || !truck) {return [];}
+
+  const d = (truck.data ?? {}) as Record<string, string | undefined>;
+
+  const coordinates = await geocodeAddress({
+    street: d.street,
+    city: d.city,
+    state: d.state,
+    postal: d.postal,
+    country: d.country,
+  });
+
+  if (!coordinates) {return [];}
+
+  return [{
+    id: truck.id,
+    label: truck.data?.label ?? "Location",
+    latitude: coordinates.latitude,
+    longitude: coordinates.longitude,
+  }];
+
+}
