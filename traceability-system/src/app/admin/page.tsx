@@ -5,6 +5,9 @@ import RequireRole from "@/components/RequireRole";
 import { Button, Card, Muted, Screen } from "@/components/ui";
 import { signOut } from "@/lib/session";
 import {useState} from "react";
+import TraceDataScreen from "@/components/TraceDataScreen";
+import ItemTypesScreen from "@/components/ItemTypesScreen";
+import { supabase } from "@/lib/supabase";
 
 // All sections.
 const sections = ["Trace Data", "Object Data", "Customer Reports", "Users"] as const;
@@ -35,31 +38,39 @@ export default function AdminHome() {
 
                   <nav aria-label={`Manager Dashboard`} className={`flex flex-wrap gap-2 md:flex-col`}>
                       {sections.map((item) => (
-                          <button
+                          <Button
                               key={item}
                               type={`button`}
+                              variant={`secondary`}
                               aria-pressed={section === item}
                               onClick={() => setSection(item)}
                               className={`rounded-lg px-4 py-3 text-left font-semibold ${
-                                  section === item
+                                  section === item ? "ring-2 ring-white" : ""
                               }`}
                           >
                               {item}
-                          </button>
+                          </Button>
                       ))}
                   </nav>
               </aside>
 
               <div className={`min-w-0 flex-1`}>
                   <header className={`flex items-center justify-between border-b border-gray-200 bg-tertiary px-6 py-4`}>
-                      <span className={`text-sm font-normal text-gray-600`}>
+                      <Muted className={`text-sm font-normal text-gray-600`}>
                           Management / {section}
-                      </span>
-                      <Muted>Signed in as {profile.full_name || "admin"}</Muted>
+                      </Muted>
                       <span className={`grid size-11 place-items-center rounded-full bg-primary font-bold text-tertiary`}>
                           {(profile.full_name || "Admin").trim().split(/\s+/).map((word) => word.charAt(0)).join("").toUpperCase()}
                       </span>
                   </header>
+                  {/* Content to display below the header to the right of the sidebar */}
+                  {section === "Trace Data" && (
+                      <TraceDataScreen />
+                  )}
+                  {section === "Object Data" && (
+                      <ItemTypesScreen client={supabase!} onBack={() => router.push("/admin")} />
+                  )}
+
               </div>
 
           </div>
