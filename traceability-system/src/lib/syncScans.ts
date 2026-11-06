@@ -50,6 +50,32 @@ export async function syncScans({
 }): Promise<SyncResult> {
   const result: SyncResult = { synced: 0, failed: 0, skipped: false };
   if (!client || !isOnline()) return { ...result, skipped: true };
+  const api = client;
+
+  async function push <T extends { id: string }>(
+    table: SyncTable,
+    rows: T[],
+    map: (row: T) => object
+  ): Promise<boolean> {
+    for (const row of rows) {
+      let error: SyncError | null;
+      try {
+        ({ error } = await api.from(table).upsert(map(row), { onConflict: "id", ignoreDuplicates: true }));
+      } catch (e) {
+        error = { message: e instanceof Error ? e.message : String(e) };
+      }
+
+      if (!error) {
+        await queue.remove(row.id);
+        result.synced++;
+        continue;
+      }
+      await queue.recordFailure(row.id, error.message);
+      result.failed++;
+      if (isConnectionError(error)) return false;
+    }
+    return true;
+  }
 
   for (const scan of await queue.list()) {
     let error: SyncError | null;
