@@ -115,8 +115,10 @@ export default function ObjectRecordsTable({ client, typeId, name }: Props) {
                       ref={(input) => { if (input) input.indeterminate = some && !all; }}
                       onChange={() => toggle(visible.map((record) => record.id), all)} />
                   </th>
+                    {/* The table header for the object records table. If you want to display more, add more <th> elements here. */}
                   <th scope="col" className={`${cell} w-2/5`}>{name} ID</th>
                   <th scope="col" className={cell}>UUID</th>
+                  <th scope="col" className={cell}>Created</th>
                   <th scope="col" className={`${cell} text-right`}>Actions</th>
                 </tr>
               </thead>
@@ -130,6 +132,11 @@ export default function ObjectRecordsTable({ client, typeId, name }: Props) {
                     </td>
                     <td className={`${cell} font-medium`}><abbr title={record.id} className="no-underline">{shortObjectId(record)}</abbr></td>
                     <td className={`${cell} font-mono text-xs`}>{record.id}</td>
+                    <td className={`${cell} font-mono text-right`}>
+                      <time dateTime={record.created_at}>
+                        {new Date(record.created_at).toLocaleString()}
+                      </time>
+                    </td>
                     <td className={`${cell} text-right`}>
                       <Button variant="secondary" aria-label={`Actions for ${record.id}`}
                         aria-expanded={state.expanded === record.id} className="size-8" style={{ padding: 0 }}

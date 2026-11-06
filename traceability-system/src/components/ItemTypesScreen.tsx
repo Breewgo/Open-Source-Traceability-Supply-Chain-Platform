@@ -154,6 +154,7 @@ export default function ItemTypesScreen({ client, onBack }: { client: SupabaseCl
               </div>
             </div>
       )}
+        {/* The table of records for the selected type. Go to objecRecords.ts if you want to modify what is shown. */}
       {selected && <ObjectRecordsTable key={selected.id} client={client} typeId={selected.id} name={selected.name} />}
     </main>
   );

@@ -1,6 +1,6 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 
-export type ObjectRecord = { id: string };
+export type ObjectRecord = { id: string; created_at: string };
 type RecordsClient = Pick<SupabaseClient, "from">;
 
 // Keyset pagination also works when the project's API row limit is below 500.
@@ -15,7 +15,7 @@ export async function fetchObjectRecords(
   let cursor = "";
   for (;;) {
     signal?.throwIfAborted();
-    let query = client.from("items").select("id").eq("item_type_id", typeId)
+    let query = client.from("items").select("id, created_at").eq("item_type_id", typeId)
       .order("id", { ascending: true }).limit(500);
     if (cursor) query = query.gt("id", cursor);
     if (signal) query = query.abortSignal(signal);
@@ -27,7 +27,7 @@ export async function fetchObjectRecords(
       if (typeof row?.id !== "string" || row.id <= cursor) {
         throw new Error("The server returned object identifiers out of order.");
       }
-      records.push({ id: row.id });
+      records.push({ id: row.id, created_at: row.created_at });
       cursor = row.id;
     }
   }
