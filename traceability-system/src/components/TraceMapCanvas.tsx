@@ -144,7 +144,8 @@ export default function TraceMapCanvas({ stops }: { stops: TraceMapStop[] }) {
       >
         <TileLayer
           attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors | Routing by <a href="https://project-osrm.org/">OSRM</a>'
-          url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
+           referrerPolicy="strict-origin-when-cross-origin"
+           url="https://tile.openstreetmap.org/{z}/{x}/{y}.png"
         />
         <FitStops stops={stops} />
         {route.length > 1 && <Polyline positions={route} pathOptions={{ color: "#166534", weight: 5 }} />}
