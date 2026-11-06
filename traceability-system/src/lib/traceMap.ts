@@ -49,3 +49,30 @@ function rateLimited<T>(fn: () => Promise<T>): Promise<T> {
   return result;
 }
 
+function cacheKey(a: AddressData) {
+  return [a.street, a.city, a.state, a.postal, a.country].map((v) => v?.toLowerCase() ?? "").join("|");
+}
+
+async function geocodeAddress(a: AddressData): Promise<Coords | void> {// null causes it to bug out here???
+  const url = new URL(NOMINATIM_URL);
+
+  //This inserts the address into the nominatim website
+  if(a.street) url.searchParams.set("street", a.street);
+  if(a.city) url.searchParams.set("city", a.city);
+  if(a.state) url.searchParams.set("state", a.state);
+  if(a.postal) url.searchParams.set("postalcode", a.postal);
+  if(a.country) url.searchParams.set("country", a.country);
+  
+  url.searchParams.set("format", "json");
+  url.searchParams.set("limit", "1");
+
+  const results: Array<{ lat: string; lon: string }> = await rateLimited(async () => {
+    if (results.length === 0) return null;
+
+    const latitude = parseFloat(results[0].lat);
+    const longitude = parseFloat(results[0].lon);
+    
+    if (isNaN(latitude) || isNaN(longitude)) return null;
+    return { latitude, longitude };
+}
+}
