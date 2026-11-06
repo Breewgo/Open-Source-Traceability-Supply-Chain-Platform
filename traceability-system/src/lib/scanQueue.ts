@@ -181,6 +181,15 @@ function createScanQueue(userId?: string): ScanQueue {
       return scans.length + trips.length + stops.length;
     },
 
+    async remove(id) {
+      await removeTrace(id);
+    },
+
+    async recordFailure(id, message) {
+      const trace = (await getTrace(id)) as QueuedScan | undefined;
+      if (trace) await updateTrace({ ...trace, attempts: trace.attempts + 1, last_error: message });
+    }
+
 }
 
 // Every scan on the device, whoever made it.
