@@ -77,7 +77,58 @@ export function newScan({
   };
 }
 
+export function newTrip({
+  truckItemId,
+  userId,
+  companyId,
+  now = new Date(),
+}: {
+  truckItemId: string;
+  userId: string;
+  companyId: string;
+  now?: Date;
+}): QueuedTrip {
+  return {
+    id: newId(),
+    company_id: companyId,
+    truck_item_id: truckItemId,
+    created_at: now.toISOString(),
+    started_at: now.toISOString(),
+    attempts: 0,
+    last_error: null,
+  };
+}
 
+export function newTripStop({
+  tripId,
+  stopOrder,
+  label,
+  latitude,
+  longitude,
+  userId,
+  now = new Date(),
+}: { 
+  tripId: string;
+  stopOrder: number;
+  label: string;
+  latitude: number;
+  longitude: number;
+  userId: string;
+  now?: Date;
+}): QueuedTripStop {
+  return {
+    id: newId(),
+    trip_id: tripId,
+    stop_order: stopOrder,
+    label,
+    latitude,
+    longitude,
+    recorded_at: now.toISOString(),
+    created_by: userId,
+    attempts: 0,
+    last_error: null,
+  };
+}
 
 const isScan = (t: unknown): t is QueuedScan =>
   typeof t === "object" && t !== null && "item_id" in t && "scanned_at" in t;
