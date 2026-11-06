@@ -1,4 +1,4 @@
-import type { QueuedScan, ScanQueue } from "./scanQueue";
+import type { QueuedScan, QueuedTrip, QueuedTripStop, ScanQueue } from "./scanQueue";
 
 // Sends queued scans to Supabase and removes each one once the server has it.
 //
@@ -7,11 +7,12 @@ import type { QueuedScan, ScanQueue } from "./scanQueue";
 // server but the reply was lost, the next sync sends it again and nothing changes.
 
 type SyncError = { code?: string; message: string };
+type SyncTable = "trips" | "trip_stops" | "scans";
 // The one supabase-js call this needs, so tests can pass a small fake.
 export type ScansClient = {
-  from(table: "scans"): {
+  from(table: SyncTable): {
     upsert(
-      row: ScanRow,
+      row: object,
       options: { onConflict: string; ignoreDuplicates: boolean }
     ): PromiseLike<{ error: SyncError | null }>;
   };
