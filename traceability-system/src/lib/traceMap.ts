@@ -99,7 +99,7 @@ export function geocodeAddress(a: AddressData): Promise<StopCoords | null> {
   return hit;
 }
 
-export async function mapStops(itemID: string): Promise<TraceMapStop[]> {
+export async function getTraceMapStops(itemID: string): Promise<TraceMapStop[]> {
   const client = createTraceClient();
 
   const { data: truck, error} = await client
