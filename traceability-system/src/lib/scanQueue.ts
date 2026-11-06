@@ -1,3 +1,4 @@
+import { Rowdies } from "next/font/google/index.js";
 import { addTrace, getTrace, listTraces, removeTrace, updateTrace } from "../../lib/database.js";
 import { newId } from "./uuid";
 
@@ -132,8 +133,21 @@ export function newTripStop({
 
 const isScan = (t: unknown): t is QueuedScan =>
   typeof t === "object" && t !== null && "item_id" in t && "scanned_at" in t;
+const isTrip = (t: unknown): t is QueuedTrip =>
+  typeof t === "object" && t !== null && "truck_item_id" in t && "started_at" in t;
+const isStop = (t: unknown): t is QueuedTripStop =>
+  typeof t === "object" && t !== null && "trip_id" in t && "stop_order" in t;
 
 const isDuplicate = (e: unknown) => (e as { name?: string } | null)?.name === "ConstraintError";
+
+async function save<T extends { id: string }>(row: T): Promise<T> {
+  try {
+    await addTrace(row);
+    return row;
+  } catch (e) {
+    if (!isDuplicate(e)) throw e;
+    return ((await getTrace(row.id)) as T | undefined) ?? row;
+  }
 
 // The queue on top of lib/database.js. With a userId it only shows that user's
 // scans, so whoever signs in next on a shared phone can't see or send the last
