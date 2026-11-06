@@ -263,8 +263,8 @@ create table trip_stops (
   trip_id     uuid not null references trips(id) on delete cascade,
   stop_order   int not null check (stop_order > 0),
   label       text not null,
-  latitude    double precision not null,
-  longitude   double precision not null,
+  latitude    double precision not null (latitude between -90 and 90),
+  longitude   double precision not null (longitude between -180 and 180),
   recorded_at  timestamptz not null,
   unique (trip_id, stop_order)
 );
