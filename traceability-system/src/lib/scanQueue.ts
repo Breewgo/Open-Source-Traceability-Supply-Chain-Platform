@@ -45,7 +45,7 @@ export type ScanQueue = {
   enqueueStop(stop: QueuedTripStop): Promise<QueuedTripStop>;
   list(): Promise<QueuedScan[]>;
   listTrips(): Promise<QueuedTrip[]>;
-  listStops(tripId: string): Promise<QueuedTripStop[]>;
+  listStops(): Promise<QueuedTripStop[]>;
   count(): Promise<number>;
   remove(id: string): Promise<void>;
   recordFailure(id: string, message: string): Promise<void>;
@@ -178,8 +178,9 @@ function createScanQueue(userId?: string): ScanQueue {
 
     async count() {
       const [scans, trips, stops] = await Promise.all([this.list(), this.listTrips(), this.listStops()]);
-      return { scans: scans.length, trips: trips.length, stops: stops.length };
-    }
+      return scans.length + trips.length + stops.length;
+    },
+
 }
 
 // Every scan on the device, whoever made it.
