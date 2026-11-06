@@ -52,7 +52,7 @@ export async function syncScans({
   if (!client || !isOnline()) return { ...result, skipped: true };
   const api = client;
 
-  async function push <T extends { id: string }>(
+  async function push<T extends { id: string }>(
     table: SyncTable,
     rows: T[],
     map: (row: T) => object
@@ -77,23 +77,11 @@ export async function syncScans({
     return true;
   }
 
-  for (const scan of await queue.list()) {
-    let error: SyncError | null;
-    try {
-      ({ error } = await client.from("scans").upsert(toRow(scan), { onConflict: "id", ignoreDuplicates: true }));
-    } catch (e) {
-      error = { message: e instanceof Error ? e.message : String(e) };
-    }
+  // Parents first: scans point at stops, and stops point at trips.
+  (await push("trips", await queue.listTrips(), toTripRow)) &&
+    (await push("trip_stops", await queue.listStops(), toStopRow)) &&
+    (await push("scans", await queue.list(), toRow));
 
-    if (!error) {
-      await queue.remove(scan.id);
-      result.synced++;
-      continue;
-    }
-    await queue.recordFailure(scan.id, error.message);
-    result.failed++;
-    if (isConnectionError(error)) break;
-  }
   return result;
 }
 
