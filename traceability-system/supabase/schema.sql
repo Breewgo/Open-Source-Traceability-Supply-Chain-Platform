@@ -244,3 +244,30 @@ $$;
 
 revoke all on function public.save_item_type(uuid, uuid, text, uuid, jsonb) from public;
 grant execute on function public.save_item_type(uuid, uuid, text, uuid, jsonb) to authenticated;
+
+
+
+-- Trips table is for the trace map, not the core traceability app. It is a simple
+-- table of stops (lat/lon) for each item, so the map can show where it has been. The app generates the ids, so re-sending the same queued stop can't add a second row.
+create table trips (
+  id          uuid primary key,
+  company_id  uuid not null references companies(id) on delete cascade,
+  truck_item_id uuid not null references items(id),
+  created_by  uuid not null references profiles(id),
+  started_at  timestamptz not null,                -- device clock: when the trip started
+  ended_at    timestamptz,                        -- device clock: when the trip ended
+);
+
+create table trip_stops (
+  id          uuid primary key,
+  trip_id     uuid not null references trips(id) on delete cascade,
+  stop_order   int not null check (stop_order > 0),
+  label       text not null,
+  latitude    double precision not null,
+  longitude   double precision not null,
+  recorded_at  timestamptz not null,
+  unique (trip_id, stop_order)
+);
+
+alter table scans
+  add column trip_id uuid references trip_stops(id) on delete set null;
