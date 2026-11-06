@@ -20,7 +20,7 @@ export type QueuedTrip = {
   id: string;
   company_id: string;
   truck_item_id: string;
-  created_at: string;
+  created_by: string;
   started_at: string;
   attempts: number;
   last_error: string | null;
@@ -93,7 +93,7 @@ export function newTrip({
     id: newId(),
     company_id: companyId,
     truck_item_id: truckItemId,
-    created_at: now.toISOString(),
+    created_by: userId,
     started_at: now.toISOString(),
     attempts: 0,
     last_error: null,
@@ -154,33 +154,32 @@ async function save<T extends { id: string }>(row: T): Promise<T> {
 // person's scans; theirs stay on the device and sync when they sign in again.
 function createScanQueue(userId?: string): ScanQueue {
   return {
-    // Saving the same scan again (a retried Proceed) keeps the one already saved.
-    async enqueue(scan) {
-      try {
-        await addTrace(scan);
-        return scan;
-      } catch (e) {
-        if (!isDuplicate(e)) throw e;
-        return ((await getTrace(scan.id)) as QueuedScan | undefined) ?? scan;
-      }
-    },
-    // Oldest scan first, so they reach the server in the order they happened.
+    enqueue: (scan) => save(scan),
+    enqueueTrip: (trip) => save(trip),
+    enqueueStop: (stop) => save(stop),
+
     async list() {
       const all = ((await listTraces()) as unknown[]).filter(isScan);
       const mine = userId ? all.filter((s) => s.scanned_by === userId) : all;
       return mine.sort((a, b) => a.scanned_at.localeCompare(b.scanned_at));
     },
+
+    async listTrips() {
+      const all = ((await listTraces()) as unknown[]).filter(isTrip);
+      const mine = userId ? all.filter((t) => t.created_by === userId) : all;
+      return mine.sort((a, b) => a.started_at.localeCompare(b.started_at));
+    },
+
+    async listStops() {
+      const all = ((await listTraces()) as unknown[]).filter(isStop);
+      const mine = userId ? all.filter((s) => s.created_by === userId) : all;
+      return mine.sort((a, b) => a.recorded_at.localeCompare(b.recorded_at));
+    },
+
     async count() {
-      return (await this.list()).length;
-    },
-    async remove(id) {
-      await removeTrace(id);
-    },
-    async recordFailure(id, message) {
-      const scan = (await getTrace(id)) as QueuedScan | undefined;
-      if (scan) await updateTrace({ ...scan, attempts: scan.attempts + 1, last_error: message });
-    },
-  };
+      const [scans, trips, stops] = await Promise.all([this.list(), this.listTrips(), this.listStops()]);
+      return { scans: scans.length, trips: trips.length, stops: stops.length };
+    }
 }
 
 // Every scan on the device, whoever made it.
