@@ -56,9 +56,33 @@ create table items (
   created_at timestamptz not null default now()
 );
 
+-- A trip groups one Truck's journey; ordered stops are shared by all bins scanned there.
+create table trips (
+  id uuid primary key,
+  company_id uuid not null references companies(id) on delete cascade,
+  truck_item_id uuid not null references items(id) on delete restrict,
+  created_by uuid not null references profiles(id),
+  started_at timestamptz not null,
+  ended_at timestamptz
+);
+
+create table trip_stops (
+  id uuid primary key,
+  trip_id uuid not null references trips(id) on delete cascade,
+  stop_order int not null check (stop_order > 0),
+  label text not null,
+  latitude double precision not null check (latitude between -90 and 90),
+  longitude double precision not null check (longitude between -180 and 180),
+  recorded_at timestamptz not null,
+  created_by uuid not null references profiles(id),
+  unique (trip_id, stop_order)
+);
+
 create index on item_types (company_id);
 create index on field_definitions (item_type_id, sort_order);
 create index on items (company_id, item_type_id);
+create index on trips (company_id, started_at desc);
+create index on trip_stops (trip_id, stop_order);
 
 -- ---------- Helper functions (used by RLS) ----------
 -- security definer so they can read profiles without recursing through RLS.
@@ -126,6 +150,33 @@ create policy "admins delete items" on items
   for delete to authenticated
   using (company_id = my_company_id() and is_admin());
 
+alter table trips enable row level security;
+alter table trip_stops enable row level security;
+
+create policy "read company trips" on trips
+  for select to authenticated using (company_id = my_company_id());
+create policy "create company trips" on trips
+  for insert to authenticated
+  with check (
+    company_id = my_company_id()
+    and created_by = auth.uid()
+    and exists (
+      select 1 from items i join item_types t on t.id = i.item_type_id
+      where i.id = truck_item_id and i.company_id = my_company_id() and t.name = 'Truck'
+    )
+  );
+
+create policy "read company trip stops" on trip_stops
+  for select to authenticated using (
+    exists (select 1 from trips t where t.id = trip_id and t.company_id = my_company_id())
+  );
+create policy "create company trip stops" on trip_stops
+  for insert to authenticated
+  with check (
+    created_by = auth.uid()
+    and exists (select 1 from trips t where t.id = trip_id and t.company_id = my_company_id())
+  );
+
 -- =====================================================================
 -- Lab 4.1 walking skeleton: scans + public trace
 -- Already ran the demo schema on your project? Run only from here down.
@@ -137,6 +188,7 @@ create table scans (
   id          uuid primary key,
   company_id  uuid not null references companies(id) on delete cascade,
   item_id     uuid not null references items(id) on delete cascade,
+  trip_stop_id uuid references trip_stops(id) on delete set null,
   scanned_by  uuid not null references profiles(id),
   scanned_at  timestamptz not null,                -- device clock: when the QR was scanned
   received_at timestamptz not null default now()   -- server clock: when it synced
@@ -144,6 +196,7 @@ create table scans (
 
 create index on scans (company_id, received_at desc);
 create index on scans (item_id, scanned_at desc);
+create index on scans (trip_stop_id);
 
 alter table scans enable row level security;
 
@@ -158,6 +211,13 @@ create policy "create own scans" on scans
     company_id = my_company_id()
     and scanned_by = auth.uid()
     and exists (select 1 from items i where i.id = item_id and i.company_id = my_company_id())
+    and (
+      trip_stop_id is null
+      or exists (
+        select 1 from trip_stops s join trips t on t.id = s.trip_id
+        where s.id = trip_stop_id and t.company_id = my_company_id()
+      )
+    )
   );
 -- No update or delete policies: scans are append-only.
 
