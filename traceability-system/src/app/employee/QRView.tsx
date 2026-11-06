@@ -31,6 +31,29 @@ export default function QRViewPage({ userId, companyId, pendingCount, online, on
     const [manualCode, setManualCode] = useState("");
     const [saving, setSaving] = useState(false);
     const [notice, setNotice] = useState("");
+    // 4.2 functionality for trips
+    const [activeTripId, setActiveTripId] = useState<string | null>(null);
+    const [activeStop, setActiveStop] = useState<QueuedTripStop | null>(null);
+    const [nextStopOrder, setNextStopOrder] = useState(1);
+
+    async function recordStop(){
+        if(!activeTripId) return;
+
+        const position = await new Promise<GeolocationPosition>((resolve, reject) => {
+            navigator.geolocation.getCurrentPosition(resolve, reject);
+        });
+
+        const stop = newTripStop({
+            tripId: activeTripId,
+            order: nextStopOrder,
+            latitude: position.coords.latitude,
+            longitude: position.coords.longitude,
+        });
+
+        await queue.enqueueStop(stop);
+        setActiveStop(stop);
+        setNextStopOrder(nextStopOrder + 1);
+    }
 
     // Bin QR codes hold the consumer link (/trace/<id>); typed codes can be the bare id.
     const addBin = useCallback((value: string) => {
