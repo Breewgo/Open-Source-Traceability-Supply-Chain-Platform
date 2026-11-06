@@ -19,7 +19,7 @@ type AddressData = { //this is currently being done through trucks, I would like
   country?: string;
 }
 
-type Coords = {
+type StopCoords = {
   latitude: number;
   longitude: number;
 }
@@ -39,7 +39,7 @@ const NOMINATIM_URL = "https://nominatim.openstreetmap.org/search";
 const NOMINATIM_USER_AGENT = "Traceability System (https://github.com/cse120-ucm/F26-CSE-407)";
 const MIN_REQUEST_INTERVAL = 1500; // nominatim's usage policy requests that queries happen no more than once per second. I added an additional .5 as a buffer, could realistically go down to .1 but for testing sake is .5.
 
-const cache: Map<string, Promise<Coords | null>> = new Map();
+const cache: Map<string, Promise<StopCoords | null>> = new Map();
 
 let queue: Promise<void> = Promise.resolve();
 
@@ -53,7 +53,7 @@ function cacheKey(a: AddressData) {
   return [a.street, a.city, a.state, a.postal, a.country].map((v) => v?.toLowerCase() ?? "").join("|");
 }
 
-async function geocodeCoords(a: AddressData): Promise<Coords | null> { // null causes it to bug out here???
+async function geocodeCoords(a: AddressData): Promise<StopCoords | null> { // null causes it to bug out here???
   const url = new URL(NOMINATIM_URL);
 
   //This inserts the address into the nominatim website
@@ -70,6 +70,8 @@ async function geocodeCoords(a: AddressData): Promise<Coords | null> { // null c
     headers: { "User-Agent": NOMINATIM_USER_AGENT },
     next: { revalidate: 60 * 60 * 24 * 7 }, //seconds, minutes, hours, days -> revalidates every week
   });
+
+  if (!respo.ok) { throw new Error(`Nominatim returned HTTP ${respo.status}.`); }
   
 
   const results: Array<{ lat: string; lon: string }> = await respo.json(); 
@@ -82,3 +84,20 @@ async function geocodeCoords(a: AddressData): Promise<Coords | null> { // null c
     
     return { latitude, longitude };
 }
+
+
+export function geocodeAddress(a: AddressData): Promise<StopCoords | null> {
+  const key = cacheKey(a);
+
+  let hit = cache.get(key);
+  if(!hit){
+    hit = rateLimited(() => geocodeCoords(a)).catch(err => {
+      cache.delete(key);
+      console.error("Geocoding failed for address:", a, err);
+      return null;
+    });
+    cache.set(key, hit);
+  }
+  return hit;
+}
+
