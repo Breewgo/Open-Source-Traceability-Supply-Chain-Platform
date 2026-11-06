@@ -18,7 +18,7 @@
   "dependencies": {
     "@serwist/turbopack": "^9.5.13",
     "@supabase/supabase-js": "^2.118.0",
-    "expo": "^52.0.49",
+    "expo": "^58.0.23",
     "expo-camera": "~58.0.12",
     "leaflet": "^1.9.4",
     "next": "^16.4.2",
@@ -49,5 +49,10 @@
     "jest-environment-jsdom": "^30.5.2",
     "tailwindcss": "^4",
     "typescript": "^5"
+  },
+  "allowScripts": {
+    "@parcel/watcher@2.6.0": true,
+    "@swc/core@1.16.13": true,
+    "unrs-resolver@1.12.2": true
   }
 }
