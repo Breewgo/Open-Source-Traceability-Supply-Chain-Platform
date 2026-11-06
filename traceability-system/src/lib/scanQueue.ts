@@ -12,11 +12,39 @@ export type QueuedScan = {
   scanned_at: string;
   attempts: number;
   last_error: string | null;
+  trip_stop_id: string | null;
 };
+
+export type QueuedTrip = {
+  id: string;
+  company_id: string;
+  truck_item_id: string;
+  created_at: string;
+  started_at: string;
+  attempts: number;
+  last_error: string | null;
+}
+
+export type QueuedTripStop = {
+  id: string;
+  trip_id: string;
+  stop_order: number;
+  label: string;
+  latitude: number;
+  longitude: number;
+  recorded_at: string;
+  created_by: string;
+  attempts: number;
+  last_error: string | null;
+}
 
 export type ScanQueue = {
   enqueue(scan: QueuedScan): Promise<QueuedScan>;
+  enqueueTrip(trip: QueuedTrip): Promise<QueuedTrip>;
+  enqueueStop(stop: QueuedTripStop): Promise<QueuedTripStop>;
   list(): Promise<QueuedScan[]>;
+  listTrips(): Promise<QueuedTrip[]>;
+  listStops(tripId: string): Promise<QueuedTripStop[]>;
   count(): Promise<number>;
   remove(id: string): Promise<void>;
   recordFailure(id: string, message: string): Promise<void>;
@@ -28,11 +56,13 @@ export function newScan({
   itemId,
   userId,
   companyId,
+  tripStopId = null,
   now = new Date(),
 }: {
   itemId: string;
   userId: string;
   companyId: string;
+  tripStopId?: string | null;
   now?: Date;
 }): QueuedScan {
   return {
@@ -43,8 +73,11 @@ export function newScan({
     scanned_at: now.toISOString(),
     attempts: 0,
     last_error: null,
+    trip_stop_id: tripStopId,
   };
 }
+
+
 
 const isScan = (t: unknown): t is QueuedScan =>
   typeof t === "object" && t !== null && "item_id" in t && "scanned_at" in t;
