@@ -19,7 +19,7 @@ type AddressData = { //this is currently being done through trucks, I would like
   country?: string;
 }
 
-type coords = {
+type Coords = {
   latitude: number;
   longitude: number;
 }
@@ -53,7 +53,7 @@ function cacheKey(a: AddressData) {
   return [a.street, a.city, a.state, a.postal, a.country].map((v) => v?.toLowerCase() ?? "").join("|");
 }
 
-async function geocodeAddress(a: AddressData): Promise<Coords | void> {// null causes it to bug out here???
+async function geocodeCoords(a: AddressData): Promise<Coords | null> { // null causes it to bug out here???
   const url = new URL(NOMINATIM_URL);
 
   //This inserts the address into the nominatim website
@@ -66,13 +66,19 @@ async function geocodeAddress(a: AddressData): Promise<Coords | void> {// null c
   url.searchParams.set("format", "json");
   url.searchParams.set("limit", "1");
 
-  const results: Array<{ lat: string; lon: string }> = await rateLimited(async () => {
-    if (results.length === 0) return null;
+  const respo = await fetch(url, {
+    headers: { "User-Agent": NOMINATIM_USER_AGENT },
+    next: { revalidate: 60 * 60 * 24 * 7 }, //seconds, minutes, hours, days -> revalidates every week
+  });
+  
+
+  const results: Array<{ lat: string; lon: string }> = await respo.json(); 
+    if (results.length === 0) {return null;}
 
     const latitude = parseFloat(results[0].lat);
     const longitude = parseFloat(results[0].lon);
     
     if (isNaN(latitude) || isNaN(longitude)) return null;
+    
     return { latitude, longitude };
-}
 }
