@@ -59,6 +59,8 @@ export default function TeamScreen({ client, currentUserId, onBack }: Props) {
     } catch (e) {
       const field = e instanceof InviteError ? e.field : undefined;
       setErrors({ [field ?? "form"]: e instanceof Error ? e.message : String(e) });
+      // They may have been added even though the email failed (they'd show as Pending).
+      await load();
     } finally {
       setSending(false);
     }

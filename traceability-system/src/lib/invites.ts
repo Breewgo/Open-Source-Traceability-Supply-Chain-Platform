@@ -11,8 +11,6 @@ type Admin = Pick<SupabaseClient, "auth" | "from">;
 type AuthError = { message: string; status?: number; code?: string } | null;
 
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-// How long after an account is created we still treat it as "made by this request".
-const JUST_CREATED_MS = 2 * 60 * 1000;
 
 export function validateInvite(input: unknown) {
   const raw = input && typeof input === "object" ? (input as Record<string, unknown>) : {};
@@ -68,35 +66,42 @@ export async function inviteEmployee({
   if (existing.error) return fail(500, existing.error.message);
   if (existing.data) return resendOrRefuse(admin, me.companyId, existing.data, email, options);
 
-  // Send the invite. If the address already has an account that was never confirmed,
-  // Supabase re-sends to that account instead of failing, so the user below may not be new.
-  const invited = await admin.auth.admin.inviteUserByEmail(email, options);
-  if (invited.error || !invited.data.user) return fail(...inviteError(invited.error, email));
-  const user = invited.data.user;
+  // Create the account ourselves first. Supabase refuses if the address already has
+  // one (confirmed or not), so success means this request made it, and it's the only
+  // account this code will ever delete.
+  const created = await admin.auth.admin.createUser({ email, email_confirm: false, user_metadata: { full_name: fullName } });
+  if (created.error || !created.data.user) {
+    const [status, message, field] = inviteError(created.error, email);
+    if (status === 409) {
+      // Another admin may have invited them a moment ago: if they're now on a team,
+      // treat it like any repeat invite. Otherwise the account was made outside the
+      // app; leave it alone.
+      const now = await admin.from("profiles").select("id, company_id").eq("email", email).maybeSingle();
+      if (now.data) return resendOrRefuse(admin, me.companyId, now.data, email, options);
+    }
+    return fail(status, message, field);
+  }
+  const userId = created.data.user.id;
 
   const profile = await admin
     .from("profiles")
-    .insert({ id: user.id, company_id: me.companyId, full_name: fullName, role, email });
-  if (!profile.error) return ok(201, `Invite sent to ${email}.`, user.id);
-
-  // A profile already exists for this account (another admin just invited them, or it
-  // predates the email column). Never delete someone else's account.
-  const owner = await admin.from("profiles").select("id, company_id").eq("id", user.id).maybeSingle();
-  if (owner.data) {
-    if (owner.data.company_id !== me.companyId) return fail(409, `${email} already has an account.`, "email");
-    await admin.from("profiles").update({ email }).eq("id", user.id);
-    return ok(200, `Invite sent to ${email}.`, user.id);
+    .insert({ id: userId, company_id: me.companyId, full_name: fullName, role, email });
+  if (profile.error) {
+    const removed = await admin.auth.admin.deleteUser(userId);
+    if (removed.error) {
+      return fail(500, `The invite couldn't be finished. Remove ${email} under Supabase → Authentication → Users, then try again.`);
+    }
+    return fail(500, "The invite couldn't be finished. Nothing was sent; try again.");
   }
 
-  // Undo only an account this request just created, so nobody is left with a login
-  // that can't use the app.
-  const justCreated = !hasSignedIn(user) && Date.now() - Date.parse(user.created_at) < JUST_CREATED_MS;
-  if (!justCreated) return fail(500, "The invite couldn't be finished. Try again.");
-  const removed = await admin.auth.admin.deleteUser(user.id);
-  if (removed.error) {
-    return fail(500, `The invite couldn't be finished. Remove ${email} under Supabase → Authentication → Users, then try again.`);
+  // Now email them. For an unconfirmed account Supabase sends the invite link.
+  const invited = await admin.auth.admin.inviteUserByEmail(email, options);
+  if (invited.error) {
+    // They're on the team (Pending) but didn't get the email; Resend will retry.
+    const [status, message] = inviteError(invited.error, email);
+    return { status: status === 429 ? 429 : 502, body: { message: `${fullName} was added, but the email didn't send: ${message} Press Resend once that's fixed.`, userId } };
   }
-  return fail(500, "The invite couldn't be finished, so the link in that email won't work. Try again.");
+  return ok(201, `Invite sent to ${email}.`, userId);
 }
 
 async function resendOrRefuse(

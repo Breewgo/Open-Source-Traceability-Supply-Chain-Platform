@@ -56,7 +56,9 @@ describe("regressions from review", () => {
 
   it("two admins inviting the same new address at once don't delete each other's invitee", async () => {
     const [a, b] = await Promise.all([invite("maria@gmail.com"), invite("maria@gmail.com")]);
-    expect([a.status, b.status].sort()).toEqual([200, 201]);
+    // One creates them; the other either re-sends (200) or is told they exist (409).
+    expect([a.status, b.status]).toContain(201);
+    expect([200, 201, 409]).toEqual(expect.arrayContaining([a.status, b.status]));
     expect(await profileOf("maria@gmail.com")).toBeTruthy();
     expect(auth.deleted).toEqual([]);
   });
@@ -65,9 +67,20 @@ describe("regressions from review", () => {
     await invite("maria@gmail.com");
     await db.query("update profiles set email = null");
     const result = await invite("maria@gmail.com");
-    expect(result.status).toBe(200);
+    expect(result).toEqual({ status: 409, body: { message: "maria@gmail.com already has an account.", field: "email" } });
     expect(auth.deleted).toEqual([]);
-    expect((await profileOf("maria@gmail.com")).company_id).toBe(COMPANY_ID); // email filled back in
+  });
+
+  it("never deletes an unconfirmed account it didn't create, even a brand-new one (it used to go by age)", async () => {
+    // Made moments ago outside the app (e.g. in the Supabase dashboard), never confirmed, no profile.
+    const id = "00000000-0000-0000-0000-0000000000a1";
+    await db.query("insert into auth.users (id, email) values ($1, 'new@gmail.com')", [id]);
+    await db.query("alter table profiles add constraint no_bob check (full_name <> 'Bob')"); // profile save would fail
+    const result = await invite("new@gmail.com", "admin-token", "Bob");
+    expect(result.status).toBe(409);
+    expect(auth.deleted).toEqual([]);
+    expect(auth.sent).toEqual([]);
+    expect((await db.query("select 1 from auth.users where id = $1", [id])).rows).toHaveLength(1);
   });
 });
 
@@ -77,19 +90,24 @@ it("says when someone is already on the team", async () => {
   expect((await invite("maria@gmail.com")).body.message).toBe("maria@gmail.com is already on your team.");
 });
 
-it("undoes only an account this request created when the profile can't be saved", async () => {
+it("undoes the account it just created when the profile can't be saved, and sends nothing", async () => {
   await db.query("alter table profiles add constraint no_bob check (full_name <> 'Bob')");
   const result = await invite("bob@gmail.com", "admin-token", "Bob");
-  expect(result.status).toBe(500);
-  expect(result.body.message).toMatch(/link in that email won't work/);
-  expect(auth.deleted).toHaveLength(1);
+  expect(result).toEqual({ status: 500, body: { message: "The invite couldn't be finished. Nothing was sent; try again.", field: undefined } });
+  expect(auth.deleted).toEqual(auth.created);
+  expect(auth.sent).toEqual([]);
   expect((await db.query("select 1 from auth.users where email = 'bob@gmail.com'")).rows).toEqual([]);
+});
 
-  // An older account (not made by this request) is left alone.
-  await db.query("insert into auth.users (id, email) values (gen_random_uuid(), 'old@gmail.com')");
-  auth.failNextInvite({ message: "boom" });
-  expect((await invite("old@gmail.com", "admin-token", "Bob")).status).toBe(500);
-  expect(auth.deleted).toHaveLength(1);
+it("keeps the person as Pending when the email fails, so Resend can retry", async () => {
+  auth.failNextInvite({ message: "Error sending invite email", status: 500 });
+  const result = await invite("maria@gmail.com");
+  expect(result.status).toBe(502);
+  expect(result.body.message).toMatch(/Maria Lopez was added, but the email didn't send.*Press Resend/);
+  expect(await profileOf("maria@gmail.com")).toBeTruthy();
+  expect(auth.deleted).toEqual([]);
+  expect((await invite("maria@gmail.com")).status).toBe(200);
+  expect(auth.sent).toHaveLength(1);
 });
 
 describe("cancelInvite", () => {
