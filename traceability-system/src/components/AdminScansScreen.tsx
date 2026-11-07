@@ -66,17 +66,11 @@ export default function AdminScansScreen({
       <div className="print:hidden">
         <Screen
           title="Recent Scans"
+          back={onBack && { label: "Management", onClick: onBack }}
           actions={
-            <>
-              <Button variant="secondary" onClick={load}>
-                Refresh
-              </Button>
-              {onBack && (
-                <Button variant="secondary" onClick={onBack}>
-                  Back
-                </Button>
-              )}
-            </>
+            <Button variant="secondary" onClick={load}>
+              Refresh
+            </Button>
           }
         >
           <Muted className="mb-3">

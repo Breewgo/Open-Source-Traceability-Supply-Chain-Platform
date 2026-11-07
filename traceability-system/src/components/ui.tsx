@@ -5,22 +5,39 @@ import type { ButtonHTMLAttributes, InputHTMLAttributes, ReactNode } from "react
 export function Screen({
   title,
   actions,
+  back,
   wide = false,
   children,
 }: {
   title: string;
   actions?: ReactNode;
+  back?: { label: string; onClick: () => void }; // "← Management" above the title
   wide?: boolean; // for side-by-side layouts like the form builder
   children: ReactNode;
 }) {
   return (
     <main className={`mx-auto w-full ${wide ? "max-w-5xl" : "max-w-2xl"} flex-1 px-4 py-6`}>
+      {back && <BackButton {...back} />}
       <header className="mb-4 flex items-center justify-between gap-3">
         <h1 className="text-2xl font-bold">{title}</h1>
         {actions && <div className="flex gap-2">{actions}</div>}
       </header>
       {children}
     </main>
+  );
+}
+
+// A consistent way back to the previous screen, shown above a screen's title.
+export function BackButton({ label, onClick }: { label: string; onClick: () => void }) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      aria-label={`Back to ${label}`}
+      className="-ml-1 mb-2 inline-flex items-center gap-1 rounded-md px-1 py-1 text-sm font-semibold text-green-800 hover:underline print:hidden"
+    >
+      <span aria-hidden="true">←</span> {label}
+    </button>
   );
 }
 

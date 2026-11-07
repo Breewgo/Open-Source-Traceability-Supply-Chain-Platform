@@ -50,13 +50,9 @@ export default function ItemTypesScreen({ client, onBack }: { client: SupabaseCl
   return (
     <Screen
       title="Item types"
+      back={onBack && { label: "Management", onClick: onBack }}
       actions={
         <>
-          {onBack && (
-            <Button variant="secondary" onClick={onBack}>
-              Back
-            </Button>
-          )}
           <Link
             href="/admin/item-types/new"
             className="rounded-lg bg-green-700 px-4 py-2.5 font-semibold text-white hover:bg-green-800"

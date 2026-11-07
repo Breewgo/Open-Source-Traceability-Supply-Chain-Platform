@@ -40,7 +40,7 @@ it("lists types with their fields, counts and what they contain", async () => {
   expect(chips.map((c) => c.textContent)).toEqual(["Harvest Date * · Date · public", "Weight (lbs) · Number"]);
   expect(screen.getByRole("link", { name: "Edit Bin" }).getAttribute("href")).toBe("/admin/item-types/bin");
   expect(screen.getByRole("link", { name: "+ New type" }).getAttribute("href")).toBe("/admin/item-types/new");
-  fireEvent.click(screen.getByRole("button", { name: "Back" }));
+  fireEvent.click(screen.getByRole("button", { name: "Back to Management" }));
   expect(onBack).toHaveBeenCalled();
 });
 

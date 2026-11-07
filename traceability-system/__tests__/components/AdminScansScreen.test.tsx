@@ -89,3 +89,11 @@ it("shows an error if printing fails", async () => {
   expect(screen.getByRole("region", { name: "Label to print" }).textContent).toBe("");
   print.mockRestore();
 });
+
+it("goes back to Management", async () => {
+  const onBack = jest.fn();
+  render(<AdminScansScreen client={fakeScansClient({ rows: [] })} onBack={onBack} />);
+  await screen.findByText("No scans yet.");
+  fireEvent.click(screen.getByRole("button", { name: "Back to Management" }));
+  expect(onBack).toHaveBeenCalled();
+});
