@@ -8,7 +8,7 @@ export const metadata: Metadata = {
 export default function OfflinePage() {
     return (
         <main className="flex min-h-screen flex-col items-center justify-center bg-gray-50 px-6 text-center">
-            <h1 className="mb-3 text-3x1 font-bold text-gray-900">
+            <h1 className="mb-3 text-3xl font-bold text-gray-900">
                 You are currently offline.
             </h1>
 
