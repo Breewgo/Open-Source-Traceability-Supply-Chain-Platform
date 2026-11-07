@@ -253,6 +253,22 @@ grant execute on function public.save_item_type(uuid, uuid, text, uuid, jsonb) t
 -- writes it, and only admins can read it, through team_members() below.
 alter table profiles add column if not exists email text;
 
+-- Set when an admin removes someone from the team. Their profile stays so their
+-- past scans still show who made them, but they lose all access: the two helpers
+-- every policy uses treat a removed person as having no company and no role.
+-- (The remove route also blocks them from signing in.)
+alter table profiles add column if not exists removed_at timestamptz;
+
+create or replace function public.my_company_id()
+returns uuid language sql stable security definer set search_path = public as $$
+  select company_id from profiles where id = auth.uid() and removed_at is null
+$$;
+
+create or replace function public.is_admin()
+returns boolean language sql stable security definer set search_path = public as $$
+  select exists (select 1 from profiles where id = auth.uid() and role = 'admin' and removed_at is null)
+$$;
+
 -- Column permissions: everyone keeps reading names and roles (scans and the
 -- recent-scans page need them), but nobody reads or edits email directly.
 revoke select, update on profiles from anon, authenticated;
@@ -271,7 +287,7 @@ begin
   return query
     select p.id, p.full_name, p.email, p.role, p.created_at, (u.last_sign_in_at is null)
     from profiles p join auth.users u on u.id = p.id
-    where p.company_id = my_company_id()
+    where p.company_id = my_company_id() and p.removed_at is null
     order by p.full_name;
 end;
 $$;

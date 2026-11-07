@@ -1,10 +1,11 @@
 import { POST } from "@/app/api/invites/route";
 import { DELETE } from "@/app/api/invites/[id]/route";
+import { DELETE as REMOVE } from "@/app/api/team/[id]/route";
 import * as invites from "@/lib/invites";
 import * as adminModule from "@/lib/supabaseAdmin";
 
 jest.mock("@/lib/supabaseAdmin", () => ({ ...jest.requireActual("@/lib/supabaseAdmin"), createAdminClient: jest.fn() }));
-jest.mock("@/lib/invites", () => ({ inviteEmployee: jest.fn(), cancelInvite: jest.fn() }));
+jest.mock("@/lib/invites", () => ({ inviteEmployee: jest.fn(), cancelInvite: jest.fn(), removeMember: jest.fn() }));
 const createAdminClient = jest.mocked(adminModule.createAdminClient);
 const lib = jest.mocked(invites);
 
@@ -59,6 +60,17 @@ it("cancels an invite by id", async () => {
   const res = await DELETE(req("DELETE", "https://a.example/api/invites/u9", undefined, { Authorization: "Bearer tok" }), { params: Promise.resolve({ id: "u9" }) });
   expect(await res.json()).toEqual({ message: "Invite to a@b.co cancelled." });
   expect(lib.cancelInvite).toHaveBeenCalledWith({ admin, accessToken: "tok", userId: "u9" });
+});
+
+it("removes a team member by id", async () => {
+  const admin = {} as never;
+  createAdminClient.mockReturnValue(admin);
+  lib.removeMember.mockResolvedValue({ status: 200, body: { message: "Eli Ruiz was removed from the team." } });
+  const res = await REMOVE(req("DELETE", "https://a.example/api/team/u3", undefined, { Authorization: "Bearer tok" }), { params: Promise.resolve({ id: "u3" }) });
+  expect(res.status).toBe(200);
+  expect(lib.removeMember).toHaveBeenCalledWith({ admin, accessToken: "tok", userId: "u3" });
+  createAdminClient.mockReturnValue(null);
+  expect((await REMOVE(req("DELETE", "https://a.example/api/team/u3"), { params: Promise.resolve({ id: "u3" }) })).status).toBe(503);
 });
 
 it("refuses to build the service-key client in a browser", () => {

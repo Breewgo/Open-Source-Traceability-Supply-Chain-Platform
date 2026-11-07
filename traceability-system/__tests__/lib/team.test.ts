@@ -1,4 +1,4 @@
-import { InviteError, cancelInvite, fetchTeam, sendInvite } from "@/lib/team";
+import { InviteError, cancelInvite, fetchTeam, removeMember, sendInvite } from "@/lib/team";
 
 it("lists the team from team_members(), with invite status", async () => {
   const rows = [
@@ -36,6 +36,12 @@ describe("invite calls", () => {
     expect(await cancelInvite(signedIn, "u 2", fetcher as never)).toBe("Invite to ana@outlook.com cancelled.");
     expect(fetcher).toHaveBeenCalledWith("/api/invites/u%202", { method: "DELETE", headers: { Authorization: "Bearer tok" } });
     expect(await cancelInvite(signedIn, "u2", respond(200, {}) as never)).toBe("Done.");
+  });
+
+  it("removes someone from the team", async () => {
+    const fetcher = respond(200, { message: "Eli Ruiz was removed from the team." });
+    expect(await removeMember(signedIn, "u 3", fetcher as never)).toBe("Eli Ruiz was removed from the team.");
+    expect(fetcher).toHaveBeenCalledWith("/api/team/u%203", { method: "DELETE", headers: { Authorization: "Bearer tok" } });
   });
 
   it("reports the server's message and which field it's about", async () => {

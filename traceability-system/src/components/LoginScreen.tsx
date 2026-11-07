@@ -40,13 +40,18 @@ export default function LoginScreen({ client = supabase }: { client?: SupabaseCl
         setSubmitting(true);
         const { error: authError } = await client.auth.signInWithPassword({ email: email.trim(), password });
         setSubmitting(false);
-        if (authError) setError(authError.message);
+        if (authError)
+            setError(
+                authError.code === "user_banned" || /banned/i.test(authError.message)
+                    ? "This account was removed from the team. Ask your manager if you need access again."
+                    : authError.message
+            );
         // On success useSession picks up the new session and the effect above redirects.
     }
 
     const noProfile = !loading && session && !profile;
     const message =
-        error || (noProfile ? "Signed in, but this account isn't set up yet. Ask your manager to invite you." : "");
+        error || (noProfile ? "Signed in, but this account doesn't have access. Ask your manager to invite you." : "");
 
     return (
         <main className="flex flex-col bg-primary min-h-screen px-5">

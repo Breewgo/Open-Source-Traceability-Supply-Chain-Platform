@@ -4,6 +4,7 @@
 //  - inviting a new address creates an account and "sends" an email;
 //  - inviting an address whose account was never confirmed re-sends to that account
 //    (no error), while a confirmed one gets 422 email_exists;
+//  - updateUserById({ ban_duration }) blocks ("876000h") or unblocks ("none") an account;
 //  - deleting an account deletes its profile (profiles.id references auth.users on delete cascade).
 import type { PGlite } from "@electric-sql/pglite";
 
@@ -15,6 +16,8 @@ export function fakeAuthAdmin(db: PGlite, tokens: Record<string, string>) {
   const deleted: string[] = [];
   let nextError: { message: string; status?: number; code?: string } | null = null;
   const created: string[] = [];
+  const banned = new Set<string>();
+  let nextUpdateError: { message: string } | null = null;
 
   const auth = {
     getUser: async (token: string) =>
@@ -49,6 +52,16 @@ export function fakeAuthAdmin(db: PGlite, tokens: Record<string, string>) {
         sent.push({ email, redirectTo: options.redirectTo });
         return { data: { user: { ...account } }, error: null };
       },
+      updateUserById: async (id: string, attrs: { ban_duration?: string }) => {
+        if (nextUpdateError) {
+          const error = nextUpdateError;
+          nextUpdateError = null;
+          return { data: { user: null }, error };
+        }
+        if (attrs.ban_duration === "none") banned.delete(id);
+        else if (attrs.ban_duration) banned.add(id);
+        return { data: { user: { id } }, error: null };
+      },
       getUserById: async (id: string) => {
         const account = accounts.get(id);
         if (account) return { data: { user: { ...account } }, error: null };
@@ -72,6 +85,8 @@ export function fakeAuthAdmin(db: PGlite, tokens: Record<string, string>) {
     sent,
     deleted,
     created,
+    banned,
+    failNextUpdate: (error: { message: string }) => (nextUpdateError = error),
     failNextInvite: (error: { message: string; status?: number; code?: string }) => (nextError = error),
     // The person opened the link and signed in.
     accept: async (email: string) => {

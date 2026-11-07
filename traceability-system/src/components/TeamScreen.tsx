@@ -5,7 +5,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { Button, Card, ErrorText, Input, Label, Muted, Screen } from "@/components/ui";
 import { validateInvite, type InviteInput } from "@/lib/invites";
 import type { Role } from "@/lib/session";
-import { InviteError, cancelInvite, fetchTeam, sendInvite, type TeamMember } from "@/lib/team";
+import { InviteError, cancelInvite, fetchTeam, removeMember, sendInvite, type TeamMember } from "@/lib/team";
 
 type Props = { client: SupabaseClient; currentUserId: string; onBack?: () => void };
 
@@ -21,7 +21,7 @@ export default function TeamScreen({ client, currentUserId, onBack }: Props) {
   const [errors, setErrors] = useState<Partial<Record<keyof InviteInput | "form", string>>>({});
   const [sending, setSending] = useState(false);
   const [notice, setNotice] = useState("");
-  const [busy, setBusy] = useState<string | null>(null); // member id with a Resend/Cancel in progress
+  const [busy, setBusy] = useState<string | null>(null); // member id with a Resend/Cancel/Remove in progress
   const [confirming, setConfirming] = useState<string | null>(null);
   const [rowError, setRowError] = useState<{ id: string; message: string } | null>(null);
 
@@ -66,7 +66,7 @@ export default function TeamScreen({ client, currentUserId, onBack }: Props) {
     }
   }
 
-  async function act(member: TeamMember, action: "resend" | "cancel") {
+  async function act(member: TeamMember, action: "resend" | "cancel" | "remove") {
     setBusy(member.id);
     setRowError(null);
     setNotice("");
@@ -74,7 +74,9 @@ export default function TeamScreen({ client, currentUserId, onBack }: Props) {
       const message =
         action === "resend"
           ? await sendInvite(client, { fullName: member.fullName, email: member.email ?? "", role: member.role })
-          : await cancelInvite(client, member.id);
+          : action === "cancel"
+            ? await cancelInvite(client, member.id)
+            : await removeMember(client, member.id);
       setNotice(message);
       setConfirming(null);
       await load();
@@ -86,16 +88,7 @@ export default function TeamScreen({ client, currentUserId, onBack }: Props) {
   }
 
   return (
-    <Screen
-      title="Team"
-      actions={
-        onBack && (
-          <Button variant="secondary" onClick={onBack}>
-            Back
-          </Button>
-        )
-      }
-    >
+    <Screen title="Team" back={onBack && { label: "Management", onClick: onBack }}>
       <Card>
         <h2 className="mb-1 text-lg font-semibold">Invite someone</h2>
         <Muted className="mb-3">They&apos;ll get an email with a link to set their password. Nobody can sign up on their own.</Muted>
@@ -142,7 +135,9 @@ export default function TeamScreen({ client, currentUserId, onBack }: Props) {
       {!team && !loadError && <Muted>Loading…</Muted>}
       <ul aria-label="Team members">
         {team?.map((m) => {
-          const canManage = m.pending && m.id !== currentUserId && Boolean(m.email);
+          const isMe = m.id === currentUserId;
+          const canManage = m.pending && !isMe && Boolean(m.email);
+          const canRemove = !m.pending && !isMe;
           return (
             <li key={m.id}>
               <Card>
@@ -150,7 +145,7 @@ export default function TeamScreen({ client, currentUserId, onBack }: Props) {
                   <div className="min-w-0">
                     <p className="font-semibold">
                       {m.fullName}
-                      {m.id === currentUserId && <span className="font-normal text-zinc-500"> (you)</span>}
+                      {isMe && <span className="font-normal text-zinc-500"> (you)</span>}
                     </p>
                     {m.email && <Muted className="truncate">{m.email}</Muted>}
                   </div>
@@ -180,7 +175,39 @@ export default function TeamScreen({ client, currentUserId, onBack }: Props) {
                     </Button>
                   </div>
                 )}
-                {confirming === m.id && (
+                {canRemove && confirming !== m.id && (
+                  <div className="mt-3 flex justify-end">
+                    <Button
+                      variant="secondary"
+                      className="text-red-700"
+                      disabled={busy === m.id}
+                      onClick={() => {
+                        setRowError(null);
+                        setConfirming(m.id);
+                      }}
+                      aria-label={`Remove ${m.fullName}`}
+                    >
+                      Remove
+                    </Button>
+                  </div>
+                )}
+                {canRemove && confirming === m.id && (
+                  <div role="alertdialog" aria-label={`Remove ${m.fullName}?`} className="mt-3 rounded-lg border border-red-300 bg-red-50 p-3">
+                    <p className="text-sm text-red-900">
+                      Remove {m.fullName} from the team? They won&apos;t be able to sign in anymore. Their past scans stay in the
+                      history, and you can bring them back by inviting their email again.
+                    </p>
+                    <div className="mt-2 flex gap-2">
+                      <Button className="bg-red-700 hover:bg-red-800" disabled={busy === m.id} onClick={() => act(m, "remove")}>
+                        {busy === m.id ? "Removing…" : `Yes, remove ${m.fullName.split(" ")[0]}`}
+                      </Button>
+                      <Button variant="secondary" disabled={busy === m.id} onClick={() => setConfirming(null)}>
+                        Keep them
+                      </Button>
+                    </div>
+                  </div>
+                )}
+                {canManage && confirming === m.id && (
                   <div role="alertdialog" aria-label={`Cancel invite to ${m.fullName}?`} className="mt-3 rounded-lg border border-red-300 bg-red-50 p-3">
                     <p className="text-sm text-red-900">
                       Cancel {m.fullName}&apos;s invite? The link in their email will stop working.

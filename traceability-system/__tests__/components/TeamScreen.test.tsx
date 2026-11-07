@@ -5,7 +5,7 @@ import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import TeamScreen from "@/components/TeamScreen";
 import * as team from "@/lib/team";
 
-jest.mock("@/lib/team", () => ({ ...jest.requireActual("@/lib/team"), fetchTeam: jest.fn(), sendInvite: jest.fn(), cancelInvite: jest.fn() }));
+jest.mock("@/lib/team", () => ({ ...jest.requireActual("@/lib/team"), fetchTeam: jest.fn(), sendInvite: jest.fn(), cancelInvite: jest.fn(), removeMember: jest.fn() }));
 const lib = jest.mocked(team);
 const client = {} as never;
 
@@ -26,7 +26,7 @@ it("lists the team and marks you", async () => {
   expect(await within(list).findByText((_, el) => el?.tagName === "P" && el.textContent === "Ana Admin (you)")).toBeTruthy();
   expect(within(list).getByText("ana@outlook.com")).toBeTruthy();
   expect(within(list).getByText("Admin")).toBeTruthy();
-  fireEvent.click(screen.getByRole("button", { name: "Back" }));
+  fireEvent.click(screen.getByRole("button", { name: "Back to Management" }));
   expect(onBack).toHaveBeenCalled();
 });
 
@@ -122,5 +122,45 @@ describe("pending invites", () => {
     const resend = await screen.findByRole("button", { name: "Resend invite to Maria Lopez" });
     await act(async () => fireEvent.click(resend));
     expect(screen.getByRole("alert").textContent).toBe("Too many emails were sent recently.");
+  });
+});
+
+describe("removing someone", () => {
+  const ELI = { id: "u3", fullName: "Eli Ruiz", email: "eli@gmail.com", role: "employee" as const, createdAt: "", pending: false };
+
+  it("asks first, then removes them and refreshes the list", async () => {
+    lib.fetchTeam.mockResolvedValue([ANA, ELI]);
+    lib.removeMember.mockResolvedValue("Eli Ruiz was removed from the team.");
+    render(<TeamScreen client={client} currentUserId="u1" />);
+    fireEvent.click(await screen.findByRole("button", { name: "Remove Eli Ruiz" }));
+    const dialog = screen.getByRole("alertdialog", { name: "Remove Eli Ruiz?" });
+    expect(dialog.textContent).toMatch(/won't be able to sign in anymore\. Their past scans stay/);
+    expect(lib.removeMember).not.toHaveBeenCalled();
+
+    lib.fetchTeam.mockResolvedValue([ANA]);
+    await act(async () => fireEvent.click(within(dialog).getByRole("button", { name: "Yes, remove Eli" })));
+    expect(lib.removeMember).toHaveBeenCalledWith(client, "u3");
+    expect(screen.getByRole("status").textContent).toBe("Eli Ruiz was removed from the team.");
+    expect(screen.queryByText("Eli Ruiz")).toBeNull();
+  });
+
+  it("can back out, and never offers to remove yourself or a pending invite", async () => {
+    lib.fetchTeam.mockResolvedValue([ANA, ELI, MARIA]);
+    render(<TeamScreen client={client} currentUserId="u1" />);
+    fireEvent.click(await screen.findByRole("button", { name: "Remove Eli Ruiz" }));
+    fireEvent.click(screen.getByRole("button", { name: "Keep them" }));
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    expect(lib.removeMember).not.toHaveBeenCalled();
+    expect(screen.queryByRole("button", { name: "Remove Ana Admin" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Remove Maria Lopez" })).toBeNull();
+  });
+
+  it("shows why it didn't work", async () => {
+    lib.fetchTeam.mockResolvedValue([ANA, ELI]);
+    lib.removeMember.mockRejectedValue(new Error("They aren't on your team anymore."));
+    render(<TeamScreen client={client} currentUserId="u1" />);
+    fireEvent.click(await screen.findByRole("button", { name: "Remove Eli Ruiz" }));
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Yes, remove Eli" })));
+    expect(screen.getByText("They aren't on your team anymore.")).toBeTruthy();
   });
 });

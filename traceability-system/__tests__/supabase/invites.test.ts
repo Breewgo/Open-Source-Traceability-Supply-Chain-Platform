@@ -1,6 +1,6 @@
 import type { PGlite } from "@electric-sql/pglite";
-import { cancelInvite, inviteEmployee } from "@/lib/invites";
-import { ADMIN_ID, COMPANY_ID, createDb } from "../helpers/pgdb";
+import { cancelInvite, inviteEmployee, removeMember } from "@/lib/invites";
+import { ADMIN_ID, COMPANY_ID, EMPLOYEE_ID, TEST_BIN_ID, as, createDb } from "../helpers/pgdb";
 import { fakeAuthAdmin } from "../helpers/fakeAuthAdmin";
 import { SERVICE, pgliteRest } from "../helpers/pgliteRest";
 
@@ -132,5 +132,93 @@ describe("cancelInvite", () => {
   it("needs a signed-in admin", async () => {
     expect((await cancelInvite({ admin: admin(), accessToken: null, userId: ADMIN_ID })).status).toBe(401);
     expect((await cancelInvite({ admin: admin(), accessToken: "nope", userId: ADMIN_ID })).status).toBe(401);
+  });
+});
+
+describe("removeMember", () => {
+  const remove = (userId: string, token: string | null = "admin-token") => removeMember({ admin: admin(), accessToken: token, userId });
+  const removedAt = async (id: string) =>
+    (await db.query<{ removed_at: Date | null }>("select removed_at from profiles where id = $1", [id])).rows[0]?.removed_at ?? null;
+  const asEmployee = (sql: string) => as(db, EMPLOYEE_ID, (tx) => tx.query(sql));
+
+  beforeEach(async () => {
+    await db.query("update profiles set email = 'employee@test.com' where id = $1", [EMPLOYEE_ID]);
+    await db.query(
+      "insert into scans (id, company_id, item_id, scanned_by, scanned_at) values (gen_random_uuid(), $1, $2, $3, now())",
+      [COMPANY_ID, TEST_BIN_ID, EMPLOYEE_ID]
+    );
+  });
+
+  it("blocks their sign-in and cuts off their access, but keeps them in the scan history", async () => {
+    expect((await asEmployee("select id from items")).rows.length).toBeGreaterThan(0);
+    const result = await remove(EMPLOYEE_ID);
+    expect(result).toEqual({ status: 200, body: { message: "Demo Employee was removed from the team.", userId: undefined } });
+    expect(auth.banned.has(EMPLOYEE_ID)).toBe(true);
+    expect(await removedAt(EMPLOYEE_ID)).not.toBeNull();
+    expect(auth.deleted).toEqual([]);
+
+    // A still-valid session token gets nothing, and can't add scans.
+    expect((await asEmployee("select id from items")).rows).toEqual([]);
+    expect((await asEmployee("select id from scans")).rows).toEqual([]);
+    await expect(
+      asEmployee(`insert into scans (id, company_id, item_id, scanned_by, scanned_at) values (gen_random_uuid(), '${COMPANY_ID}', '${TEST_BIN_ID}', '${EMPLOYEE_ID}', now())`)
+    ).rejects.toThrow(/row-level security/);
+
+    // Their scans and name are still there for the admin; they're off the team list.
+    const scans = await as(db, ADMIN_ID, (tx) => tx.query("select s.id, p.full_name from scans s join profiles p on p.id = s.scanned_by"));
+    expect(scans.rows).toEqual([expect.objectContaining({ full_name: "Demo Employee" })]);
+    const team = await as(db, ADMIN_ID, (tx) => tx.query<{ id: string }>("select id from team_members()"));
+    expect(team.rows.map((r) => r.id)).toEqual([ADMIN_ID]);
+  });
+
+  it("refuses yourself, other companies, pending invites, people already removed, and non-admins", async () => {
+    expect((await remove(ADMIN_ID)).status).toBe(400);
+    expect((await remove(EMPLOYEE_ID, "other-token")).status).toBe(404);
+    const { body } = await invite("maria@gmail.com");
+    expect(await remove(body.userId!)).toEqual({
+      status: 409,
+      body: { message: "They haven't accepted their invite yet. Use Cancel invite instead.", field: undefined },
+    });
+    expect((await remove(EMPLOYEE_ID, null)).status).toBe(401);
+    expect(auth.banned.size).toBe(0);
+    await remove(EMPLOYEE_ID);
+    expect((await remove(EMPLOYEE_ID)).status).toBe(404);
+  });
+
+  it("leaves them on the team if either step fails", async () => {
+    auth.failNextUpdate({ message: "auth down" });
+    expect(await remove(EMPLOYEE_ID)).toEqual({ status: 500, body: { message: "auth down", field: undefined } });
+    expect(await removedAt(EMPLOYEE_ID)).toBeNull();
+
+    await db.query("alter table profiles add constraint stay check (removed_at is null)");
+    expect((await remove(EMPLOYEE_ID)).status).toBe(500);
+    expect(auth.banned.has(EMPLOYEE_ID)).toBe(false); // the block was undone
+  });
+
+  it("inviting them again brings them back with the new name and role", async () => {
+    await remove(EMPLOYEE_ID);
+    const result = await inviteEmployee({
+      admin: admin(),
+      accessToken: "admin-token",
+      input: { fullName: "Eve Back", email: "employee@test.com", role: "admin" },
+      redirectTo: "https://app/set-password",
+    });
+    expect(result).toEqual({
+      status: 200,
+      body: { message: "Eve Back is back on your team. They can sign in with their old password.", userId: EMPLOYEE_ID },
+    });
+    expect(auth.banned.has(EMPLOYEE_ID)).toBe(false);
+    expect(await removedAt(EMPLOYEE_ID)).toBeNull();
+    const { rows } = await db.query("select full_name, role from profiles where id = $1", [EMPLOYEE_ID]);
+    expect(rows[0]).toEqual({ full_name: "Eve Back", role: "admin" });
+    expect((await asEmployee("select id from items")).rows.length).toBeGreaterThan(0);
+    expect(auth.sent).toEqual([]); // they already have a password
+  });
+
+  it("someone removed before accepting gets a fresh invite when brought back", async () => {
+    const { body } = await invite("maria@gmail.com");
+    await db.query("update profiles set removed_at = now() where id = $1", [body.userId]);
+    expect((await invite("maria@gmail.com")).body.message).toBe("Maria Lopez is back on your team. Invite sent to maria@gmail.com again.");
+    expect(auth.sent).toHaveLength(2);
   });
 });

@@ -109,7 +109,7 @@ without Docker or a Supabase project.
 | `/admin` | admin | Management home |
 | `/admin/scans` | admin | Recent scans, live via Supabase Realtime (with a Refresh fallback) |
 | `/admin/item-types` | admin | Form builder: create and edit item types and their fields (text, number, date, dropdown; required; shown to consumers or private), with a live preview of the registration form |
-| `/admin/team` | admin | Team list and **Invite someone** (name, email, role): Supabase emails them a link to set their password. People who haven't accepted show **Pending**, with **Resend** and **Cancel invite** |
+| `/admin/team` | admin | Team list and **Invite someone** (name, email, role): Supabase emails them a link to set their password. People who haven't accepted show **Pending**, with **Resend** and **Cancel invite**; others can be **Removed** (after a confirm) |
 | `/set-password` | invited / resetting | Where invite and reset emails land: choose a password, then open the app (only works from a fresh email link) |
 | `/forgot-password` | anyone | Sends a password reset link (same answer whether or not the email has an account) |
 | `/trace/[itemId]` | anyone, no login | Consumer page the QR code opens: the item, its public details and every scan |
@@ -155,8 +155,13 @@ machine. Over plain `http://<laptop-ip>:3000`, use **Enter bin ID manually**. To
 
 Accounts are invite-only: an admin adds people on **Team** (`/admin/team`); nobody can sign up on their own.
 The invite goes through `/api/invites`, a server route that uses the service key, checks the caller is an
-admin, sends Supabase's invite email, and creates the person's profile in the admin's company (undoing the
-invite if that fails). Invite and reset emails open `/set-password`.
+admin, creates the person's account and profile in the admin's company, and sends Supabase's invite email.
+Invite and reset emails open `/set-password`.
+
+**Removing someone** (`DELETE /api/team/<id>`) blocks their sign-in in Supabase Auth and sets
+`profiles.removed_at`. Every RLS policy goes through `my_company_id()` and `is_admin()`, which ignore removed
+people, so they lose all access at once, even on a phone that's still signed in. Nothing is deleted: their past
+scans still show who made them. Inviting the same email again brings them back with their old password.
 
 One-time setup in the Supabase dashboard:
 1. **Email (SMTP).** Supabase's built-in email sends only 2 emails an hour. Under Authentication → Emails →
@@ -171,7 +176,8 @@ One-time setup in the Supabase dashboard:
    `SUPABASE_SERVICE_ROLE_KEY` (and into Vercel's environment variables). Never commit it or give it a
    `NEXT_PUBLIC_` prefix.
 5. Run the "Account invites" section of `supabase/schema.sql` in the SQL Editor. It adds `profiles.email`,
-   which only admins can see (through `team_members()`), and the Pending status.
+   which only admins can see (through `team_members()`), the Pending status, and `profiles.removed_at`.
+   It's safe to run again.
 
 ## Offline login
 

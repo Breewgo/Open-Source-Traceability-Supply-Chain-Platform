@@ -64,3 +64,7 @@ export const sendInvite = (client: Pick<SupabaseClient, "auth">, input: InviteIn
 
 export const cancelInvite = (client: Pick<SupabaseClient, "auth">, userId: string, fetcher: typeof fetch = fetch) =>
   callInvites(client, `/api/invites/${encodeURIComponent(userId)}`, { method: "DELETE" }, fetcher);
+
+// Removes someone who has accepted their invite (they keep their scan history).
+export const removeMember = (client: Pick<SupabaseClient, "auth">, userId: string, fetcher: typeof fetch = fetch) =>
+  callInvites(client, `/api/team/${encodeURIComponent(userId)}`, { method: "DELETE" }, fetcher);

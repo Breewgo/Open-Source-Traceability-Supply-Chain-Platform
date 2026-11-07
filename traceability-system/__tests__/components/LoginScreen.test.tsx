@@ -48,6 +48,22 @@ it("shows Supabase's error for a wrong password", async () => {
   expect(await screen.findByRole("alert")).toHaveProperty("textContent", "Invalid login credentials");
 });
 
+it("tells someone who was removed from the team why they can't sign in", async () => {
+  const { client } = fakeAuthClient({ signInError: { message: "User is banned", status: 400, code: "user_banned" } });
+  render(<LoginScreen client={client} />);
+  fill("a@b.com", "orchard2026");
+  await act(async () => fireEvent.click(screen.getByRole("button", { name: "Login" })));
+  expect((await screen.findByRole("alert")).textContent).toMatch(/removed from the team/);
+});
+
+it("recognises a removed account from the message too (older Supabase responses have no code)", async () => {
+  const { client } = fakeAuthClient({ signInError: { message: "User is banned", status: 400 } });
+  render(<LoginScreen client={client} />);
+  fill("a@b.com", "orchard2026");
+  await act(async () => fireEvent.click(screen.getByRole("button", { name: "Login" })));
+  expect((await screen.findByRole("alert")).textContent).toMatch(/removed from the team/);
+});
+
 it("asks for both fields", async () => {
   const { client, state } = fakeAuthClient();
   render(<LoginScreen client={client} />);
