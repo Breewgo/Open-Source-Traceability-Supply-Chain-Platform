@@ -44,6 +44,9 @@ const config = {
       "./src/lib/itemTypes.ts",
       "./src/components/ItemTypeBuilder.tsx",
       "./src/components/ItemTypesScreen.tsx",
+      "./src/components/ObjectRecordsTable.tsx",
+      "./src/components/ObjectQrPrint.tsx",
+      "./src/lib/objectRecords.ts",
     ].map((file) => [file, { lines: 70, statements: 70 }])
   ),
 };
