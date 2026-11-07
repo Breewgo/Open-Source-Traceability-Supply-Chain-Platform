@@ -75,6 +75,18 @@ it("says when the link has expired", async () => {
   expect(screen.getByRole("link", { name: "Send a new reset link" }).getAttribute("href")).toBe("/forgot-password");
 });
 
+it("can show the passwords while typing them", async () => {
+  const { client } = invited();
+  render(<SetPasswordScreen client={client} link={INVITE} />);
+  const input = (await screen.findByLabelText("New password")) as HTMLInputElement;
+  const confirmInput = screen.getByLabelText("Confirm password") as HTMLInputElement;
+  expect([input.type, confirmInput.type]).toEqual(["password", "password"]);
+  fireEvent.click(screen.getByLabelText("Show passwords"));
+  expect([input.type, confirmInput.type]).toEqual(["text", "text"]);
+  fireEvent.click(screen.getByLabelText("Show passwords"));
+  expect(input.type).toBe("password");
+});
+
 it("checks passwords", () => {
   expect(passwordProblem("abcdefgh", "abcdefgh")).toBe("Use at least one letter and one number.");
   expect(passwordProblem("12345678", "12345678")).toBe("Use at least one letter and one number.");

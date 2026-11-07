@@ -35,6 +35,7 @@ export default function SetPasswordScreen({
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
   const [done, setDone] = useState(false);
+  const [show, setShow] = useState(false); // show both passwords as plain text
 
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -116,7 +117,7 @@ export default function SetPasswordScreen({
           </label>
           <input
             id="new-password"
-            type="password"
+            type={show ? "text" : "password"}
             autoComplete="new-password"
             value={password}
             onChange={(e) => setPassword(e.target.value)}
@@ -130,13 +131,23 @@ export default function SetPasswordScreen({
           </label>
           <input
             id="confirm-password"
-            type="password"
+            type={show ? "text" : "password"}
             autoComplete="new-password"
             value={confirm}
             onChange={(e) => setConfirm(e.target.value)}
             className={authInput}
           />
         </div>
+        <label className="flex items-center gap-2 text-sm font-normal text-gray-700">
+          <input
+            type="checkbox"
+            checked={show}
+            onChange={(e) => setShow(e.target.checked)}
+            aria-controls="new-password confirm-password"
+            className="size-4 accent-primary"
+          />
+          Show passwords
+        </label>
         {error && (
           <p role="alert" className="text-sm font-medium text-red-700">
             {error}
