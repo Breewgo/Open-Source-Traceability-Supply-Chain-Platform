@@ -106,10 +106,10 @@ without Docker or a Supabase project.
 | `/login` | everyone | Email/password login; admins go to `/admin`, employees to `/employee` |
 | `/employee` | signed-in users | Field app: scan bin QR codes (or type the ID), **Proceed** saves them on the phone and syncs; History shows scans still waiting; Settings has sync status and logout |
 | `/items/new` | signed-in users | Register an item (pick a type, fill in its fields) and print its QR code |
-| `/admin` | admin | Management home |
-| `/admin/scans` | admin | Recent scans, live via Supabase Realtime (with a Refresh fallback) |
-| `/admin/item-types` | admin | Form builder: create and edit item types and their fields (text, number, date, dropdown; required; shown to consumers or private), with a live preview of the registration form |
-| `/admin/team` | admin | Team list and **Invite someone** (name, email, role): Supabase emails them a link to set their password. People who haven't accepted show **Pending**, with **Resend** and **Cancel invite**; others can be **Removed** (after a confirm) |
+| `/admin` | admin | Manager dashboard. Sidebar sections: **Trace Data** (recent scans, live via Supabase Realtime: search, export, print the bins' QR labels), **Object Data** (item types and their registered items), **Customer Reports**, **Users** (the team). `?section=trace\|objects\|reports\|users` opens a section; the account menu has Settings and Log out, and the sidebar opens the field app |
+| `/admin/scans` | admin | Redirects to **Trace Data** on the dashboard |
+| `/admin/item-types` | admin | Redirects to **Object Data** on the dashboard. The form builder lives at `/admin/item-types/new` and `/admin/item-types/[id]` (text, number, date, dropdown; required; shown to consumers or private, with a live preview) |
+| `/admin/team` | admin | Redirects to **Users** on the dashboard: the team list and **Invite someone** (name, email, role). Supabase emails them a link to set their password. People who haven't accepted show **Pending**, with **Resend** and **Cancel invite**; others can be **Removed** (after a confirm) |
 | `/set-password` | invited / resetting | Where invite and reset emails land: choose a password, then open the app (only works from a fresh email link) |
 | `/forgot-password` | anyone | Sends a password reset link (same answer whether or not the email has an account) |
 | `/trace/[itemId]` | anyone, no login | Consumer page the QR code opens: the item, its public details and every scan |
@@ -153,7 +153,8 @@ machine. Over plain `http://<laptop-ip>:3000`, use **Enter bin ID manually**. To
 
 ## Accounts: invites and password reset
 
-Accounts are invite-only: an admin adds people on **Team** (`/admin/team`); nobody can sign up on their own.
+Accounts are invite-only: an admin adds people under **Users** on the manager dashboard (`/admin?section=users`);
+nobody can sign up on their own.
 The invite goes through `/api/invites`, a server route that uses the service key, checks the caller is an
 admin, creates the person's account and profile in the admin's company, and sends Supabase's invite email.
 Invite and reset emails open `/set-password`.

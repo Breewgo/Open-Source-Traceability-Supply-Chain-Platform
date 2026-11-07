@@ -19,7 +19,7 @@ jest.mock("@/components/RequireRole", () => ({
 
 it.each([
   ["employee", "Scanner", "/employee"],
-  ["admin", "Management", "/admin"],
+  ["admin", "Object Data", "/admin?section=objects"],
 ])("an %s can go back to the %s", (role, label, path) => {
   mockRole = role;
   render(<RegisterItemPage />);

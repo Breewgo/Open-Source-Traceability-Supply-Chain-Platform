@@ -1,15 +1,6 @@
-"use client";
+import { redirect } from "next/navigation";
 
-import { useRouter } from "next/navigation";
-import RequireRole from "@/components/RequireRole";
-import TeamScreen from "@/components/TeamScreen";
-import { supabase } from "@/lib/supabase";
-
-export default function TeamPage() {
-  const router = useRouter();
-  return (
-    <RequireRole role="admin">
-      {({ profile }) => <TeamScreen client={supabase!} currentUserId={profile.id} onBack={() => router.push("/admin")} />}
-    </RequireRole>
-  );
+// This screen moved into the manager dashboard (Users); keep old links working.
+export default function Page() {
+  redirect("/admin?section=users");
 }

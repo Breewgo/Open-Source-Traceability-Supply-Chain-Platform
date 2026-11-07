@@ -4,6 +4,7 @@ import { useRouter } from "next/navigation";
 import RegisterItem from "@/components/RegisterItem";
 import RequireRole from "@/components/RequireRole";
 import { BackButton } from "@/components/ui";
+import { adminSectionPath } from "@/lib/adminSections";
 import { homePathFor } from "@/lib/session";
 import { supabase } from "@/lib/supabase";
 
@@ -17,8 +18,8 @@ export default function RegisterItemPage() {
           <div className="flex w-full max-w-md flex-col gap-1 print:hidden">
             <div>
               <BackButton
-                label={profile.role === "admin" ? "Management" : "Scanner"}
-                onClick={() => router.push(homePathFor(profile))}
+                label={profile.role === "admin" ? "Object Data" : "Scanner"}
+                onClick={() => router.push(profile.role === "admin" ? adminSectionPath("Object Data") : homePathFor(profile))}
               />
             </div>
             <p className="text-xs font-medium text-gray-600">Items / New</p>

@@ -19,15 +19,14 @@ beforeEach(() => {
 
 const type = (label: string, value: string) => fireEvent.change(screen.getByLabelText(label), { target: { value } });
 
-it("lists the team and marks you", async () => {
-  const onBack = jest.fn();
-  render(<TeamScreen client={client} currentUserId="u1" onBack={onBack} />);
-  const list = await screen.findByRole("list", { name: "Team members" });
-  expect(await within(list).findByText((_, el) => el?.tagName === "P" && el.textContent === "Ana Admin (you)")).toBeTruthy();
-  expect(within(list).getByText("ana@outlook.com")).toBeTruthy();
-  expect(within(list).getByText("Admin")).toBeTruthy();
-  fireEvent.click(screen.getByRole("button", { name: "Back to Management" }));
-  expect(onBack).toHaveBeenCalled();
+it("lists the team in a table and marks you", async () => {
+  render(<TeamScreen client={client} currentUserId="u1" />);
+  expect(screen.getByRole("heading", { name: "Users" })).toBeTruthy();
+  const table = await screen.findByRole("table", { name: "Team members" });
+  expect(await within(table).findByText((_, el) => el?.tagName === "TD" && el.textContent === "Ana Admin (you)")).toBeTruthy();
+  expect(within(table).getByText("ana@outlook.com")).toBeTruthy();
+  expect(within(table).getByText("Admin")).toBeTruthy();
+  expect(screen.getByText((_, el) => el?.tagName === "FOOTER" && /^\d+ (person|people)/.test(el.textContent ?? ""))).toBeTruthy();
 });
 
 it("invites someone and shows them in the list", async () => {
