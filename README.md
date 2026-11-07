@@ -108,7 +108,7 @@ without Docker or a Supabase project.
 | `/items/new` | signed-in users | Register an item (pick a type, fill in its fields) and print its QR code |
 | `/admin` | admin | Management home |
 | `/admin/scans` | admin | Recent scans, live via Supabase Realtime (with a Refresh fallback) |
-| `/admin/item-types` | admin | Form builder: create and edit item types and their fields (text, number, date, dropdown; required; shown to consumers or private), with a live preview of the registration form |
+| `/admin/item-types` | admin | Object Records: manage object definitions, browse registered instances, export records and print QR labels; Add/Edit Object opens the form builder |
 | `/trace/[itemId]` | anyone, no login | Consumer page the QR code opens: the item, its public details and every scan |
 
 ## The walking skeleton (try it end to end)
