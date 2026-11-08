@@ -55,6 +55,12 @@ const config = {
       "./src/lib/adminSections.ts",
       "./src/components/SetPasswordScreen.tsx",
       "./src/components/ForgotPasswordScreen.tsx",
+      "./src/components/AuthCard.tsx",
+      "./src/lib/authLink.ts",
+      "./src/lib/siteUrl.ts",
+      "./src/lib/supabaseAdmin.ts",
+      "./src/app/api/invites/[id]/route.ts",
+      "./src/app/api/team/[id]/route.ts",
     ].map((file) => [file, { lines: 70, statements: 70 }])
   ),
 };

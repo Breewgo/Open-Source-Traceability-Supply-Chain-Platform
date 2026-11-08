@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import type { PGlite } from "@electric-sql/pglite";
 import { cancelInvite, inviteEmployee, removeMember } from "@/lib/invites";
 import { ADMIN_ID, COMPANY_ID, EMPLOYEE_ID, TEST_BIN_ID, as, createDb } from "../helpers/pgdb";
@@ -142,7 +144,6 @@ describe("removeMember", () => {
   const asEmployee = (sql: string) => as(db, EMPLOYEE_ID, (tx) => tx.query(sql));
 
   beforeEach(async () => {
-    await db.query("update profiles set email = 'employee@test.com' where id = $1", [EMPLOYEE_ID]);
     await db.query(
       "insert into scans (id, company_id, item_id, scanned_by, scanned_at) values (gen_random_uuid(), $1, $2, $3, now())",
       [COMPANY_ID, TEST_BIN_ID, EMPLOYEE_ID]
@@ -220,5 +221,60 @@ describe("removeMember", () => {
     await db.query("update profiles set removed_at = now() where id = $1", [body.userId]);
     expect((await invite("maria@gmail.com")).body.message).toBe("Maria Lopez is back on your team. Invite sent to maria@gmail.com again.");
     expect(auth.sent).toHaveLength(2);
+  });
+});
+
+describe("review 3", () => {
+  const as_ = (input: { fullName: string; email: string; role: "admin" | "employee" }, token = "admin-token") =>
+    inviteEmployee({ admin: admin(), accessToken: token, input, redirectTo: "https://app/set-password" });
+  const profileRow = async (id: string) =>
+    (await db.query<{ full_name: string; role: string; email: string | null; removed_at: Date | null }>(
+      "select full_name, role, email, removed_at from profiles where id = $1",
+      [id]
+    )).rows[0];
+
+  it("a removed admin can't use the invite or team routes, even while their token still works", async () => {
+    const { body } = await invite("maria@gmail.com");
+    await db.query("update profiles set removed_at = now() where id = $1", [ADMIN_ID]);
+    const refused = { status: 403, body: { message: "Only admins can manage invites.", field: undefined } };
+    expect(await invite("eli@gmail.com")).toEqual(refused);
+    expect(await cancelInvite({ admin: admin(), accessToken: "admin-token", userId: body.userId! })).toEqual(refused);
+    expect(await removeMember({ admin: admin(), accessToken: "admin-token", userId: EMPLOYEE_ID })).toEqual(refused);
+    expect(auth.sent).toHaveLength(1); // only the invite from before
+    expect(auth.deleted).toEqual([]);
+    expect(auth.banned.size).toBe(0);
+  });
+
+  it("re-sending a pending invite saves a corrected name and role", async () => {
+    const { body } = await invite("maria@gmail.com");
+    const result = await as_({ fullName: "María López", email: "maria@gmail.com", role: "admin" });
+    expect(result.status).toBe(200);
+    expect(await profileRow(body.userId!)).toMatchObject({ full_name: "María López", role: "admin" });
+    expect(auth.sent).toHaveLength(2);
+  });
+
+  it("if bringing someone back fails halfway, they stay blocked and removed", async () => {
+    await removeMember({ admin: admin(), accessToken: "admin-token", userId: EMPLOYEE_ID });
+    await db.query("alter table profiles add constraint no_bob check (full_name <> 'Bob') not valid");
+    const result = await as_({ fullName: "Bob", email: "employee@test.com", role: "employee" });
+    expect(result).toEqual({ status: 500, body: { message: "employee@test.com couldn't be brought back. Nothing changed; try again.", field: undefined } });
+    expect(auth.banned.has(EMPLOYEE_ID)).toBe(true);
+    expect((await profileRow(EMPLOYEE_ID)).removed_at).not.toBeNull();
+  });
+
+  it("fills in emails for accounts made before invites (and the seed has them), so they can be brought back", async () => {
+    expect((await profileRow(EMPLOYEE_ID)).email).toBe("employee@test.com"); // from seed.sql
+    // An older project: profiles without emails, then the "Account invites" section runs.
+    await db.query("update profiles set email = null");
+    await db.query("update auth.users set email = 'Employee@Test.com' where id = $1", [EMPLOYEE_ID]);
+    const schema = readFileSync(join(process.cwd(), "supabase/schema.sql"), "utf8");
+    await db.exec(schema.slice(schema.indexOf("-- Account invites")));
+    expect((await profileRow(EMPLOYEE_ID)).email).toBe("employee@test.com");
+    expect((await profileRow(ADMIN_ID)).email).toBe("admin@test.com");
+
+    await removeMember({ admin: admin(), accessToken: "admin-token", userId: EMPLOYEE_ID });
+    const back = await as_({ fullName: "Demo Employee", email: "employee@test.com", role: "employee" });
+    expect(back.body.message).toBe("Demo Employee is back on your team. They can sign in with their old password.");
+    expect((await profileRow(EMPLOYEE_ID)).removed_at).toBeNull();
   });
 });

@@ -34,14 +34,17 @@ const fail = (status: number, message: string, field?: keyof InviteInput): Invit
 const ok = (status: number, message: string, userId?: string): InviteResult => ({ status, body: { message, userId } });
 const hasSignedIn = (user: Pick<User, "last_sign_in_at"> | null | undefined) => Boolean(user?.last_sign_in_at);
 
-// Only a signed-in admin may manage invites, and only in their own company.
+// Only a signed-in admin may manage invites, and only in their own company. An admin
+// who was removed keeps the admin role on their (removed) profile, and their access
+// token can stay valid for up to an hour, so check removed_at too: these routes use
+// the service key, which skips the database's own checks.
 async function requireAdmin(admin: Admin, accessToken: string | null) {
   if (!accessToken) return fail(401, "Sign in again to manage invites.");
   const caller = await admin.auth.getUser(accessToken);
   if (caller.error || !caller.data.user) return fail(401, "Sign in again to manage invites.");
-  const me = await admin.from("profiles").select("company_id, role").eq("id", caller.data.user.id).maybeSingle();
+  const me = await admin.from("profiles").select("company_id, role, removed_at").eq("id", caller.data.user.id).maybeSingle();
   if (me.error) return fail(500, me.error.message);
-  if (!me.data || me.data.role !== "admin") return fail(403, "Only admins can manage invites.");
+  if (!me.data || me.data.removed_at || me.data.role !== "admin") return fail(403, "Only admins can manage invites.");
   return { id: caller.data.user.id, companyId: me.data.company_id as string };
 }
 
@@ -65,7 +68,8 @@ export async function inviteEmployee({
   const { email, fullName, role } = value;
   const options = { redirectTo, data: { full_name: fullName } };
 
-  // Already invited? (profiles.email is written only here, always lowercase.)
+  // Already invited? (profiles.email is always stored lowercase: here, by the schema's
+  // backfill and by seed.sql.)
   const existing = await admin.from("profiles").select("id, company_id, removed_at").eq("email", email).maybeSingle();
   if (existing.error) return fail(500, existing.error.message);
   if (existing.data) return resendOrRefuse(admin, me.companyId, existing.data, email, options, { fullName, role });
@@ -122,7 +126,10 @@ async function resendOrRefuse(
   if (account.error) return fail(500, account.error.message);
   if (existing.removed_at) return reinstate(admin, existing.id, email, options, person, hasSignedIn(account.data.user));
   if (hasSignedIn(account.data.user)) return fail(409, `${email} is already on your team.`, "email");
-  // Still pending: send the invite again (same account, new link).
+  // Still pending: keep any corrected name or role from the form, then send the
+  // invite again (same account, new link).
+  const corrected = await admin.from("profiles").update({ full_name: person.fullName, role: person.role }).eq("id", existing.id);
+  if (corrected.error) return fail(500, corrected.error.message);
   const resent = await admin.auth.admin.inviteUserByEmail(email, options);
   if (resent.error) return fail(...inviteError(resent.error, email));
   return ok(200, `Invite sent to ${email} again.`, existing.id);
@@ -144,7 +151,14 @@ async function reinstate(
     .from("profiles")
     .update({ removed_at: null, full_name: person.fullName, role: person.role })
     .eq("id", userId);
-  if (back.error) return fail(500, back.error.message);
+  if (back.error) {
+    // Put the block back so sign-in and the profile agree (still removed).
+    const reblocked = await admin.auth.admin.updateUserById(userId, { ban_duration: BAN_FOREVER });
+    if (reblocked.error) {
+      return fail(500, `${email} couldn't be brought back, and their sign-in is unblocked. Try again, or remove them again from Users.`);
+    }
+    return fail(500, `${email} couldn't be brought back. Nothing changed; try again.`);
+  }
   if (signedInBefore) return ok(200, `${person.fullName} is back on your team. They can sign in with their old password.`, userId);
   const resent = await admin.auth.admin.inviteUserByEmail(email, options);
   if (resent.error) return fail(...inviteError(resent.error, email));

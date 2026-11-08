@@ -249,9 +249,16 @@ grant execute on function public.save_item_type(uuid, uuid, text, uuid, jsonb) t
 -- Account invites (Sprint 2, #5). Safe to run again on an existing project.
 -- ============================================================================
 
--- The email an employee was invited with. Only the invite route (service key)
--- writes it, and only admins can read it, through team_members() below.
+-- The email an employee was invited with, stored lowercase. Only the invite route
+-- (service key), the backfill below and seed.sql write it; only admins can read
+-- it, through team_members() below.
 alter table profiles add column if not exists email text;
+
+-- Fill it in for accounts made before this section (e.g. the seeded admin and
+-- employee), so they show on the team list and can be invited back if removed.
+update profiles p set email = lower(u.email)
+from auth.users u
+where u.id = p.id and p.email is null and u.email is not null;
 
 -- Set when an admin removes someone from the team. Their profile stays so their
 -- past scans still show who made them, but they lose all access: the two helpers

@@ -75,7 +75,8 @@ it("removes a team member by id", async () => {
 
 it("refuses to build the service-key client in a browser", () => {
   const real = jest.requireActual("@/lib/supabaseAdmin") as typeof adminModule;
-  expect(real.createAdminClient("https://x.supabase.co", undefined)).toBeNull();
+  // An empty key, not undefined: undefined would fall back to SUPABASE_SERVICE_ROLE_KEY from .env.local.
+  expect(real.createAdminClient("https://x.supabase.co", "")).toBeNull();
   (global as { window?: unknown }).window = {};
   try {
     expect(() => real.createAdminClient("https://x.supabase.co", "k")).toThrow(/server-only/);
