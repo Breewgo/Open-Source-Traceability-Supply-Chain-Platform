@@ -24,6 +24,20 @@ export function Screen({
   );
 }
 
+// A consistent way back to the previous screen, shown above a page's title.
+export function BackButton({ label, onClick }: { label: string; onClick: () => void }) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      aria-label={`Back to ${label}`}
+      className="-ml-1 mb-2 inline-flex items-center gap-1 rounded-md px-1 py-1 text-sm font-semibold text-green-800 hover:underline print:hidden"
+    >
+      <span aria-hidden="true">←</span> {label}
+    </button>
+  );
+}
+
 export function Card({ children, className = "" }: { children: ReactNode; className?: string }) {
   return (
     <section className={`mb-3 rounded-xl border border-zinc-200 bg-white p-4 ${className}`}>

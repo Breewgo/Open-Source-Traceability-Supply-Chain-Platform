@@ -1,24 +1,43 @@
 "use client";
 
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import RequireRole from "@/components/RequireRole";
 import { Button, Card, Muted } from "@/components/ui";
 import { signOut } from "@/lib/session";
-import { useEffect, useRef, useState } from "react";
-import TraceDataScreen from "@/components/TraceDataScreen";
+import { Suspense, useEffect, useRef, useState } from "react";
+import TraceDataLive from "@/components/TraceDataLive";
 import ItemTypesScreen from "@/components/ItemTypesScreen";
+import TeamScreen from "@/components/TeamScreen";
 import { supabase } from "@/lib/supabase";
+import { ADMIN_SECTIONS, adminSectionPath, sectionFromSearch, type AdminSection } from "@/lib/adminSections";
 
 // All sections.
-const sections = ["Trace Data", "Object Data", "Customer Reports", "Users"] as const;
-type Section = (typeof sections)[number];
+const sections = ADMIN_SECTIONS;
+type Section = AdminSection;
 
-// Management home.
+// Management home. useSearchParams needs a Suspense boundary around it.
 export default function AdminHome() {
+  return (
+    <Suspense fallback={<p className="p-6 text-center text-gray-500">Loading…</p>}>
+      <AdminDashboard />
+    </Suspense>
+  );
+}
+
+function AdminDashboard() {
   const router = useRouter();
-  const [section, setSection] = useState<Section>("Trace Data");
+  // ?section=… picks the section. Next keeps this page alive between visits, so
+  // follow the address when it changes (e.g. the form builder sending you back).
+  const urlSection = sectionFromSearch(useSearchParams()?.toString() ?? "");
+  const [section, setSection] = useState<Section>(urlSection);
+  const [seenUrlSection, setSeenUrlSection] = useState<Section>(urlSection);
   const [menuOpen, setMenuOpen] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
+  if (urlSection !== seenUrlSection) {
+    setSeenUrlSection(urlSection);
+    setSection(urlSection);
+    setShowSettings(false);
+  }
   const [signingOut, setSigningOut] = useState(false);
   const [signOutError, setSignOutError] = useState<string | null>(null);
   const accountMenu = useRef<HTMLDivElement>(null);
@@ -49,6 +68,15 @@ export default function AdminHome() {
   useEffect(() => {
     if (showSettings) settingsHeading.current?.focus();
   }, [showSettings]);
+
+  function openSection(next: Section) {
+    setSection(next);
+    setShowSettings(false);
+    // Keep the address in step so reloading, or coming back from another page, lands here.
+    // Pass null, not history.state: Next only syncs its router (and useSearchParams)
+    // with replaceState calls that don't carry its own internal state.
+    window.history.replaceState(null, "", adminSectionPath(next));
+  }
 
   async function handleSignOut() {
     if (signOutInFlight.current) return;
@@ -86,7 +114,7 @@ export default function AdminHome() {
                               type={`button`}
                               variant={`secondary`}
                               aria-pressed={!showSettings && section === item}
-                              onClick={() => { setSection(item); setShowSettings(false); }}
+                              onClick={() => openSection(item)}
                               className={`rounded-lg px-4 py-3 text-left font-semibold ${
                                   !showSettings && section === item ? "ring-2 ring-white" : ""
                               }`}
@@ -95,6 +123,17 @@ export default function AdminHome() {
                           </Button>
                       ))}
                   </nav>
+
+                  <div className="mt-4 border-t border-white/30 pt-4">
+                      <Button
+                          type="button"
+                          variant="secondary"
+                          onClick={() => router.push("/employee")}
+                          className="rounded-lg px-4 py-3 text-left font-semibold md:w-full"
+                      >
+                          Field App
+                      </Button>
+                  </div>
               </aside>
 
               <div className={`min-w-0 flex-1`}>
@@ -179,10 +218,13 @@ export default function AdminHome() {
                       </main>
                   )}
                   {!showSettings && section === "Trace Data" && (
-                      <TraceDataScreen />
+                      <TraceDataLive client={supabase!} />
                   )}
                   {!showSettings && section === "Object Data" && (
                       <ItemTypesScreen client={supabase!} onBack={() => router.push("/admin")} />
+                  )}
+                  {!showSettings && section === "Users" && (
+                      <TeamScreen client={supabase!} currentUserId={profile.id} />
                   )}
 
               </div>

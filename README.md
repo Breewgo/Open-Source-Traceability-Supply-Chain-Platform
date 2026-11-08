@@ -106,9 +106,12 @@ without Docker or a Supabase project.
 | `/login` | everyone | Email/password login; admins go to `/admin`, employees to `/employee` |
 | `/employee` | signed-in users | Field app: scan bin QR codes (or type the ID), **Proceed** saves them on the phone and syncs; History shows scans still waiting; Settings has sync status and logout |
 | `/items/new` | signed-in users | Register an item (pick a type, fill in its fields) and print its QR code |
-| `/admin` | admin | Management home |
-| `/admin/scans` | admin | Recent scans, live via Supabase Realtime (with a Refresh fallback) |
-| `/admin/item-types` | admin | Object Records: manage object definitions, browse registered instances, export records and print QR labels; Add/Edit Object opens the form builder |
+| `/admin` | admin | Manager dashboard. Sidebar sections: **Trace Data** (recent scans, live via Supabase Realtime: search, export, print the bins' QR labels), **Object Data** (item types and their registered items), **Customer Reports**, **Users** (the team). `?section=trace\|objects\|reports\|users` opens a section; the account menu has Settings and Log out, and the sidebar opens the field app |
+| `/admin/scans` | admin | Redirects to **Trace Data** on the dashboard |
+| `/admin/item-types` | admin | Redirects to **Object Data** on the dashboard. The form builder lives at `/admin/item-types/new` and `/admin/item-types/[id]` (text, number, date, dropdown; required; shown to consumers or private, with a live preview) |
+| `/admin/team` | admin | Redirects to **Users** on the dashboard: the team list and **Invite someone** (name, email, role). Supabase emails them a link to set their password. People who haven't accepted show **Pending**, with **Resend** and **Cancel invite**; others can be **Removed** (after a confirm) |
+| `/set-password` | invited / resetting | Where invite and reset emails land: choose a password, then open the app (only works from a fresh email link) |
+| `/forgot-password` | anyone | Sends a password reset link (same answer whether or not the email has an account) |
 | `/trace/[itemId]` | anyone, no login | Consumer page the QR code opens: the item, its public details and every scan |
 
 ## The walking skeleton (try it end to end)
@@ -154,6 +157,35 @@ machine. Over plain `http://<laptop-ip>:3000`, use **Enter bin ID manually**. To
 - Scans are append-only: you can record only your own scans of your company's items; nobody can edit or delete them.
 - Anonymous visitors can't read any table. The consumer page calls `trace_item(id)`, which returns only
   fields marked *public*, the company name and scan times.
+
+## Accounts: invites and password reset
+
+Accounts are invite-only: an admin adds people under **Users** on the manager dashboard (`/admin?section=users`);
+nobody can sign up on their own.
+The invite goes through `/api/invites`, a server route that uses the service key, checks the caller is an
+admin, creates the person's account and profile in the admin's company, and sends Supabase's invite email.
+Invite and reset emails open `/set-password`.
+
+**Removing someone** (`DELETE /api/team/<id>`) blocks their sign-in in Supabase Auth and sets
+`profiles.removed_at`. Every RLS policy goes through `my_company_id()` and `is_admin()`, which ignore removed
+people, so they lose all access at once, even on a phone that's still signed in. Nothing is deleted: their past
+scans still show who made them. Inviting the same email again brings them back with their old password.
+
+One-time setup in the Supabase dashboard:
+1. **Email (SMTP).** Supabase's built-in email sends only 2 emails an hour. Under Authentication → Emails →
+   SMTP Settings, add your own provider (e.g. Gmail: `smtp.gmail.com`, port 587, your Gmail address, and an
+   app password from Google Account → Security → App passwords; needs 2-Step Verification).
+2. **Sign-ups off.** Authentication → Sign In / Providers → turn off **Allow new users to sign up**.
+3. **Redirect URLs.** Authentication → URL Configuration: set Site URL to the app's address and add
+   `http://localhost:3000/set-password` (and the deployed `https://…/set-password`) to Redirect URLs.
+   Once deployed, set `NEXT_PUBLIC_SITE_URL` to that address so every email links there, even when an admin
+   uses the app from another address (like the laptop's network IP).
+4. **Service key.** Project Settings → API Keys → copy the `service_role` (secret) key into `.env.local` as
+   `SUPABASE_SERVICE_ROLE_KEY` (and into Vercel's environment variables). Never commit it or give it a
+   `NEXT_PUBLIC_` prefix.
+5. Run the "Account invites" section of `supabase/schema.sql` in the SQL Editor. It adds `profiles.email`,
+   which only admins can see (through `team_members()`), the Pending status, and `profiles.removed_at`.
+   It's safe to run again.
 
 ## Offline login
 

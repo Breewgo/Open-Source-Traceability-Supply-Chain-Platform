@@ -9,25 +9,44 @@ import { signOut, type Profile } from "@/lib/session";
 const replace = jest.fn();
 const push = jest.fn();
 let profile: Profile;
-jest.mock("next/navigation", () => ({ useRouter: () => ({ replace, push }) }));
+let mockSearch = "";
+jest.mock("next/navigation", () => ({
+  useRouter: () => ({ replace, push }),
+  useSearchParams: () => new URLSearchParams(mockSearch),
+}));
 jest.mock("@/lib/session", () => ({ signOut: jest.fn() }));
 jest.mock("@/lib/supabase", () => ({ supabase: {} }));
 // Authentication and each data screen have separate tests; exercise the real admin controls here.
+let mockRequiredRole: string | undefined;
 jest.mock("@/components/RequireRole", () => ({
   __esModule: true,
-  default: ({ children }: { children: (ctx: { profile: Profile }) => ReactNode }) => children({ profile }),
+  default: ({ role, children }: { role?: string; children: (ctx: { profile: Profile }) => ReactNode }) => {
+    mockRequiredRole = role;
+    return children({ profile });
+  },
 }));
-jest.mock("@/components/TraceDataScreen", () => ({
+jest.mock("@/components/TraceDataLive", () => ({
   __esModule: true,
   default: () => <h1>Trace records</h1>,
 }));
 jest.mock("@/components/ItemTypesScreen", () => ({
   __esModule: true,
-  default: () => <h1>Object records</h1>,
+  default: ({ onBack }: { onBack?: () => void }) => (
+    <>
+      <h1>Object records</h1>
+      {onBack && <button onClick={onBack}>Back</button>}
+    </>
+  ),
+}));
+jest.mock("@/components/TeamScreen", () => ({
+  __esModule: true,
+  default: ({ currentUserId }: { currentUserId: string }) => <h1>Users for {currentUserId}</h1>,
 }));
 
 beforeEach(() => {
   jest.resetAllMocks();
+  mockSearch = "";
+  window.history.replaceState(null, "", "/admin");
   profile = { id: "admin-1", company_id: "company-1", full_name: "Adrian Del Rio", role: "admin" };
   jest.mocked(signOut).mockResolvedValue(undefined);
 });
@@ -170,4 +189,57 @@ it("returns focus to Settings when choosing it again from the dropdown", () => {
   fireEvent.click(screen.getByRole("button", { name: "Settings" }));
   expect(document.activeElement).toBe(screen.getByRole("heading", { name: "Settings" }));
   expect(screen.queryByRole("navigation", { name: "Account" })).toBeNull();
+});
+
+describe("sections from the PR's features", () => {
+  it("shows the team under Users and keeps the address in step", () => {
+    render(<AdminHome />);
+    fireEvent.click(screen.getByRole("button", { name: "Users" }));
+    expect(screen.getByRole("heading", { name: "Users for admin-1" })).toBeTruthy();
+    expect(screen.getByText("Management / Users")).toBeTruthy();
+    expect(window.location.search).toBe("?section=users");
+    fireEvent.click(screen.getByRole("button", { name: "Object Data" }));
+    expect(window.location.search).toBe("?section=objects");
+  });
+
+  it.each([
+    ["users", "Users", "Users for admin-1"],
+    ["objects", "Object Data", "Object records"],
+    ["trace", "Trace Data", "Trace records"],
+    ["nonsense", "Trace Data", "Trace records"],
+  ])("opens ?section=%s", (slug, button, heading) => {
+    mockSearch = `section=${slug}`;
+    render(<AdminHome />);
+    expect(screen.getByRole("heading", { name: heading })).toBeTruthy();
+    expect(screen.getByRole("button", { name: button }).getAttribute("aria-pressed")).toBe("true");
+  });
+
+  it("follows the address when another page sends the admin to a section", () => {
+    const { rerender } = render(<AdminHome />);
+    fireEvent.click(screen.getByRole("button", { name: "Users" }));
+    openAccount();
+    fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+    mockSearch = "section=objects";
+    rerender(<AdminHome />);
+    expect(screen.getByRole("heading", { name: "Object records" })).toBeTruthy();
+    expect(screen.queryByRole("heading", { name: "Settings" })).toBeNull();
+  });
+
+  it("opens the field app from the sidebar", () => {
+    render(<AdminHome />);
+    fireEvent.click(screen.getByRole("button", { name: "Field App" }));
+    expect(push).toHaveBeenCalledWith("/employee");
+  });
+
+  it("keeps Object Data's Back button, which returns to the first section", () => {
+    render(<AdminHome />);
+    fireEvent.click(screen.getByRole("button", { name: "Object Data" }));
+    fireEvent.click(screen.getByRole("button", { name: "Back" }));
+    expect(push).toHaveBeenCalledWith("/admin");
+  });
+
+  it("is for admins only", () => {
+    render(<AdminHome />);
+    expect(mockRequiredRole).toBe("admin");
+  });
 });

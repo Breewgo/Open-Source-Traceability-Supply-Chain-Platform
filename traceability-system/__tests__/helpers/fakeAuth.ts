@@ -3,13 +3,24 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 
 type Listener = (event: string, session: unknown) => void;
 
+type AuthErr = null | { message: string; status?: number; name?: string; code?: string };
+
 export function fakeAuthClient({
-  session = null as null | { user: { id: string } },
+  session = null as null | { user: { id: string; email?: string }; access_token?: string },
   profile = null as null | Record<string, unknown>,
-  signInError = null as null | { message: string },
+  signInError = null as AuthErr,
+  updateError = null as AuthErr,
+  resetError = null as AuthErr,
 } = {}) {
   const listeners: Listener[] = [];
-  const state = { session, profile, signInCalls: [] as unknown[], signedOut: false };
+  const state = {
+    session,
+    profile,
+    signInCalls: [] as unknown[],
+    signedOut: false,
+    updateCalls: [] as unknown[],
+    resetCalls: [] as unknown[],
+  };
   const client = {
     auth: {
       async getSession() {
@@ -26,6 +37,14 @@ export function fakeAuthClient({
         state.session = { user: { id: "user-1" } };
         listeners.forEach((l) => l("SIGNED_IN", state.session));
         return { data: { session: state.session }, error: null };
+      },
+      async updateUser(attrs: unknown) {
+        state.updateCalls.push(attrs);
+        return updateError ? { data: null, error: updateError } : { data: { user: state.session?.user }, error: null };
+      },
+      async resetPasswordForEmail(email: string, options: unknown) {
+        state.resetCalls.push({ email, options });
+        return { data: {}, error: resetError };
       },
       async signOut() {
         state.signedOut = true;

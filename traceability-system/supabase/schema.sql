@@ -244,3 +244,60 @@ $$;
 
 revoke all on function public.save_item_type(uuid, uuid, text, uuid, jsonb) from public;
 grant execute on function public.save_item_type(uuid, uuid, text, uuid, jsonb) to authenticated;
+
+-- ============================================================================
+-- Account invites (Sprint 2, #5). Safe to run again on an existing project.
+-- ============================================================================
+
+-- The email an employee was invited with, stored lowercase. Only the invite route
+-- (service key), the backfill below and seed.sql write it; only admins can read
+-- it, through team_members() below.
+alter table profiles add column if not exists email text;
+
+-- Fill it in for accounts made before this section (e.g. the seeded admin and
+-- employee), so they show on the team list and can be invited back if removed.
+update profiles p set email = lower(u.email)
+from auth.users u
+where u.id = p.id and p.email is null and u.email is not null;
+
+-- Set when an admin removes someone from the team. Their profile stays so their
+-- past scans still show who made them, but they lose all access: the two helpers
+-- every policy uses treat a removed person as having no company and no role.
+-- (The remove route also blocks them from signing in.)
+alter table profiles add column if not exists removed_at timestamptz;
+
+create or replace function public.my_company_id()
+returns uuid language sql stable security definer set search_path = public as $$
+  select company_id from profiles where id = auth.uid() and removed_at is null
+$$;
+
+create or replace function public.is_admin()
+returns boolean language sql stable security definer set search_path = public as $$
+  select exists (select 1 from profiles where id = auth.uid() and role = 'admin' and removed_at is null)
+$$;
+
+-- Column permissions: everyone keeps reading names and roles (scans and the
+-- recent-scans page need them), but nobody reads or edits email directly.
+revoke select, update on profiles from anon, authenticated;
+grant select (id, company_id, full_name, role, created_at) on profiles to authenticated;
+grant update (full_name, role) on profiles to authenticated;
+
+-- The admin's team, with each person's email and whether they've accepted their
+-- invite yet (signed in at least once). Admins only.
+create or replace function public.team_members()
+returns table (id uuid, full_name text, email text, role text, created_at timestamptz, pending boolean)
+language plpgsql stable security definer set search_path = public as $$
+begin
+  if not is_admin() then
+    raise exception 'Only admins can see the team.' using errcode = '42501';
+  end if;
+  return query
+    select p.id, p.full_name, p.email, p.role, p.created_at, (u.last_sign_in_at is null)
+    from profiles p join auth.users u on u.id = p.id
+    where p.company_id = my_company_id() and p.removed_at is null
+    order by p.full_name;
+end;
+$$;
+
+revoke all on function public.team_members() from public;
+grant execute on function public.team_members() to authenticated;
