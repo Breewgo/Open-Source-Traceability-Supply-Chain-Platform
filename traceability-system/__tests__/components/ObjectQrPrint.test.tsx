@@ -148,7 +148,7 @@ it("unregisters its print listener and tolerates unrelated afterprint events", a
   const add = jest.spyOn(window, "addEventListener");
   const remove = jest.spyOn(window, "removeEventListener");
   const { unmount } = render(<ObjectQrPrint records={[{ id: A }]} name="Bin" />);
-  const listener = add.mock.calls.find(([type]) => type === "afterprint")![1];
+  const listener = add.mock.calls.find(([type]) => String(type) === "afterprint")![1];
   act(() => window.dispatchEvent(new Event("afterprint")));
   expect((screen.getByRole("button", { name: "Print QR" }) as HTMLButtonElement).disabled).toBe(false);
   unmount();

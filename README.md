@@ -132,6 +132,13 @@ The id is a UUID made on the phone, so a retry after a lost reply can't create a
 `src/lib/useScanSync.ts` syncs when the app opens, when the phone comes back online, every 30 s, and
 right after **Proceed**.
 
+## Progressive Web App (PWA)
+
+The application uses Serwist (@serwist/turbopack) to provide PWA functionality.
+`src/app/manifest.ts` defines application name, icons, theme color, and standalone display mode.
+`src/app/sw.ts` handles resource caching with Serwist's defaultCache, and this service worker is registered through SerwistProvider in `src/app/layout.tsx`.
+`src/app/~offline/page.tsx` is an offline page that is displayed by the service worker when there is no internet connection.
+
 ## Scanning on a phone
 
 The camera (`expo-camera` on react-native-web) needs a secure page: HTTPS, or `localhost` on the same
