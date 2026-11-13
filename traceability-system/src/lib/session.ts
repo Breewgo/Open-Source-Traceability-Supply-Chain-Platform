@@ -29,13 +29,19 @@ export function writeCachedProfile(profile: Profile | null) {
 }
 
 // The signed-in user's role and company. Falls back to the cached copy when
-// offline, so field workers who logged in once aren't locked out.
+// offline, so field workers who logged in once aren't locked out. If the server
+// answers that there's no profile (e.g. they were removed from the team), the
+// cached copy is dropped too.
 export async function loadProfile(client: SupabaseClient, user: User): Promise<Profile | null> {
   const { data, error } = await client
     .from("profiles")
     .select("id, company_id, full_name, role")
     .eq("id", user.id)
     .single();
+  if (error?.code === "PGRST116") {
+    writeCachedProfile(null);
+    return null;
+  }
   if (error || !data) return readCachedProfile(user.id);
   writeCachedProfile(data as Profile);
   return data as Profile;

@@ -1,7 +1,7 @@
 import type { QueuedScan } from "@/lib/scanQueue";
 
 // Scans on this device that haven't reached the server yet. Synced scans show
-// up for admins on /admin/scans; a full per-employee history is Sprint 2.
+// up for admins under Trace Data on the dashboard; a full per-employee history is Sprint 2.
 export default function HistoryViewPage({ pending, online }: { pending: QueuedScan[]; online: boolean }) {
     return (
         <section className="flex flex-col gap-4">

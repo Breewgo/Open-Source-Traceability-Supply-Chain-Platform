@@ -1,15 +1,6 @@
-"use client";
+import { redirect } from "next/navigation";
 
-import { useRouter } from "next/navigation";
-import ItemTypesScreen from "@/components/ItemTypesScreen";
-import RequireRole from "@/components/RequireRole";
-import { supabase } from "@/lib/supabase";
-
-export default function ItemTypesPage() {
-  const router = useRouter();
-  return (
-    <RequireRole role="admin">
-      {() => <ItemTypesScreen client={supabase!} onBack={() => router.push("/admin")} />}
-    </RequireRole>
-  );
+// This screen moved into the manager dashboard (Object Data); keep old links working.
+export default function Page() {
+  redirect("/admin?section=objects");
 }

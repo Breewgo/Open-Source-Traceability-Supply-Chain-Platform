@@ -30,6 +30,14 @@ describe("profile cache (offline login)", () => {
     expect(await loadProfile(client, { id: "user-1" } as never)).toEqual(employee);
   });
 
+  it("drops the cached profile when the server says there isn't one (removed from the team)", async () => {
+    writeCachedProfile(employee);
+    const single = async () => ({ data: null, error: { code: "PGRST116", message: "JSON object requested, multiple (or no) rows returned" } });
+    const client = { from: () => ({ select: () => ({ eq: () => ({ single }) }) }) } as never;
+    expect(await loadProfile(client, { id: "user-1" } as never)).toBeNull();
+    expect(readCachedProfile("user-1")).toBeNull();
+  });
+
   it("caches the profile it loads", async () => {
     const { client } = fakeAuthClient({ profile: employee });
     await loadProfile(client, { id: "user-1" } as never);

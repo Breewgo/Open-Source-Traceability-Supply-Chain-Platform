@@ -1,5 +1,9 @@
 import type { PGlite } from "@electric-sql/pglite";
-import { as } from "./pgdb";
+import { as as asUser } from "./pgdb";
+
+// Pass SERVICE as the user to act like the service role key: no RLS, no column limits.
+export const SERVICE = "service";
+const as: typeof asUser = (db, userId, fn) => (userId === SERVICE ? db.transaction(fn) : asUser(db, userId, fn));
 
 // A small stand-in for supabase-js's query builder that runs against PGlite as a
 // given user (or anonymously), with RLS applied like PostgREST would. It covers
@@ -121,13 +125,15 @@ class Query implements PromiseLike<Result> {
   }
 }
 
-// rpc("fn", { p_a: 1 }) → select public.fn(p_a => $1), in one transaction like PostgREST.
-async function rpc(db: PGlite, userId: string | null, fn: string, args: Record<string, unknown>): Promise<Result> {
+// rpc("fn", { p_a: 1 }) → select * from public.fn(p_a => $1), in one transaction like
+// PostgREST: a function returning a table gives its rows, a scalar function its value.
+async function rpc(db: PGlite, userId: string | null, fn: string, args: Record<string, unknown> = {}): Promise<Result> {
   const names = Object.keys(args);
-  const sql = `select public.${ident(fn)}(${names.map((n, i) => `${ident(n)} => $${i + 1}`).join(", ")}) as r`;
+  const sql = `select * from public.${ident(fn)}(${names.map((n, i) => `${ident(n)} => $${i + 1}`).join(", ")})`;
   try {
-    const { rows } = await as(db, userId, (tx) => tx.query<{ r: unknown }>(sql, names.map((n) => param(args[n]))));
-    return { data: rows[0]?.r ?? null, error: null };
+    const result = await as(db, userId, (tx) => tx.query<Record<string, unknown>>(sql, names.map((n) => param(args[n]))));
+    const scalar = result.fields.length === 1 && result.fields[0].name === fn;
+    return { data: scalar ? (result.rows[0]?.[fn] ?? null) : result.rows, error: null };
   } catch (e) {
     return { data: null, error: { code: (e as { code?: string }).code, message: (e as Error).message } };
   }
@@ -136,6 +142,6 @@ async function rpc(db: PGlite, userId: string | null, fn: string, args: Record<s
 export function pgliteRest(db: PGlite, userId: string | null) {
   return {
     from: (table: string) => new Query(db, userId, table),
-    rpc: (fn: string, args: Record<string, unknown>) => rpc(db, userId, fn, args),
+    rpc: (fn: string, args?: Record<string, unknown>) => rpc(db, userId, fn, args),
   };
 }

@@ -90,21 +90,32 @@ function EmployeeApp({ userId, profile }: { userId: string; profile: Profile }) 
                     Langers
                 </span>
 
-                <button
-                    type="button"
-                    onClick={() => setTab("settings")}
-                    aria-label="Open account settings"
-                    className={`
-                        flex size-9 items-center justify-center
-                        rounded-full bg-primary text-tertiary
-                        text-sm font-semibold
-                        focus-visible:outline-2
-                        focus-visible:outline-offset-2
-                        focus-visible:outline-primary
-                    `}
-                >
-                    {initials}
-                </button>
+                <div className="flex items-center gap-2">
+                    {profile.role === "admin" && (
+                        <button
+                            type="button"
+                            onClick={() => router.push("/admin")}
+                            className="rounded-lg border border-primary px-3 py-1.5 text-sm font-semibold text-primary"
+                        >
+                            Management
+                        </button>
+                    )}
+                    <button
+                        type="button"
+                        onClick={() => setTab("settings")}
+                        aria-label="Open account settings"
+                        className={`
+                            flex size-9 items-center justify-center
+                            rounded-full bg-primary text-tertiary
+                            text-sm font-semibold
+                            focus-visible:outline-2
+                            focus-visible:outline-offset-2
+                            focus-visible:outline-primary
+                        `}
+                    >
+                        {initials}
+                    </button>
+                </div>
             </header>
 
             <main className="min-h-0 flex-1 overflow-y-auto p-5">
