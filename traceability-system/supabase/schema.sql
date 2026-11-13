@@ -351,3 +351,5 @@ create table trip_stops (
 
 alter table scans
   add column trip_id uuid references trip_stops(id) on delete set null;
+
+create index if not exists scans_trip_stop_id_idx on scans (trip_stop_id);
