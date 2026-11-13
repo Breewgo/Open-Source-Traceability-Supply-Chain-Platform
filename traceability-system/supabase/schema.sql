@@ -326,6 +326,7 @@ grant execute on function public.save_item_type(uuid, uuid, text, uuid, jsonb) t
 
 
 
+
 -- Trips table is for the trace map, not the core traceability app. It is a simple
 -- table of stops (lat/lon) for each item, so the map can show where it has been. The app generates the ids, so re-sending the same queued stop can't add a second row.
 create table trips (

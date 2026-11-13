@@ -53,3 +53,12 @@ describe("subscribeToScans", () => {
     expect(onChange).toHaveBeenCalledTimes(1);
   });
 });
+
+it("uses a fresh channel name each time, so a channel still leaving is never reused", () => {
+  const client = fakeScansClient();
+  subscribeToScans(client, () => {});
+  subscribeToScans(client, () => {});
+  const [a, b] = client.fake.channels.map((c) => c.name);
+  expect(a).toMatch(/^admin-recent-scans-/);
+  expect(a).not.toBe(b);
+});

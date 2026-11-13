@@ -1,4 +1,5 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { newId } from "./uuid";
 
 // Admin Dashboard data: the newest scans with who scanned what.
 // scanner and item are PostgREST embeds through the scans → profiles and
@@ -50,7 +51,9 @@ export function subscribeToScans(
   onStatus: (status: string) => void = () => {}
 ): () => void {
   const channel = client
-    .channel("admin-recent-scans")
+    // A fresh topic each time: supabase-js hands back an existing channel with the same
+    // name, and one that's still leaving would never resubscribe.
+    .channel(`admin-recent-scans-${newId()}`)
     .on("postgres_changes", { event: "INSERT", schema: "public", table: "scans" }, onChange)
     .subscribe(onStatus);
   return () => {

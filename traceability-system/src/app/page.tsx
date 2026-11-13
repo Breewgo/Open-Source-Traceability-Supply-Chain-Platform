@@ -2,6 +2,7 @@
 
 import { useEffect } from "react";
 import { useRouter } from "next/navigation";
+import { authLink, cameFromEmailLink } from "@/lib/authLink";
 import { isConfigured } from "@/lib/supabase";
 import { homePathFor, useSession } from "@/lib/session";
 
@@ -11,7 +12,11 @@ export default function Home() {
   const { loading, session, profile } = useSession();
 
   useEffect(() => {
-    if (!isConfigured || loading) return;
+    if (!isConfigured) return;
+    // An invite or reset link that Supabase sent to the home page instead of
+    // /set-password (its address wasn't on the redirect list): finish it there.
+    if (cameFromEmailLink(authLink)) return router.replace("/set-password");
+    if (loading) return;
     router.replace(session && profile ? homePathFor(profile) : "/login");
   }, [loading, session, profile, router]);
 

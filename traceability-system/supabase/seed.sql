@@ -7,12 +7,12 @@
 insert into companies (id, name) values
   ('00000000-0000-0000-0000-000000000001', 'Demo Pomegranate Farm');
 
-insert into profiles (id, company_id, full_name, role)
-select id, '00000000-0000-0000-0000-000000000001', 'Demo Admin', 'admin'
+insert into profiles (id, company_id, full_name, role, email)
+select id, '00000000-0000-0000-0000-000000000001', 'Demo Admin', 'admin', lower(email)
 from auth.users where email = 'admin@test.com';
 
-insert into profiles (id, company_id, full_name, role)
-select id, '00000000-0000-0000-0000-000000000001', 'Demo Employee', 'employee'
+insert into profiles (id, company_id, full_name, role, email)
+select id, '00000000-0000-0000-0000-000000000001', 'Demo Employee', 'employee', lower(email)
 from auth.users where email = 'employee@test.com';
 
 -- Item types: Bin is the base; Field, Truck contain Bins; Juice Batch contains Trucks.
