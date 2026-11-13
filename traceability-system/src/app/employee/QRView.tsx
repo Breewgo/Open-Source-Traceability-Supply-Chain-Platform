@@ -1,9 +1,9 @@
 import dynamic from "next/dynamic";
 import Link from "next/link";
-import { useCallback, useState } from "react";
+import { useCallback, useRef, useState } from "react";
 import Button from '../../components/ButtonMobile';
 import { parseItemId } from "@/lib/qr";
-import { newScan, scanQueue, type QueuedScan, type ScanQueue } from "@/lib/scanQueue";
+import { newScan, newTrip, newStop, scanQueue, type QueuedScan, type QueuedTrip, type QueuedTripStop, type ScanQueue } from "@/lib/scanQueue";
 
 const ExpoQRScanner = dynamic(
     () => import("../../components/ExpoQRScanner"),
@@ -22,6 +22,7 @@ type QRViewProps = {
 const shortId = (id: string) => id.slice(-6);
 
 export default function QRViewPage({ userId, companyId, pendingCount, online, onQueued, queue = scanQueue }: QRViewProps) {
+
     // One scan per bin, made the moment its code is read: that's the scan's id and
     // its scanned_at time, however long it takes to press Proceed.
     const [scannedBins, setScannedBins] = useState<QueuedScan[]>([]);
@@ -31,29 +32,79 @@ export default function QRViewPage({ userId, companyId, pendingCount, online, on
     const [manualCode, setManualCode] = useState("");
     const [saving, setSaving] = useState(false);
     const [notice, setNotice] = useState("");
-    // 4.2 functionality for trips
-    const [activeTripId, setActiveTripId] = useState<string | null>(null);
+
+    // Every scan belongs to the latest recorded stop.
+    const [trip, setTrip] = useState<QueuedTrip | null>(null);
     const [activeStop, setActiveStop] = useState<QueuedTripStop | null>(null);
     const [nextStopOrder, setNextStopOrder] = useState(1);
+    const [stopLabel, setStopLabel] = useState("");
+    const [recording, setRecording] = useState(false);
+    const [pickingTruck, setPickingTruck] = useState(false);
+    // Refs so the camera callback (addBin) always reads the latest values.
+    const tripRef = useRef<QueuedTrip | null>(null);
+    const activeStopRef = useRef<QueuedTripStop | null>(null);
+    const pickingTruckRef = useRef(false);
 
-    async function recordStop(){
-        if(!activeTripId) return;
-
-        const position = await new Promise<GeolocationPosition>((resolve, reject) => {
-            navigator.geolocation.getCurrentPosition(resolve, reject);
-        });
-
-        const stop = newTripStop({
-            tripId: activeTripId,
-            order: nextStopOrder,
-            latitude: position.coords.latitude,
-            longitude: position.coords.longitude,
-        });
-
-        await queue.enqueueStop(stop);
-        setActiveStop(stop);
-        setNextStopOrder(nextStopOrder + 1);
+   function beginPickingTruck() {
+        pickingTruckRef.current = true;
+        setPickingTruck(true);
+        setScanError("");
     }
+
+    const startTrip = useCallback((truckId: string) => {
+        const next = newTrip({ truckItemId: truckId, userId, companyId });
+        tripRef.current = next; // set now, so a second camera frame can't start another trip
+        activeStopRef.current = null;
+        setTrip(next);
+        setActiveStop(null);
+        setNextStopOrder(1);
+        queue.enqueueTrip(next).catch((e: unknown) => {
+            tripRef.current = null;
+            setTrip(null);
+            setScanError(`Couldn't save the trip on this device: ${e instanceof Error ? e.message : String(e)}`);
+        });
+    }, [userId, companyId, queue]);
+
+    function endTrip() {
+        tripRef.current = null;
+        activeStopRef.current = null;
+        setTrip(null);
+        setActiveStop(null);
+        setNextStopOrder(1);
+    }
+
+    async function recordStop() {
+        const current = tripRef.current;
+        if (!current || recording) return;
+        setRecording(true);
+        try {
+            const position = await new Promise<GeolocationPosition>((resolve, reject) =>
+                navigator.geolocation.getCurrentPosition(resolve, reject, {
+                    enableHighAccuracy: true,
+                    timeout: 10000,
+                }),
+            );
+            const stop = newTripStop({
+                tripId: current.id,
+                order: nextStopOrder,
+                label: stopLabel.trim() || `Stop ${nextStopOrder}`,
+                latitude: position.coords.latitude,
+                longitude: position.coords.longitude,
+                userId,
+            });
+            await queue.enqueueStop(stop);
+            activeStopRef.current = stop;
+            setActiveStop(stop);
+            setNextStopOrder(nextStopOrder + 1);
+            setStopLabel("");
+            setScanError("");
+        } catch {
+            setScanError("Couldn't get your location or save the stop. Check location permission and try again.");
+        } finally {
+            setRecording(false);
+        }
+    }
+
 
     // Bin QR codes hold the consumer link (/trace/<id>); typed codes can be the bare id.
     const addBin = useCallback((value: string) => {
@@ -62,6 +113,22 @@ export default function QRViewPage({ userId, companyId, pendingCount, online, on
             setScanError("That isn't a bin QR code or bin ID.");
             return false;
         }
+        if(pickingTruckRef.current){
+            pickingTruckRef.current = false;
+            setPickingTruck(false);
+            setScanError("");
+            startTrip(itemId);
+            return true;
+        }
+
+        if(binId === tripRef.current?.truck_item_id){ return false; }
+
+        const stop = activeStopRef.current;
+        if(tripRef.current && !stop){
+            setScanError("Record a stop before scanning bins.");
+            return false;
+        }
+
         setScanError("");
         setNotice("");
         setLastScannedBin(binId);
@@ -141,6 +208,37 @@ export default function QRViewPage({ userId, companyId, pendingCount, online, on
                         : "Point the camera at a bin QR code"}
                 </figcaption>
             </figure>
+
+            <div className="flex flex-col gap-2">
+                {!trip ? (
+                    <Button variant="secondary" onClick={beginPickingTruck} disabled={pickingTruck}>
+                        {pickingTruck ? "Scan the truck's QR code…" : "Start a trip"}
+                    </Button>
+                ) : (
+                    <>
+                        <p className="text-sm font-medium text-gray-900">
+                            Trip running · Truck {shortId(trip.truck_item_id)}
+                        </p>
+                        <input
+                            value={stopLabel}
+                            onChange={(e) => setStopLabel(e.target.value)}
+                            placeholder={`Stop ${nextStopOrder} name (shown to consumers)`}
+                            className="min-w-0 rounded-lg border border-gray-300 bg-tertiary px-3.5 py-3 text-base font-normal text-gray-900"
+                        />
+                        <Button variant="secondary" onClick={recordStop} disabled={recording}>
+                            {recording ? "Getting location…" : "Record stop here"}
+                        </Button>
+                        <p className="text-center text-xs font-normal text-gray-600">
+                            {activeStop
+                                ? `At stop ${activeStop.stop_order}: ${activeStop.label}. Scan bins for this stop.`
+                                : "Record a stop before scanning bins."}
+                        </p>
+                        <Button variant="secondary" onClick={endTrip}>
+                            End trip
+                        </Button>
+                    </>
+                )}
+            </div>
 
             {scanError && (
                 <p role="alert" className="text-sm font-medium text-red-700">

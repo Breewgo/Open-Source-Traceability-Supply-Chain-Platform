@@ -257,7 +257,9 @@ revoke all on function public.trace_item(uuid) from public;
 grant execute on function public.trace_item(uuid) to anon, authenticated;
 
 create or replace function public.trace_stops(p_item_id uuid)
-returns table (id uuid, label text, latitude double precision, longitude double precision, recorded_at timestamptz) language sql stable security definer set search_path = public as $$
+returns table (id uuid, label text, latitude double precision,
+               longitude double precision, recorded_at timestamptz)
+language sql stable security definer set search_path = public as $$
   select s.id, s.label, s.latitude, s.longitude, s.recorded_at
   from trip_stops s
   join trips t on t.id = s.trip_id
@@ -271,7 +273,6 @@ $$;
 
 revoke all on function public.trace_stops(uuid) from public;
 grant execute on function public.trace_stops(uuid) to anon, authenticated;
-
 -- ============================================================================
 -- Form builder (Sprint 2). Safe to run again on an existing project.
 -- ============================================================================

@@ -24,7 +24,7 @@ export type QueuedTrip = {
   started_at: string;
   attempts: number;
   last_error: string | null;
-}
+};
 
 export type QueuedTripStop = {
   id: string;
@@ -37,7 +37,7 @@ export type QueuedTripStop = {
   created_by: string;
   attempts: number;
   last_error: string | null;
-}
+};
 
 export type ScanQueue = {
   enqueue(scan: QueuedScan): Promise<QueuedScan>;
@@ -51,8 +51,6 @@ export type ScanQueue = {
   recordFailure(id: string, message: string): Promise<void>;
 };
 
-// A new scan, ready to queue. The id is made here, on the device, and is the
-// primary key in Postgres too, so syncing it twice can't create two rows.
 export function newScan({
   itemId,
   userId,
@@ -102,15 +100,15 @@ export function newTrip({
 
 export function newTripStop({
   tripId,
-  stopOrder,
+  order,
   label,
   latitude,
   longitude,
   userId,
   now = new Date(),
-}: { 
+}: {
   tripId: string;
-  stopOrder: number;
+  order: number;
   label: string;
   latitude: number;
   longitude: number;
@@ -120,7 +118,7 @@ export function newTripStop({
   return {
     id: newId(),
     trip_id: tripId,
-    stop_order: stopOrder,
+    stop_order: order,
     label,
     latitude,
     longitude,
@@ -131,15 +129,14 @@ export function newTripStop({
   };
 }
 
-const isScan = (t: unknown): t is QueuedScan =>
-  typeof t === "object" && t !== null && "item_id" in t && "scanned_at" in t;
-const isTrip = (t: unknown): t is QueuedTrip =>
-  typeof t === "object" && t !== null && "truck_item_id" in t && "started_at" in t;
-const isStop = (t: unknown): t is QueuedTripStop =>
-  typeof t === "object" && t !== null && "trip_id" in t && "stop_order" in t;
+const isObject = (t: unknown): t is Record<string, unknown> => typeof t === "object" && t !== null;
+const isScan = (t: unknown): t is QueuedScan => isObject(t) && "item_id" in t && "scanned_at" in t;
+const isTrip = (t: unknown): t is QueuedTrip => isObject(t) && "truck_item_id" in t && "started_at" in t;
+const isStop = (t: unknown): t is QueuedTripStop => isObject(t) && "trip_id" in t && "stop_order" in t;
 
 const isDuplicate = (e: unknown) => (e as { name?: string } | null)?.name === "ConstraintError";
 
+// Saving the same row again (a retry) keeps the one already saved.
 async function save<T extends { id: string }>(row: T): Promise<T> {
   try {
     await addTrace(row);
@@ -148,52 +145,41 @@ async function save<T extends { id: string }>(row: T): Promise<T> {
     if (!isDuplicate(e)) throw e;
     return ((await getTrace(row.id)) as T | undefined) ?? row;
   }
+}
 
-// The queue on top of lib/database.js. With a userId it only shows that user's
-// scans, so whoever signs in next on a shared phone can't see or send the last
-// person's scans; theirs stay on the device and sync when they sign in again.
 function createScanQueue(userId?: string): ScanQueue {
+  const all = async () => (await listTraces()) as unknown[];
   return {
     enqueue: (scan) => save(scan),
     enqueueTrip: (trip) => save(trip),
     enqueueStop: (stop) => save(stop),
-
     async list() {
-      const all = ((await listTraces()) as unknown[]).filter(isScan);
-      const mine = userId ? all.filter((s) => s.scanned_by === userId) : all;
+      const scans = (await all()).filter(isScan);
+      const mine = userId ? scans.filter((s) => s.scanned_by === userId) : scans;
       return mine.sort((a, b) => a.scanned_at.localeCompare(b.scanned_at));
     },
-
     async listTrips() {
-      const all = ((await listTraces()) as unknown[]).filter(isTrip);
-      const mine = userId ? all.filter((t) => t.created_by === userId) : all;
+      const trips = (await all()).filter(isTrip);
+      const mine = userId ? trips.filter((t) => t.created_by === userId) : trips;
       return mine.sort((a, b) => a.started_at.localeCompare(b.started_at));
     },
-
     async listStops() {
-      const all = ((await listTraces()) as unknown[]).filter(isStop);
-      const mine = userId ? all.filter((s) => s.created_by === userId) : all;
-      return mine.sort((a, b) => a.recorded_at.localeCompare(b.recorded_at));
+      const stops = (await all()).filter(isStop);
+      const mine = userId ? stops.filter((s) => s.created_by === userId) : stops;
+      return mine.sort((a, b) => a.recorded_at.localeCompare(b.recorded_at) || a.stop_order - b.stop_order);
     },
-
     async count() {
-      const [scans, trips, stops] = await Promise.all([this.list(), this.listTrips(), this.listStops()]);
-      return scans.length + trips.length + stops.length;
+      return (await this.list()).length + (await this.listTrips()).length + (await this.listStops()).length;
     },
-
     async remove(id) {
       await removeTrace(id);
     },
-
     async recordFailure(id, message) {
-      const trace = (await getTrace(id)) as QueuedScan | undefined;
-      if (trace) await updateTrace({ ...trace, attempts: trace.attempts + 1, last_error: message });
-    }
-
+      const row = (await getTrace(id)) as { attempts: number } | undefined;
+      if (row) await updateTrace({ ...row, attempts: row.attempts + 1, last_error: message });
+    },
+  };
 }
 
-// Every scan on the device, whoever made it.
 export const scanQueue: ScanQueue = createScanQueue();
-
-// Only the signed-in user's scans. The employee app uses this one.
 export const scanQueueFor = (userId: string): ScanQueue => createScanQueue(userId);

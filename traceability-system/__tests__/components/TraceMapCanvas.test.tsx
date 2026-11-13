@@ -2,6 +2,8 @@
  * @jest-environment jsdom
  */
 import { render, screen } from "@testing-library/react";
+import { act, StrictMode } from "react";
+import { Map as LeafletMap } from "leaflet";
 import TraceMapCanvas from "@/components/TraceMapCanvas";
 import type { TraceMapStop } from "@/lib/traceMap";
 
@@ -11,13 +13,6 @@ jest.mock("react-leaflet", () => {
   return {
     CircleMarker: ({ center, children }: { center: number[]; children: React.ReactNode }) =>
       React.createElement("div", { "data-testid": "marker", "data-center": JSON.stringify(center) }, children),
-    MapContainer: ({
-      center,
-      children,
-    }: {
-      center: number[];
-      children: React.ReactNode;
-    }) => React.createElement("div", { "data-testid": "map", "data-center": JSON.stringify(center) }, children),
     Polyline: ({ positions }: { positions: number[][] }) =>
       React.createElement("div", {
         "data-testid": "route",
@@ -29,6 +24,23 @@ jest.mock("react-leaflet", () => {
     useMap: () => ({ fitBounds: jest.fn(), setView: jest.fn() }),
   };
 });
+
+jest.mock("@react-leaflet/core", () => {
+  const React = jest.requireActual<typeof import("react")>("react");
+
+  return {
+    LeafletContext: React.createContext(null),
+    createLeafletContext: (map: unknown) => ({ map, __version: 1 }),
+  };
+});
+
+jest.mock("leaflet", () => ({
+  Map: jest.fn().mockImplementation((container: HTMLElement) => ({
+    getContainer: () => container,
+    setView: jest.fn(),
+    remove: jest.fn(),
+  })),
+}));
 
 const stops: TraceMapStop[] = [
   {
@@ -46,6 +58,28 @@ const originalFetch = global.fetch;
 afterEach(() => {
   global.fetch = originalFetch;
   jest.restoreAllMocks();
+  jest.clearAllMocks();
+});
+
+it("keeps the Leaflet map alive during Strict Mode ref replay", async () => {
+  const { unmount } = render(
+    <StrictMode>
+      <TraceMapCanvas stops={[]} />
+    </StrictMode>
+  );
+  const map = jest.mocked(LeafletMap).mock.results[0].value;
+
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+  expect(LeafletMap).toHaveBeenCalledTimes(1);
+  expect(map.remove).not.toHaveBeenCalled();
+
+  unmount();
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+  expect(map.remove).toHaveBeenCalledTimes(1);
 });
 
 it("renders ordered markers and draws the OSRM route with Leaflet coordinates", async () => {
@@ -83,7 +117,11 @@ it("does not request a route until two locations exist", () => {
   render(<TraceMapCanvas stops={[stops[0]]} />);
 
   expect(fetchMock).not.toHaveBeenCalled();
-  expect(screen.getByTestId("map").getAttribute("data-center")).toBe("[38.5,-121.5]");
+  expect(screen.getByLabelText("Traceability route map")).toBeTruthy();
+  expect(jest.mocked(LeafletMap).mock.results[0].value.setView).toHaveBeenCalledWith(
+    [38.5, -121.5],
+    2
+  );
   expect(screen.getAllByTestId("marker")).toHaveLength(1);
 });
 

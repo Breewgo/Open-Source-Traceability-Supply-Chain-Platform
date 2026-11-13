@@ -16,6 +16,7 @@
     "qr": "node scripts/make-test-qr.mjs"
   },
   "dependencies": {
+    "@react-leaflet/core": "^3.0.0",
     "@serwist/turbopack": "^9.5.13",
     "@supabase/supabase-js": "^2.118.0",
     "expo": "^58.0.17",

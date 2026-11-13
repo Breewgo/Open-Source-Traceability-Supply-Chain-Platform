@@ -1,3 +1,4 @@
+import "server-only";
 import { createClient } from '@supabase/supabase-js';
 
 
@@ -9,19 +10,6 @@ export type TraceMapStop = {
   recordedAt?: string;
 };
 
-type AddressData = { //this is currently being done through trucks, I would like to change how items are being registered and how the data of the items is being handled. See 11/6/2026 discord messages for more clarification.
-  street?: string;
-  city?: string;
-  state?: string;
-  postal?: string;
-  country?: string;
-}
-
-type StopCoords = {
-  latitude: number;
-  longitude: number;
-}
-
 const TRUCK_TRACE_SUPABASE_URL = process.env.TRUCK_TRACE_SUPABASE_URL ?? process.env.NEXT_PUBLIC_SUPABASE_URL;
 const TRUCK_TRACE_SUPABASE_ANON_KEY = process.env.TRUCK_TRACE_SUPABASE_ANON_KEY ?? process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
 
@@ -31,6 +19,14 @@ function createTraceClient(){
   }
   return createClient(TRUCK_TRACE_SUPABASE_URL, TRUCK_TRACE_SUPABASE_ANON_KEY);
 }
+
+type StopRow = {
+  id: string;
+  label: string;
+  latitude: number;
+  longitude: number;
+  recorded_at: string;
+};
 
 //geocoding aka getting longitude and latitude from an address
 const NOMINATIM_URL = "https://nominatim.openstreetmap.org/search";

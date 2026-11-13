@@ -1,16 +1,20 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import {
   CircleMarker,
-  MapContainer,
   Polyline,
   Popup,
   TileLayer,
   Tooltip,
   useMap,
 } from "react-leaflet";
-import type { LatLngTuple } from "leaflet";
+import { Map as LeafletMap, type LatLngTuple } from "leaflet";
+import {
+  LeafletContext,
+  createLeafletContext,
+  type LeafletContextInterface,
+} from "@react-leaflet/core";
 import { formatTraceTime } from "@/lib/trace";
 import type { TraceMapStop } from "@/lib/traceMap";
 
@@ -75,6 +79,62 @@ function FitStops({ stops }: { stops: TraceMapStop[] }) {
   return null;
 }
 
+function TraceMapContainer({
+  center,
+  children,
+}: {
+  center: LatLngTuple;
+  children: ReactNode;
+}) {
+  const [context, setContext] = useState<LeafletContextInterface | null>(null);
+  const mapRef = useRef<LeafletMap | null>(null);
+  const removalTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const initialView = useRef(center);
+
+  const setContainer = useCallback((container: HTMLDivElement | null) => {
+    if (!container) {
+      const map = mapRef.current;
+      if (!map) return;
+
+      if (removalTimer.current) clearTimeout(removalTimer.current);
+      // Keep the map alive if React immediately reconnects this ref.
+      removalTimer.current = setTimeout(() => {
+        removalTimer.current = null;
+        if (!map.getContainer().isConnected) {
+          map.remove();
+          if (mapRef.current === map) mapRef.current = null;
+        }
+      }, 0);
+      return;
+    }
+
+    if (removalTimer.current) {
+      clearTimeout(removalTimer.current);
+      removalTimer.current = null;
+    }
+
+    if (mapRef.current?.getContainer() === container) return;
+
+    mapRef.current?.remove();
+    const map = new LeafletMap(container, { scrollWheelZoom: false });
+    map.setView(initialView.current, 2);
+    mapRef.current = map;
+    setContext(createLeafletContext(map));
+  }, []);
+
+  return (
+    <div
+      ref={setContainer}
+      aria-label="Traceability route map"
+      className="h-80 w-full rounded-2xl border border-zinc-200"
+    >
+      {context && (
+        <LeafletContext.Provider value={context}>{children}</LeafletContext.Provider>
+      )}
+    </div>
+  );
+}
+
 export default function TraceMapCanvas({ stops }: { stops: TraceMapStop[] }) {
   const [routeResult, setRouteResult] = useState<{
     key: string;
@@ -135,17 +195,11 @@ export default function TraceMapCanvas({ stops }: { stops: TraceMapStop[] }) {
           The driving route could not be loaded. Recorded locations are still shown.
         </p>
       )}
-      <MapContainer
-        center={center}
-        zoom={2}
-        scrollWheelZoom={false}
-        className="h-80 w-full rounded-2xl border border-zinc-200"
-        aria-label="Traceability route map"
-      >
+      <TraceMapContainer center={center}>
         <TileLayer
           attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors | Routing by <a href="https://project-osrm.org/">OSRM</a>'
-           referrerPolicy="strict-origin-when-cross-origin"
-           url="https://tile.openstreetmap.org/{z}/{x}/{y}.png"
+          referrerPolicy="strict-origin-when-cross-origin"
+          url="https://tile.openstreetmap.org/{z}/{x}/{y}.png"
         />
         <FitStops stops={stops} />
         {route.length > 1 && <Polyline positions={route} pathOptions={{ color: "#166534", weight: 5 }} />}
@@ -173,7 +227,7 @@ export default function TraceMapCanvas({ stops }: { stops: TraceMapStop[] }) {
             </CircleMarker>
           );
         })}
-      </MapContainer>
+      </TraceMapContainer>
     </div>
   );
 }
