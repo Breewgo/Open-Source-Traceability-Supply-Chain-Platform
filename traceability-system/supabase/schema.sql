@@ -324,7 +324,10 @@ $$;
 revoke all on function public.save_item_type(uuid, uuid, text, uuid, jsonb) from public;
 grant execute on function public.save_item_type(uuid, uuid, text, uuid, jsonb) to authenticated;
 
+<<<<<<< HEAD
 
+=======
+>>>>>>> origin/traceability-and-linking-items
 
 
 -- Trips table is for the trace map, not the core traceability app. It is a simple
@@ -353,3 +356,269 @@ alter table scans
   add column trip_id uuid references trip_stops(id) on delete set null;
 
 create index if not exists scans_trip_stop_id_idx on scans (trip_stop_id);
+-- ============================================================================
+-- Item linking (System Design 3.1A). Run this entire section ONCE on existing DBs.
+-- ERD Link / LinkItem / Location use the project's lowercase plural table names.
+-- The only extra column is locations.company_id for the existing tenancy model.
+-- TIMESTAMPTZ preserves instants across offline devices in different time zones.
+-- ============================================================================
+
+begin;
+
+create table locations (
+  location_id uuid primary key,
+  company_id uuid not null references companies(id) on delete restrict,
+  name varchar(128) not null check (length(btrim(name)) > 0),
+  location_type varchar(32),
+  address varchar(255)
+);
+
+create table links (
+  link_id uuid primary key, -- generated on the device, reused on retry
+  parent_item_id uuid not null references items(id) on delete restrict,
+  linked_by uuid not null references profiles(id) on delete restrict,
+  location_id uuid references locations(location_id) on delete restrict,
+  child_count int not null check (child_count > 0),
+  details jsonb not null default '{}'::jsonb check (jsonb_typeof(details) = 'object'),
+  linked_at timestamptz not null, -- device clock: when the event happened
+  synced_at timestamptz not null default now() -- server clock: first successful save
+);
+
+create table link_items (
+  link_id uuid not null references links(link_id) on delete cascade,
+  child_item_id uuid not null references items(id) on delete restrict,
+  primary key (link_id, child_item_id)
+);
+
+create index on locations (company_id, name);
+create index on links (parent_item_id, linked_at desc, link_id);
+create index on links (linked_by);
+create index on links (location_id);
+create index on link_items (child_item_id, link_id);
+
+alter table locations enable row level security;
+alter table links enable row level security;
+alter table link_items enable row level security;
+
+create policy "read company locations" on locations
+  for select to authenticated using (company_id = my_company_id());
+create policy "read company links" on links
+  for select to authenticated using (
+    exists (select 1 from items i where i.id = parent_item_id and i.company_id = my_company_id()));
+create policy "read company link items" on link_items
+  for select to authenticated using (exists (select 1 from links l where l.link_id = link_items.link_id));
+
+-- Writes only go through the checked, transactional functions below. In
+-- particular, a caller cannot change child_count, forge linked_by, or sync time.
+revoke all on locations, links, link_items from public, anon, authenticated;
+grant select on locations, links, link_items to authenticated;
+
+create or replace function public.get_link(p_link_id uuid)
+returns jsonb language sql stable security invoker set search_path = public, pg_temp as $$
+  select to_jsonb(l) || jsonb_build_object('child_item_ids', (
+    select jsonb_agg(li.child_item_id order by li.child_item_id)
+    from public.link_items li where li.link_id = l.link_id
+  )) from public.links l where l.link_id = p_link_id
+$$;
+
+create or replace function public.get_item_links(p_item_id uuid)
+returns jsonb language sql stable security invoker set search_path = public, pg_temp as $$
+  select coalesce(jsonb_agg(public.get_link(l.link_id) order by l.linked_at desc, l.link_id), '[]'::jsonb)
+  from public.links l
+  where l.parent_item_id = p_item_id or exists (
+    select 1 from public.link_items li where li.link_id = l.link_id and li.child_item_id = p_item_id)
+$$;
+
+-- Locations may be registered before they are used by a link. Repeating a save
+-- with the same id/payload is safe; reusing an id for different data is rejected.
+create or replace function public.create_location(
+  p_location_id uuid, p_name text, p_location_type text, p_address text
+) returns jsonb language plpgsql security definer set search_path = public, pg_temp as $$
+declare
+  v_company uuid := public.my_company_id();
+  v_location public.locations%rowtype;
+begin
+  if auth.uid() is null or v_company is null then
+    raise exception 'Sign in with an active company account.' using errcode = '42501';
+  end if;
+  insert into public.locations (location_id, company_id, name, location_type, address)
+  values (p_location_id, v_company, btrim(p_name), p_location_type, p_address)
+  on conflict (location_id) do nothing;
+  select * into strict v_location from public.locations where location_id = p_location_id;
+  if v_location.company_id <> v_company then
+    raise exception 'This location is not available to your company.' using errcode = '42501';
+  end if;
+  if v_location.name is distinct from btrim(p_name)
+     or v_location.location_type is distinct from p_location_type
+     or v_location.address is distinct from p_address then
+    raise exception 'This location id was already used for different data.' using errcode = '23505';
+  end if;
+  return to_jsonb(v_location) - 'company_id';
+end;
+$$;
+
+-- One event plus all its children, committed together. The actor and sync time
+-- come from the server. JSON carries UUIDs so the API accepts a normal JS array.
+create or replace function public.create_link(
+  p_link_id uuid, p_parent_item_id uuid, p_child_item_ids jsonb,
+  p_location_id uuid, p_details jsonb, p_linked_at timestamptz
+) returns jsonb language plpgsql security definer set search_path = public, pg_temp as $$
+declare
+  v_company uuid := public.my_company_id();
+  v_children uuid[];
+  v_existing public.links%rowtype;
+  v_saved_children uuid[];
+  v_child_type uuid;
+begin
+  if auth.uid() is null or v_company is null then
+    raise exception 'Sign in with an active company account.' using errcode = '42501';
+  end if;
+  if jsonb_typeof(p_child_item_ids) is distinct from 'array' then
+    raise exception 'Child item ids must be an array.' using errcode = '22023';
+  end if;
+  select array_agg(value::uuid order by value::uuid) into v_children
+  from jsonb_array_elements_text(p_child_item_ids);
+  if coalesce(cardinality(v_children), 0) = 0 or array_position(v_children, null) is not null then
+    raise exception 'Select at least one child item.' using errcode = '22023';
+  end if;
+  if cardinality(v_children) <> (select count(distinct id) from unnest(v_children) as c(id)) then
+    raise exception 'A child item can appear only once in a link.' using errcode = '22023';
+  end if;
+  if p_parent_item_id = any(v_children) then
+    raise exception 'An item cannot be linked to itself.' using errcode = '22023';
+  end if;
+
+  -- Serialize graph changes within a company so simultaneous submissions cannot
+  -- each pass the cycle check before either one has saved its edges.
+  perform 1 from public.companies where id = v_company for update;
+  select * into v_existing from public.links where link_id = p_link_id;
+  if found then
+    if v_existing.linked_by <> auth.uid() or not exists (
+      select 1 from public.items where id = v_existing.parent_item_id and company_id = v_company
+    ) then
+      raise exception 'This link is not available to your account.' using errcode = '42501';
+    end if;
+    select array_agg(child_item_id order by child_item_id) into v_saved_children
+    from public.link_items where link_id = p_link_id;
+    if v_existing.parent_item_id is distinct from p_parent_item_id
+       or v_existing.location_id is distinct from p_location_id
+       or v_existing.details is distinct from p_details
+       or v_existing.linked_at is distinct from p_linked_at
+       or v_saved_children is distinct from v_children then
+      raise exception 'This link id was already used for different data.' using errcode = '23505';
+    end if;
+    return public.get_link(p_link_id);
+  end if;
+
+  -- Hold referenced items while checking their company and configured hierarchy.
+  perform 1 from public.items where company_id = v_company and (id = p_parent_item_id or id = any(v_children))
+  order by id for share;
+  select t.child_type_id into v_child_type
+  from public.items i join public.item_types t on t.id = i.item_type_id
+  where i.id = p_parent_item_id and i.company_id = v_company and t.company_id = v_company;
+  if not found then
+    raise exception 'The parent item is not available to your company.' using errcode = '42501';
+  end if;
+  if v_child_type is null then
+    raise exception 'The parent item type does not accept child items.' using errcode = '22023';
+  end if;
+  if (select count(*) from public.items where id = any(v_children) and company_id = v_company)
+     <> cardinality(v_children) then
+    raise exception 'All child items must belong to your company.' using errcode = '42501';
+  end if;
+  if exists (select 1 from public.items where id = any(v_children) and item_type_id <> v_child_type) then
+    raise exception 'A child item has the wrong type for this parent.' using errcode = '22023';
+  end if;
+  if p_location_id is not null and not exists (
+    select 1 from public.locations where location_id = p_location_id and company_id = v_company
+  ) then
+    raise exception 'The location is not available to your company.' using errcode = '42501';
+  end if;
+  if exists (
+    with recursive descendants(item_id) as (
+      select unnest(v_children)
+      union
+      select li.child_item_id from descendants d
+      join public.links l on l.parent_item_id = d.item_id
+      join public.link_items li on li.link_id = l.link_id
+    ) select 1 from descendants where item_id = p_parent_item_id
+  ) then
+    raise exception 'This link would create a cycle.' using errcode = '22023';
+  end if;
+
+  insert into public.links (link_id, parent_item_id, linked_by, location_id, child_count, details, linked_at)
+  values (p_link_id, p_parent_item_id, auth.uid(), p_location_id, cardinality(v_children), p_details, p_linked_at);
+  insert into public.link_items (link_id, child_item_id)
+  select p_link_id, id from unnest(v_children) as c(id);
+  return public.get_link(p_link_id);
+end;
+$$;
+
+-- Do not expose these functions to anonymous visitors; private linking details
+-- are not part of the existing public trace_item() response.
+revoke all on function public.get_link(uuid) from public, anon;
+revoke all on function public.get_item_links(uuid) from public, anon;
+revoke all on function public.create_location(uuid, text, text, text) from public, anon;
+revoke all on function public.create_link(uuid, uuid, jsonb, uuid, jsonb, timestamptz) from public, anon;
+grant execute on function public.get_link(uuid), public.get_item_links(uuid) to authenticated;
+grant execute on function public.create_location(uuid, text, text, text) to authenticated;
+grant execute on function public.create_link(uuid, uuid, jsonb, uuid, jsonb, timestamptz) to authenticated;
+
+commit;
+
+-- ============================================================================
+-- Account invites (Sprint 2, #5). Safe to run again on an existing project.
+-- ============================================================================
+
+-- The email an employee was invited with, stored lowercase. Only the invite route
+-- (service key), the backfill below and seed.sql write it; only admins can read
+-- it, through team_members() below.
+alter table profiles add column if not exists email text;
+
+-- Fill it in for accounts made before this section (e.g. the seeded admin and
+-- employee), so they show on the team list and can be invited back if removed.
+update profiles p set email = lower(u.email)
+from auth.users u
+where u.id = p.id and p.email is null and u.email is not null;
+
+-- Set when an admin removes someone from the team. Their profile stays so their
+-- past scans still show who made them, but they lose all access: the two helpers
+-- every policy uses treat a removed person as having no company and no role.
+-- (The remove route also blocks them from signing in.)
+alter table profiles add column if not exists removed_at timestamptz;
+
+create or replace function public.my_company_id()
+returns uuid language sql stable security definer set search_path = public as $$
+  select company_id from profiles where id = auth.uid() and removed_at is null
+$$;
+
+create or replace function public.is_admin()
+returns boolean language sql stable security definer set search_path = public as $$
+  select exists (select 1 from profiles where id = auth.uid() and role = 'admin' and removed_at is null)
+$$;
+
+-- Column permissions: everyone keeps reading names and roles (scans and the
+-- recent-scans page need them), but nobody reads or edits email directly.
+revoke select, update on profiles from anon, authenticated;
+grant select (id, company_id, full_name, role, created_at) on profiles to authenticated;
+grant update (full_name, role) on profiles to authenticated;
+
+-- The admin's team, with each person's email and whether they've accepted their
+-- invite yet (signed in at least once). Admins only.
+create or replace function public.team_members()
+returns table (id uuid, full_name text, email text, role text, created_at timestamptz, pending boolean)
+language plpgsql stable security definer set search_path = public as $$
+begin
+  if not is_admin() then
+    raise exception 'Only admins can see the team.' using errcode = '42501';
+  end if;
+  return query
+    select p.id, p.full_name, p.email, p.role, p.created_at, (u.last_sign_in_at is null)
+    from profiles p join auth.users u on u.id = p.id
+    where p.company_id = my_company_id() and p.removed_at is null
+    order by p.full_name;
+end;
+$$;
+
+revoke all on function public.team_members() from public;
+grant execute on function public.team_members() to authenticated;
