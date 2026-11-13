@@ -1,6 +1,7 @@
 import { Card, Muted } from "@/components/ui";
 import type { Trace } from "@/lib/trace";
 import TraceMap from "@/components/TraceMap";
+import ReportProblem from "@/components/ReportProblem";
 import type { TraceMapStop } from "@/lib/traceMap";
 
 // Consumer Web Application: what someone sees after scanning a product's QR code.
@@ -100,6 +101,8 @@ export default function TraceView({
           {trace.scans.length === 0 && <Muted className="pt-2">No scans recorded yet.</Muted>}
         </Card>
       </section>
+
+      <ReportProblem itemId={trace.id} company={trace.company} />
 
       <footer className="px-6 py-8 text-center">
         <Muted>Traced with Langers</Muted>

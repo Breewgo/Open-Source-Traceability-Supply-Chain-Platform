@@ -3,14 +3,17 @@
 import { useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import RequireRole from "@/components/RequireRole";
+import { supabase } from "@/lib/supabase";
 import { signOut, type Profile } from "@/lib/session";
 import { scanQueueFor } from "@/lib/scanQueue";
 import { useOnline, useScanSync } from "@/lib/useScanSync";
+import HelpView from "./HelpView";
 import HistoryView from "./HistoryView";
 import QRView from "./QRView";
 import SettingsView from "./SettingsView";
 
 type Tab = "history" | "qr" | "settings";
+type Screen = Tab | "help"; // Help opens from the header, not the tab bar
 
 const tabs: { id: Tab; label: string}[] = [
     { id: "history", label: "History" },
@@ -71,7 +74,8 @@ function initialsOf(name: string | null) {
 
 function EmployeeApp({ userId, profile }: { userId: string; profile: Profile }) {
     const router = useRouter();
-    const [tab, setTab] = useState<Tab>("qr");
+    const [tab, setTab] = useState<Screen>("qr");
+    const [beforeHelp, setBeforeHelp] = useState<Tab>("qr");
     // One sync loop for the whole app; every tab reads the same queue state.
     const queue = useMemo(() => scanQueueFor(userId), [userId]);
     const sync = useScanSync({ queue });
@@ -91,6 +95,26 @@ function EmployeeApp({ userId, profile }: { userId: string; profile: Profile }) 
                 </span>
 
                 <div className="flex items-center gap-2">
+                    <button
+                        type="button"
+                        onClick={() => {
+                            if (tab !== "help") setBeforeHelp(tab);
+                            setTab("help");
+                        }}
+                        aria-label="Help"
+                        aria-pressed={tab === "help"}
+                        className={`
+                            flex size-9 items-center justify-center
+                            rounded-full border-2 border-primary
+                            text-base font-bold
+                            focus-visible:outline-2
+                            focus-visible:outline-offset-2
+                            focus-visible:outline-primary
+                            ${tab === "help" ? "bg-emerald-50 text-primary ring-2 ring-emerald-600/30" : "text-primary"}
+                        `}
+                    >
+                        ?
+                    </button>
                     {profile.role === "admin" && (
                         <button
                             type="button"
@@ -120,6 +144,16 @@ function EmployeeApp({ userId, profile }: { userId: string; profile: Profile }) 
 
             <main className="min-h-0 flex-1 overflow-y-auto p-5">
                 {tab === "history" && <HistoryView pending={sync.pending} online={online} />}
+                {tab === "help" && (supabase ? (
+                    <HelpView client={supabase} userId={userId} online={online} onBack={() => setTab(beforeHelp)} />
+                ) : (
+                    <section className="flex flex-col gap-3">
+                        <button type="button" onClick={() => setTab(beforeHelp)} className="self-start text-sm font-semibold text-primary">
+                            <span aria-hidden="true">←</span> Back
+                        </button>
+                        <p className="text-gray-700">Help isn&apos;t available right now. Ask your admin in person.</p>
+                    </section>
+                ))}
                 {tab === "qr" && (
                     <QRView
                         userId={userId}

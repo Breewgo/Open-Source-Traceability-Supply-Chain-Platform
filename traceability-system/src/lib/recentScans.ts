@@ -25,12 +25,11 @@ type Row = {
   item: { item_type: { name: string } | null } | null;
 };
 
-export async function fetchRecentScans(client: SupabaseClient, limit = 50): Promise<RecentScan[]> {
-  const { data, error } = await client
-    .from("scans")
-    .select(RECENT_SCANS_SELECT)
-    .order("received_at", { ascending: false })
-    .limit(limit);
+// scannedBy narrows it to one person's scans (the field app's help form uses it).
+export async function fetchRecentScans(client: SupabaseClient, limit = 50, scannedBy?: string): Promise<RecentScan[]> {
+  let query = client.from("scans").select(RECENT_SCANS_SELECT);
+  if (scannedBy) query = query.eq("scanned_by", scannedBy);
+  const { data, error } = await query.order("received_at", { ascending: false }).limit(limit);
   if (error) throw new Error(error.message);
   return (data as unknown as Row[]).map((s) => ({
     id: s.id,
