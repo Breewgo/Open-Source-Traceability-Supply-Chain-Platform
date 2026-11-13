@@ -324,10 +324,7 @@ $$;
 revoke all on function public.save_item_type(uuid, uuid, text, uuid, jsonb) from public;
 grant execute on function public.save_item_type(uuid, uuid, text, uuid, jsonb) to authenticated;
 
-<<<<<<< HEAD
 
-=======
->>>>>>> origin/traceability-and-linking-items
 
 
 -- Trips table is for the trace map, not the core traceability app. It is a simple
