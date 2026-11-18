@@ -37,7 +37,6 @@ const config = {
       "./src/components/TraceMapCanvas.tsx",
       "./src/lib/traceMap.ts",
       "./src/lib/items.ts",
-      "./src/lib/links.ts",
       "./src/lib/qrImage.ts",
       "./src/components/RegisterItem.tsx",
       "./src/components/ItemFields.tsx",

@@ -135,15 +135,6 @@ The id is a UUID made on the phone, so a retry after a lost reply can't create a
 `src/lib/useScanSync.ts` syncs when the app opens, when the phone comes back online, every 30 s, and
 right after **Proceed**.
 
-## Item linking backend
-
-The backend supports linking parent and child items, saving locations, and reading
-item link history through `src/lib/links.ts`. UI and scanner integration will follow.
-
-For an existing database, run the complete **Item linking (System Design 3.1A)**
-section in `supabase/schema.sql` once, including `begin` and `commit`. Fresh database
-setups already include it.
-
 ## Progressive Web App (PWA)
 
 The application uses Serwist (@serwist/turbopack) to provide PWA functionality.
