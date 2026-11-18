@@ -3,7 +3,7 @@ import { notFound } from "next/navigation";
 import TraceView from "@/components/TraceView";
 import { Muted } from "@/components/ui";
 import { loadTrace } from "@/lib/trace";
-import { getTraceMapStops } from "@/lib/traceMap";
+import { getTraceMapStops, type TraceMapStop } from "@/lib/traceMap";
 
 // Consumer Web Application: public, no login. The QR code on a bin opens this page.
 export default function TracePage({ params }: PageProps<"/trace/[itemId]">) {
@@ -20,8 +20,15 @@ async function ItemTrace({ params }: { params: PageProps<"/trace/[itemId]">["par
   const result = await loadTrace(itemId);
   if ("notFound" in result) notFound();
   if ("error" in result) return <Message text={result.error} />;
-  const mapStops = await getTraceMapStops(itemId);
-  return <TraceView trace={result.trace} mapStops={mapStops} />;
+  let mapStops: TraceMapStop[] = [];
+  let mapError: string | undefined;
+  try {
+    mapStops = await getTraceMapStops(itemId);
+  } catch (error) {
+    console.error("Unable to load public trace stops.", error);
+    mapError = "We couldn't load this item's recorded locations. Please try again.";
+  }
+  return <TraceView trace={result.trace} mapStops={mapStops} mapError={mapError} />;
 }
 
 function Message({ text }: { text: string }) {

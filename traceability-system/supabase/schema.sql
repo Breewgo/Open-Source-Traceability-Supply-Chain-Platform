@@ -196,9 +196,14 @@ create table scans (
   received_at timestamptz not null default now()   -- server clock: when it synced
 );
 
+-- Backfill the trip-stop link for databases that created scans before trips.
+alter table scans
+  add column if not exists trip_stop_id uuid references trip_stops(id) on delete set null;
+create index if not exists scans_trip_stop_id_idx on scans (trip_stop_id);
+notify pgrst, 'reload schema';
+
 create index on scans (company_id, received_at desc);
 create index on scans (item_id, scanned_at desc);
-create index on scans (trip_stop_id);
 
 alter table scans enable row level security;
 
@@ -256,11 +261,15 @@ $$;
 revoke all on function public.trace_item(uuid) from public;
 grant execute on function public.trace_item(uuid) to anon, authenticated;
 
-create or replace function public.trace_stops(p_item_id uuid)
-returns table (id uuid, label text, latitude double precision,
+-- Server-side trace-map lookup; keep truck addresses out of anonymous RPC results.
+drop function if exists public.trace_stops(uuid);
+create function public.trace_stops(p_item_id uuid)
+returns table (trip_id uuid, trip_started_at timestamptz, truck_item_id uuid,
+               id uuid, label text, latitude double precision,
                longitude double precision, recorded_at timestamptz)
 language sql stable security definer set search_path = public as $$
-  select s.id, s.label, s.latitude, s.longitude, s.recorded_at
+  select t.id, t.started_at, t.truck_item_id,
+         s.id, s.label, s.latitude, s.longitude, s.recorded_at
   from trip_stops s
   join trips t on t.id = s.trip_id
   where s.trip_id in (
@@ -268,11 +277,11 @@ language sql stable security definer set search_path = public as $$
     from scans sc join trip_stops st on st.id = sc.trip_stop_id
     where sc.item_id = p_item_id
   )
-  order by t.started_at, s.stop_order
+  order by t.started_at, t.id, s.stop_order
 $$;
 
-revoke all on function public.trace_stops(uuid) from public;
-grant execute on function public.trace_stops(uuid) to anon, authenticated;
+revoke all on function public.trace_stops(uuid) from public, anon, authenticated;
+grant execute on function public.trace_stops(uuid) to service_role;
 -- ============================================================================
 -- Form builder (Sprint 2). Safe to run again on an existing project.
 -- ============================================================================
@@ -324,35 +333,6 @@ $$;
 revoke all on function public.save_item_type(uuid, uuid, text, uuid, jsonb) from public;
 grant execute on function public.save_item_type(uuid, uuid, text, uuid, jsonb) to authenticated;
 
-
-
-
--- Trips table is for the trace map, not the core traceability app. It is a simple
--- table of stops (lat/lon) for each item, so the map can show where it has been. The app generates the ids, so re-sending the same queued stop can't add a second row.
-create table trips (
-  id          uuid primary key,
-  company_id  uuid not null references companies(id) on delete cascade,
-  truck_item_id uuid not null references items(id),
-  created_by  uuid not null references profiles(id),
-  started_at  timestamptz not null,                -- device clock: when the trip started
-  ended_at    timestamptz,                        -- device clock: when the trip ended
-);
-
-create table trip_stops (
-  id          uuid primary key,
-  trip_id     uuid not null references trips(id) on delete cascade,
-  stop_order   int not null check (stop_order > 0),
-  label       text not null,
-  latitude    double precision not null (latitude between -90 and 90),
-  longitude   double precision not null (longitude between -180 and 180),
-  recorded_at  timestamptz not null,
-  unique (trip_id, stop_order)
-);
-
-alter table scans
-  add column trip_id uuid references trip_stops(id) on delete set null;
-
-create index if not exists scans_trip_stop_id_idx on scans (trip_stop_id);
 -- ============================================================================
 -- Item linking (System Design 3.1A). Run this entire section ONCE on existing DBs.
 -- ERD Link / LinkItem / Location use the project's lowercase plural table names.

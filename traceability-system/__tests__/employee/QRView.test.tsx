@@ -19,6 +19,7 @@ jest.mock("next/dynamic", () => () =>
 
 const BIN_A = "00000000-0000-0000-0000-0000000b1001";
 const BIN_B = "11111111-2222-4333-8444-5555550b2002";
+const TRUCK = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee";
 
 function showToCamera(code: string) {
   (window as unknown as { __nextCode: string }).__nextCode = code;
@@ -105,6 +106,30 @@ it("records when each bin was scanned, not when Proceed was pressed", async () =
   } finally {
     jest.useRealTimers();
   }
+});
+
+it("links a bin scan to the active truck stop", async () => {
+  Object.defineProperty(navigator, "geolocation", {
+    configurable: true,
+    value: {
+      getCurrentPosition: (resolve: (position: GeolocationPosition) => void) =>
+        resolve({
+          coords: { latitude: 38.5, longitude: -121.5 },
+        } as GeolocationPosition),
+    },
+  });
+  const { queue } = renderView();
+
+  fireEvent.click(screen.getByRole("button", { name: "Start a trip" }));
+  await act(async () => showToCamera(TRUCK));
+  await act(async () => fireEvent.click(screen.getByRole("button", { name: "Record stop here" })));
+  await act(async () => showToCamera(BIN_A));
+  await act(async () => fireEvent.click(screen.getByRole("button", { name: "Proceed" })));
+
+  const [stop] = await queue.listStops();
+  const [scan] = await queue.list();
+  expect(stop).toBeDefined();
+  expect(scan.trip_stop_id).toBe(stop.id);
 });
 
 it("retrying Proceed after a partial save doesn't duplicate the bins already saved", async () => {

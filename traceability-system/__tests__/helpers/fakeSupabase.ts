@@ -1,18 +1,28 @@
-// Stands in for the Supabase client in sync tests. It keeps rows like the real
-// scans table: upsert with ignoreDuplicates is INSERT ... ON CONFLICT (id) DO NOTHING.
+// Stands in for the Supabase client in sync tests. Upserts with ignoreDuplicates
+// behave like INSERT ... ON CONFLICT (id) DO NOTHING.
 // respond(row, callNumber) can return an error or throw to simulate failures.
-import type { ScanRow, ScansClient } from "@/lib/syncScans";
+import type { ScansClient } from "@/lib/syncScans";
 
 type Err = { code?: string; message: string };
 type Outcome = null | Err | { storeThenError: Err };
+type FakeRow = { id: string };
 
-export function fakeSupabase({ respond = (() => null) as (row: ScanRow, call: number) => Outcome | Promise<Outcome> } = {}) {
-  const rows = new Map<string, ScanRow>();
-  const calls: { table: string; row: ScanRow; options: { onConflict: string; ignoreDuplicates: boolean } }[] = [];
+function isFakeRow(row: object): row is FakeRow {
+  return "id" in row && typeof row.id === "string";
+}
+
+export function fakeSupabase({
+  respond = () => null,
+}: {
+  respond?: (row: FakeRow, call: number) => Outcome | Promise<Outcome>;
+} = {}) {
+  const rows = new Map<string, FakeRow>();
+  const calls: { table: string; row: FakeRow; options: { onConflict: string; ignoreDuplicates: boolean } }[] = [];
   const client: ScansClient = {
     from(table) {
       return {
         async upsert(row, options) {
+          if (!isFakeRow(row)) throw new Error("Expected an upsert row with an id.");
           calls.push({ table, row, options });
           const outcome = await respond(row, calls.length);
           if (outcome && "storeThenError" in outcome) {

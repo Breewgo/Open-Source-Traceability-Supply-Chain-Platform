@@ -39,10 +39,7 @@ export default function TraceMap({
         {error ? (
           <p role="alert">{error}</p>
         ) : validStops.length === 0 ? (
-          <p>
-            Location data is not connected yet. Recorded locations will appear here when the
-            trace-map Supabase query is ready.
-          </p>
+          <p>No truck stops are linked to this item yet.</p>
         ) : validStops.length === 1 ? (
           <p>A driving route will appear when at least two locations are recorded.</p>
         ) : (

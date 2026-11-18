@@ -1,6 +1,5 @@
 import "server-only";
-import { createClient } from '@supabase/supabase-js';
-
+import { createAdminClient } from "./supabaseAdmin";
 
 export type TraceMapStop = {
   id: string;
@@ -10,17 +9,10 @@ export type TraceMapStop = {
   recordedAt?: string;
 };
 
-const TRUCK_TRACE_SUPABASE_URL = process.env.TRUCK_TRACE_SUPABASE_URL ?? process.env.NEXT_PUBLIC_SUPABASE_URL;
-const TRUCK_TRACE_SUPABASE_ANON_KEY = process.env.TRUCK_TRACE_SUPABASE_ANON_KEY ?? process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
-
-function createTraceClient(){
-  if (!TRUCK_TRACE_SUPABASE_URL || !TRUCK_TRACE_SUPABASE_ANON_KEY) {
-    throw new Error("Missing Supabase URL or anon key for truck trace");
-  }
-  return createClient(TRUCK_TRACE_SUPABASE_URL, TRUCK_TRACE_SUPABASE_ANON_KEY);
-}
-
 type StopRow = {
+  trip_id: string;
+  trip_started_at: string;
+  truck_item_id: string;
   id: string;
   label: string;
   latitude: number;
@@ -28,102 +20,141 @@ type StopRow = {
   recorded_at: string;
 };
 
-//geocoding aka getting longitude and latitude from an address
+type AddressData = {
+  street?: string | null;
+  city?: string | null;
+  state?: string | null;
+  postal?: string | null;
+  country?: string | null;
+};
+type TruckRow = {
+  id: string;
+  data: (AddressData & { label?: string | null }) | null;
+};
+type StopCoords = Pick<TraceMapStop, "latitude" | "longitude">;
+
 const NOMINATIM_URL = "https://nominatim.openstreetmap.org/search";
 const NOMINATIM_USER_AGENT = "Traceability System (https://github.com/cse120-ucm/F26-CSE-407)";
-const MIN_REQUEST_INTERVAL = 1500; // nominatim's usage policy requests that queries happen no more than once per second. I added an additional .5 as a buffer, could realistically go down to .1 but for testing sake is .5.
-
-const cache: Map<string, Promise<StopCoords | null>> = new Map();
-
-let queue: Promise<void> = Promise.resolve();
+const MIN_REQUEST_INTERVAL = 1500;
+const geocodeCache = new Map<string, Promise<StopCoords | null>>();
+let geocodeQueue: Promise<void> = Promise.resolve();
+let lastGeocodeStartedAt = 0;
 
 function rateLimited<T>(fn: () => Promise<T>): Promise<T> {
-  const result = queue.then(() => fn());
-  queue = result.then(() => new Promise((resolve) => setTimeout(resolve, MIN_REQUEST_INTERVAL)));
+  const result = geocodeQueue.then(async () => {
+    const wait = MIN_REQUEST_INTERVAL - (Date.now() - lastGeocodeStartedAt);
+    if (wait > 0) await new Promise<void>((resolve) => setTimeout(resolve, wait));
+    lastGeocodeStartedAt = Date.now();
+    return fn();
+  });
+  geocodeQueue = result.then(() => undefined, () => undefined);
   return result;
 }
 
-function cacheKey(a: AddressData) {
-  return [a.street, a.city, a.state, a.postal, a.country].map((v) => v?.toLowerCase() ?? "").join("|");
+function addressKey(address: AddressData): string {
+  return [address.street, address.city, address.state, address.postal, address.country]
+    .map((part) => part?.toLowerCase() ?? "")
+    .join("|");
 }
 
-async function geocodeCoords(a: AddressData): Promise<StopCoords | null> { // null causes it to bug out here???
-  const url = new URL(NOMINATIM_URL);
+async function geocodeAddress(address: AddressData): Promise<StopCoords | null> {
+  const key = addressKey(address);
+  const cached = geocodeCache.get(key);
+  if (cached) return cached;
 
-  //This inserts the address into the nominatim website
-  if(a.street) url.searchParams.set("street", a.street);
-  if(a.city) url.searchParams.set("city", a.city);
-  if(a.state) url.searchParams.set("state", a.state);
-  if(a.postal) url.searchParams.set("postalcode", a.postal);
-  if(a.country) url.searchParams.set("country", a.country);
-  
-  url.searchParams.set("format", "json");
-  url.searchParams.set("limit", "1");
+  if (![address.street, address.city, address.state, address.postal, address.country].some(Boolean)) {
+    return null;
+  }
 
-  const respo = await fetch(url, {
-    headers: { "User-Agent": NOMINATIM_USER_AGENT },
-    next: { revalidate: 60 * 60 * 24 * 7 }, //seconds, minutes, hours, days -> revalidates every week
+  const request = rateLimited(async () => {
+    const url = new URL(NOMINATIM_URL);
+    if (address.street) url.searchParams.set("street", address.street);
+    if (address.city) url.searchParams.set("city", address.city);
+    if (address.state) url.searchParams.set("state", address.state);
+    if (address.postal) url.searchParams.set("postalcode", address.postal);
+    if (address.country) url.searchParams.set("country", address.country);
+    url.searchParams.set("format", "json");
+    url.searchParams.set("limit", "1");
+
+    const response = await fetch(url, {
+      headers: { "User-Agent": NOMINATIM_USER_AGENT },
+      next: { revalidate: 60 * 60 * 24 * 7 },
+    });
+    if (!response.ok) throw new Error(`Nominatim returned HTTP ${response.status}.`);
+
+    const results: Array<{ lat: string; lon: string }> = await response.json();
+    const first = results[0];
+    if (!first) return null;
+
+    const latitude = Number(first.lat);
+    const longitude = Number(first.lon);
+    if (
+      !Number.isFinite(latitude) ||
+      !Number.isFinite(longitude) ||
+      latitude < -90 ||
+      latitude > 90 ||
+      longitude < -180 ||
+      longitude > 180
+    ) {
+      return null;
+    }
+    return { latitude, longitude };
+  }).catch((error: unknown) => {
+    geocodeCache.delete(key);
+    console.error("Geocoding truck address failed.", error);
+    return null;
   });
 
-  if (!respo.ok) { throw new Error(`Nominatim returned HTTP ${respo.status}.`); }
-  
-
-  const results: Array<{ lat: string; lon: string }> = await respo.json(); 
-    if (results.length === 0) {return null;}
-
-    const latitude = parseFloat(results[0].lat);
-    const longitude = parseFloat(results[0].lon);
-    
-    if (isNaN(latitude) || isNaN(longitude)) return null;
-    
-    return { latitude, longitude };
-}
-
-
-export function geocodeAddress(a: AddressData): Promise<StopCoords | null> {
-  const key = cacheKey(a);
-
-  let hit = cache.get(key);
-  if(!hit){
-    hit = rateLimited(() => geocodeCoords(a)).catch(err => {
-      cache.delete(key);
-      console.error("Geocoding failed for address:", a, err);
-      return null;
-    });
-    cache.set(key, hit);
-  }
-  return hit;
+  geocodeCache.set(key, request);
+  return request;
 }
 
 export async function getTraceMapStops(itemID: string): Promise<TraceMapStop[]> {
-  const client = createTraceClient();
+  const client = createAdminClient();
+  if (!client) throw new Error("Truck route lookup requires SUPABASE_SERVICE_ROLE_KEY.");
 
-  const { data: truck, error} = await client
+  const { data, error } = await client.rpc("trace_stops", { p_item_id: itemID });
+  if (error) throw new Error(error.message);
+
+  const rows = (data ?? []) as StopRow[];
+  const truckIds = [...new Set(rows.map((stop) => stop.truck_item_id))];
+  if (truckIds.length === 0) return [];
+
+  const { data: truckData, error: truckError } = await client
     .from("items")
-    .select("id, data, item_types!inner(name)")
-    .eq("id", itemID)
-    .eq("item_types.name", "Truck")
-    .maybeSingle();
+    .select("id, data")
+    .in("id", truckIds);
+  if (truckError) throw new Error(truckError.message);
 
-  if (error || !truck) {return [];}
-
-  const d = (truck.data ?? {}) as Record<string, string | undefined>;
-
-  const coordinates = await geocodeAddress({
-    street: d.street,
-    city: d.city,
-    state: d.state,
-    postal: d.postal,
-    country: d.country,
-  });
-
-  if (!coordinates) {return [];}
-
-  return [{
-    id: truck.id,
-    label: truck.data?.label ?? "Location",
-    latitude: coordinates.latitude,
-    longitude: coordinates.longitude,
-  }];
-
+  const trucks = new Map(
+    ((truckData ?? []) as TruckRow[]).map((truck) => [truck.id, truck.data])
+  );
+  const stops: TraceMapStop[] = [];
+  let currentTripId: string | null = null;
+  for (const stop of rows) {
+    if (stop.trip_id !== currentTripId) {
+      const truckData = trucks.get(stop.truck_item_id);
+      if (truckData) {
+        const coordinates = await geocodeAddress(truckData);
+        if (coordinates) {
+          stops.push({
+            id: `truck-${stop.trip_id}`,
+            label: truckData.label || "Truck",
+            latitude: coordinates.latitude,
+            longitude: coordinates.longitude,
+            recordedAt: stop.trip_started_at,
+          });
+        }
+      }
+      currentTripId = stop.trip_id;
+    }
+    stops.push({
+      id: stop.id,
+      label: stop.label,
+      latitude: stop.latitude,
+      longitude: stop.longitude,
+      recordedAt: stop.recorded_at,
+    });
+  }
+  return stops;
 }

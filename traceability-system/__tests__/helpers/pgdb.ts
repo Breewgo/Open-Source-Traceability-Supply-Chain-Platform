@@ -19,6 +19,7 @@ export const TEST_BIN_ID = "00000000-0000-0000-0000-0000000b1001";
 const SUPABASE_SHIM = `
   create role anon nologin;
   create role authenticated nologin;
+  create role service_role nologin;
   create schema auth;
   create table auth.users (id uuid primary key, email text unique, email_confirmed_at timestamptz, last_sign_in_at timestamptz);
   create function auth.uid() returns uuid language sql stable as $$

@@ -35,9 +35,11 @@ export function journeyOf(trace: Trace): Stop[] {
 export default function TraceView({
   trace,
   mapStops = [],
+  mapError,
 }: {
   trace: Trace;
   mapStops?: TraceMapStop[];
+  mapError?: string;
 }) {
   
   const stops = journeyOf(trace);
@@ -72,7 +74,7 @@ export default function TraceView({
       <section className="px-6 pt-6">
         <h2 className="text-2xl font-bold">Traceability map</h2>
         <Muted className="mb-4">Follow this item’s recorded locations along its journey.</Muted>
-        <TraceMap stops={mapStops} />
+        <TraceMap stops={mapStops} error={mapError} />
       </section>
 
       <section className="px-6 py-6">

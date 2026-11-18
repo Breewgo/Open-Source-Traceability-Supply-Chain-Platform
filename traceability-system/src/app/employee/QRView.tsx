@@ -3,7 +3,7 @@ import Link from "next/link";
 import { useCallback, useRef, useState } from "react";
 import Button from '../../components/ButtonMobile';
 import { parseItemId } from "@/lib/qr";
-import { newScan, newTrip, newStop, scanQueue, type QueuedScan, type QueuedTrip, type QueuedTripStop, type ScanQueue } from "@/lib/scanQueue";
+import { newScan, newTrip, newTripStop, scanQueue, type QueuedScan, type QueuedTrip, type QueuedTripStop, type ScanQueue } from "@/lib/scanQueue";
 
 const ExpoQRScanner = dynamic(
     () => import("../../components/ExpoQRScanner"),
@@ -117,7 +117,7 @@ export default function QRViewPage({ userId, companyId, pendingCount, online, on
             pickingTruckRef.current = false;
             setPickingTruck(false);
             setScanError("");
-            startTrip(itemId);
+            startTrip(binId);
             return true;
         }
 
@@ -135,10 +135,10 @@ export default function QRViewPage({ userId, companyId, pendingCount, online, on
         setScannedBins((current) =>
             current.some((scan) => scan.item_id === binId)
                 ? current
-                : [...current, newScan({ itemId: binId, userId, companyId })],
+                : [...current, newScan({ itemId: binId, userId, companyId, tripStopId: stop?.id })],
         );
         return true;
-    }, [userId, companyId]);
+    }, [userId, companyId, startTrip]);
 
     function handleManualAdd() {
         if (addBin(manualCode)) setManualCode("");

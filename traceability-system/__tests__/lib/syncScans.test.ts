@@ -4,7 +4,7 @@
 import "../helpers/jsdomGlobals";
 import "fake-indexeddb/auto";
 import { clearTraces } from "../../lib/database.js";
-import { newScan, scanQueue as queue, type QueuedScan } from "@/lib/scanQueue";
+import { newScan, newTrip, newTripStop, scanQueue as queue, type QueuedScan } from "@/lib/scanQueue";
 import { syncScans, syncScansOnce, toRow } from "@/lib/syncScans";
 import { fakeSupabase } from "../helpers/fakeSupabase";
 
@@ -26,14 +26,44 @@ beforeEach(() => clearTraces());
 
 describe("toRow", () => {
   it("sends only the scans table's columns", () => {
-    const scan = newScan({ itemId: "i", userId: "u", companyId: "c" });
-    expect(Object.keys(toRow({ ...scan, attempts: 3, last_error: "x" })).sort()).toEqual(
-      ["company_id", "id", "item_id", "scanned_at", "scanned_by"]
+    const scan = newScan({ itemId: "i", userId: "u", companyId: "c", tripStopId: "stop-1" });
+    const row = toRow({ ...scan, attempts: 3, last_error: "x" });
+    expect(Object.keys(row).sort()).toEqual(
+      ["company_id", "id", "item_id", "scanned_at", "scanned_by", "trip_stop_id"]
     );
+    expect(row.trip_stop_id).toBe("stop-1");
   });
 });
 
 describe("syncScans", () => {
+  it("uploads the trip and stops before scans that reference them", async () => {
+    const trip = newTrip({ truckItemId: "truck-1", userId: "user-1", companyId: "co-1" });
+    const stop = newTripStop({
+      tripId: trip.id,
+      order: 1,
+      label: "Farm",
+      latitude: 38.5,
+      longitude: -121.5,
+      userId: "user-1",
+    });
+    const scan = newScan({
+      itemId: "bin-1",
+      userId: "user-1",
+      companyId: "co-1",
+      tripStopId: stop.id,
+    });
+    await queue.enqueueTrip(trip);
+    await queue.enqueueStop(stop);
+    await queue.enqueue(scan);
+    const client = fakeSupabase();
+
+    const result = await syncScans({ queue, client, isOnline: online });
+
+    expect(result).toEqual({ synced: 3, failed: 0, skipped: false });
+    expect(client.calls.map((call) => call.table)).toEqual(["trips", "trip_stops", "scans"]);
+    expect(client.calls[2].row).toMatchObject({ id: scan.id, trip_stop_id: stop.id });
+  });
+
   it("uploads every queued scan with its device id and empties the queue", async () => {
     const scans = await queueScans(3);
     const client = fakeSupabase();
