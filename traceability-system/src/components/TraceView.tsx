@@ -6,7 +6,7 @@ import type { TraceMapStop } from "@/lib/traceMap";
 // Consumer Web Application: what someone sees after scanning a product's QR code.
 // Everything comes from trace_item(), which only returns fields marked public.
 
-type Stop = { key: string; title: string; place: string; date: string };
+type Stop = { key: string; title: string; place: string; date: string; stepNumber?: number };
 
 // Dates in the farm's time zone so the server and the phone render the same text.
 const dayFormat = new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", timeZone: "America/Los_Angeles" });
@@ -18,17 +18,65 @@ const fullFormat = new Intl.DateTimeFormat("en-US", {
   timeZone: "America/Los_Angeles",
 });
 
-export function journeyOf(trace: Trace): Stop[] {
+function isLocationDetail(detail: Trace["details"][number]): boolean {
+  return /\blocation\b/i.test(detail.label);
+}
+
+function detailValue(value: unknown): string {
+  return typeof value === "string" || typeof value === "number" ? String(value) : "";
+}
+
+function isValidLocation(stop: TraceMapStop): boolean {
+  return (
+    Number.isFinite(stop.latitude) &&
+    Number.isFinite(stop.longitude) &&
+    stop.latitude >= -90 &&
+    stop.latitude <= 90 &&
+    stop.longitude >= -180 &&
+    stop.longitude <= 180
+  );
+}
+
+export function journeyOf(trace: Trace, mapStops: TraceMapStop[] = []): Stop[] {
+  const validStops = mapStops.filter(isValidLocation);
+  const mapLabels = new Set(validStops.map((stop) => stop.label.trim().toLowerCase()));
+  const locations: Stop[] = validStops.map((stop, index) => {
+    const at = stop.recordedAt || trace.created_at;
+    return {
+      key: `location-${stop.id}`,
+      title: stop.label,
+      place: fullFormat.format(new Date(at)) + " PT",
+      date: dayFormat.format(new Date(at)),
+      stepNumber: index + 1,
+    };
+  });
+
+  trace.details
+    .filter(isLocationDetail)
+    .forEach((detail) => {
+      const place = detailValue(detail.value).trim();
+      if (!place || mapLabels.has(place.toLowerCase())) return;
+      const at = trace.created_at;
+      locations.push({
+        key: `detail-${detail.label}`,
+        title: detail.label,
+        place,
+        date: dayFormat.format(new Date(at)),
+        stepNumber: locations.length + 1,
+      });
+    });
+
   // trace_item() returns newest scan first; the journey reads oldest first.
-  const scans = [...trace.scans].reverse();
+  const scans = [...trace.scans].reverse().map((scan, index) => ({
+      key: scan.id,
+      title: index === 0 ? "Scanned in the field" : "Scanned again",
+      place: `${fullFormat.format(new Date(scan.scanned_at))} PT`,
+      date: dayFormat.format(new Date(scan.scanned_at)),
+    }));
   return [
     { key: "registered", title: `Registered by ${trace.company}`, place: trace.item_type, date: dayFormat.format(new Date(trace.created_at)) },
-    ...scans.map((s, i) => ({
-      key: s.id,
-      title: i === 0 ? "Scanned in the field" : "Scanned again",
-      place: `${fullFormat.format(new Date(s.scanned_at))} PT`,
-      date: dayFormat.format(new Date(s.scanned_at)),
-    })),
+    ...locations,
+    ...scans,
   ];
 }
 
@@ -42,8 +90,8 @@ export default function TraceView({
   mapError?: string;
 }) {
   
-  const stops = journeyOf(trace);
-  const facts = trace.details.slice(0, 3);
+  const stops = journeyOf(trace, mapStops);
+  const facts = trace.details.filter((detail) => !isLocationDetail(detail)).slice(0, 3);
 
   return (
     <main className="mx-auto w-full max-w-md flex-1 bg-zinc-100">
@@ -86,11 +134,13 @@ export default function TraceView({
             {stops.map((stop, i) => (
               <li key={stop.key} className="flex items-center gap-4 py-3">
                 <span
-                  aria-hidden="true"
-                  className={`h-12 w-12 flex-none rounded-full ${
+                  aria-label={stop.stepNumber ? `Location step ${stop.stepNumber}` : undefined}
+                  className={`flex h-12 w-12 flex-none items-center justify-center rounded-full font-bold text-white ${
                     i === stops.length - 1 ? "bg-green-900" : "bg-green-700"
                   }`}
-                />
+                >
+                  {stop.stepNumber}
+                </span>
                 <div className="flex-1">
                   <p className="font-semibold">{stop.title}</p>
                   <Muted>{stop.place}</Muted>

@@ -5,6 +5,11 @@ import { render, screen } from "@testing-library/react";
 import TraceView, { journeyOf } from "@/components/TraceView";
 import type { Trace } from "@/lib/trace";
 
+jest.mock("@/components/TraceMap", () => ({
+  __esModule: true,
+  default: () => null,
+}));
+
 const trace: Trace = {
   id: "00000000-0000-0000-0000-0000000b1001",
   item_type: "Bin",
@@ -30,6 +35,33 @@ it("lists the journey oldest first: registered, then each scan", () => {
   const stops = screen.getAllByRole("listitem").map((li) => li.textContent);
   expect(stops).toEqual([
     "Registered by Demo Pomegranate FarmBinOct 1",
+    "Scanned in the fieldOct 22, 1:00 PM PTOct 22",
+    "Scanned againOct 22, 2:00 PM PTOct 22",
+  ]);
+});
+
+it("shows named locations as numbered journey steps instead of header facts", () => {
+  const mapStops = [
+    { id: "farm", label: "Farm", latitude: 38.5, longitude: -121.5, recordedAt: "2026-10-10T16:00:00Z" },
+    { id: "market", label: "Market", latitude: 38.6, longitude: -121.4, recordedAt: "2026-10-20T16:00:00Z" },
+  ];
+  const traceWithLocation: Trace = {
+    ...trace,
+    details: [
+      { label: "Location Name", value: "Farm" },
+      { label: "Harvest Date", value: "2026-10-01" },
+    ],
+  };
+
+  render(<TraceView trace={traceWithLocation} mapStops={mapStops} />);
+
+  expect(screen.getByRole("banner").textContent).not.toContain("Location Name");
+  expect(screen.getByText("Farm", { exact: true })).toBeTruthy();
+  expect(screen.queryByText("Location Name")).toBeNull();
+  expect(screen.getAllByRole("listitem").map((li) => li.textContent)).toEqual([
+    "Registered by Demo Pomegranate FarmBinOct 1",
+    "1FarmOct 10, 9:00 AM PTOct 10",
+    "2MarketOct 20, 9:00 AM PTOct 20",
     "Scanned in the fieldOct 22, 1:00 PM PTOct 22",
     "Scanned againOct 22, 2:00 PM PTOct 22",
   ]);

@@ -69,6 +69,21 @@ describe("scans table", () => {
     );
     expect(rows).toHaveLength(1);
   });
+
+  it("allows trip stops to omit device GPS coordinates", async () => {
+    const { rows } = await db.query<{ column_name: string; is_nullable: string }>(
+      `select column_name, is_nullable
+       from information_schema.columns
+       where table_schema = 'public'
+         and table_name = 'trip_stops'
+         and column_name in ('latitude', 'longitude')
+       order by column_name`
+    );
+    expect(rows).toEqual([
+      { column_name: "latitude", is_nullable: "YES" },
+      { column_name: "longitude", is_nullable: "YES" },
+    ]);
+  });
 });
 
 describe("trace_item() for the public consumer page", () => {

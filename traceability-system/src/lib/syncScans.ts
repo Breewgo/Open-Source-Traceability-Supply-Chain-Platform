@@ -29,8 +29,8 @@ export function toTripRow({ id, company_id, truck_item_id, created_by, started_a
   return { id, company_id, truck_item_id, created_by, started_at };
 }
 
-export function toStopRow({ id, trip_id, stop_order, label, latitude, longitude, recorded_at, created_by, }: QueuedTripStop) {
-  return { id, trip_id, stop_order, label, latitude, longitude, recorded_at, created_by };
+export function toStopRow({ id, trip_id, stop_order, label, recorded_at, created_by, }: QueuedTripStop) {
+  return { id, trip_id, stop_order, label, recorded_at, created_by };
 }
 
 // Postgres/PostgREST errors carry a code (e.g. 42501 RLS, 23503 missing item).

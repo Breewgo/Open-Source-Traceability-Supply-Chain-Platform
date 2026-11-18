@@ -71,13 +71,15 @@ create table trip_stops (
   trip_id uuid not null references trips(id) on delete cascade,
   stop_order int not null check (stop_order > 0),
   label text not null,
-  latitude double precision not null check (latitude between -90 and 90),
-  longitude double precision not null check (longitude between -180 and 180),
+  latitude double precision check (latitude between -90 and 90),
+  longitude double precision check (longitude between -180 and 180),
   recorded_at timestamptz not null,
   created_by uuid not null references profiles(id),
   unique (trip_id, stop_order)
 );
 
+alter table trip_stops alter column latitude drop not null;
+alter table trip_stops alter column longitude drop not null;
 
 
 create index on item_types (company_id);

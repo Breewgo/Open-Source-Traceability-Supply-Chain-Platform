@@ -25,14 +25,14 @@ const stops: TraceMapStop[] = [
 it("shows the empty state when no recorded locations are available", () => {
   render(<TraceMap stops={[]} />);
 
-  expect(screen.getByText(/Location data is not connected yet/)).toBeTruthy();
+  expect(screen.getByText(/No truck addresses are linked to this item’s trips yet/)).toBeTruthy();
   expect(screen.getByTestId("map-canvas").getAttribute("data-stop-count")).toBe("0");
 });
 
 it("explains that two locations are needed for a route", () => {
   render(<TraceMap stops={[stops[0]]} />);
 
-  expect(screen.getByText(/at least two locations/)).toBeTruthy();
+  expect(screen.getByText(/at least two truck addresses/)).toBeTruthy();
   expect(screen.getByTestId("map-canvas").getAttribute("data-stop-count")).toBe("1");
 });
 
@@ -46,9 +46,22 @@ it("passes valid locations through and reports discarded invalid coordinates", (
     />
   );
 
-  expect(screen.getByText(/connected by an OSRM driving route/)).toBeTruthy();
+  expect(screen.getByText(/each scanned truck item’s saved address in trip order/)).toBeTruthy();
   expect(screen.getByRole("alert").textContent).toMatch(/1 recorded location could not be shown/);
   expect(screen.getByTestId("map-canvas").getAttribute("data-stop-count")).toBe("2");
+});
+
+it("connects truck addresses from separate trips", () => {
+  render(
+    <TraceMap
+      stops={[
+        { ...stops[0], id: "farm", tripId: "trip-1" },
+        { ...stops[1], id: "market", tripId: "trip-2" },
+      ]}
+    />
+  );
+
+  expect(screen.getByText(/each scanned truck item’s saved address in trip order/)).toBeTruthy();
 });
 
 it("announces a location-loader error", () => {

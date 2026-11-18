@@ -32,6 +32,7 @@ export default function TraceMap({
       stop.longitude <= 180
   );
   const invalidLocationCount = stops.length - validStops.length;
+  const hasRoute = validStops.length > 1;
 
   return (
     <div>
@@ -39,11 +40,14 @@ export default function TraceMap({
         {error ? (
           <p role="alert">{error}</p>
         ) : validStops.length === 0 ? (
-          <p>No truck stops are linked to this item yet.</p>
-        ) : validStops.length === 1 ? (
-          <p>A driving route will appear when at least two locations are recorded.</p>
+          <p>No truck addresses are linked to this item’s trips yet.</p>
+        ) : !hasRoute ? (
+          <p>A driving route will appear when this item has trips with at least two truck addresses.</p>
         ) : (
-          <p>Showing recorded locations in trace order, connected by an OSRM driving route.</p>
+          <p>
+            Showing each scanned truck item’s saved address in trip order, connected by an OSRM
+            driving route. Stop names are labels; truck addresses determine map locations.
+          </p>
         )}
         {invalidLocationCount > 0 && (
           <p role="alert" className="mt-1 text-amber-800">

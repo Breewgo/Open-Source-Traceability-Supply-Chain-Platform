@@ -108,27 +108,26 @@ it("records when each bin was scanned, not when Proceed was pressed", async () =
   }
 });
 
-it("links a bin scan to the active truck stop", async () => {
+it("links a bin scan to the active truck stop without reading device GPS", async () => {
+  const getCurrentPosition = jest.fn();
   Object.defineProperty(navigator, "geolocation", {
     configurable: true,
-    value: {
-      getCurrentPosition: (resolve: (position: GeolocationPosition) => void) =>
-        resolve({
-          coords: { latitude: 38.5, longitude: -121.5 },
-        } as GeolocationPosition),
-    },
+    value: { getCurrentPosition },
   });
   const { queue } = renderView();
 
   fireEvent.click(screen.getByRole("button", { name: "Start a trip" }));
   await act(async () => showToCamera(TRUCK));
-  await act(async () => fireEvent.click(screen.getByRole("button", { name: "Record stop here" })));
+  await act(async () => fireEvent.click(screen.getByRole("button", { name: "Record stop" })));
   await act(async () => showToCamera(BIN_A));
   await act(async () => fireEvent.click(screen.getByRole("button", { name: "Proceed" })));
 
   const [stop] = await queue.listStops();
   const [scan] = await queue.list();
   expect(stop).toBeDefined();
+  expect(stop).not.toHaveProperty("latitude");
+  expect(stop).not.toHaveProperty("longitude");
+  expect(getCurrentPosition).not.toHaveBeenCalled();
   expect(scan.trip_stop_id).toBe(stop.id);
 });
 

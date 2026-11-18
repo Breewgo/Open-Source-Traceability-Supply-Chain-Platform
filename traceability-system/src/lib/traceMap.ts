@@ -3,6 +3,7 @@ import { createAdminClient } from "./supabaseAdmin";
 
 export type TraceMapStop = {
   id: string;
+  tripId?: string;
   label: string;
   latitude: number;
   longitude: number;
@@ -21,6 +22,7 @@ type StopRow = {
 };
 
 type AddressData = {
+  location?: string | null;
   street?: string | null;
   city?: string | null;
   state?: string | null;
@@ -36,7 +38,7 @@ type StopCoords = Pick<TraceMapStop, "latitude" | "longitude">;
 const NOMINATIM_URL = "https://nominatim.openstreetmap.org/search";
 const NOMINATIM_USER_AGENT = "Traceability System (https://github.com/cse120-ucm/F26-CSE-407)";
 const MIN_REQUEST_INTERVAL = 1500;
-const geocodeCache = new Map<string, Promise<StopCoords | null>>();
+const geocodeCache = new Map<string, Promise<StopCoords>>();
 let geocodeQueue: Promise<void> = Promise.resolve();
 let lastGeocodeStartedAt = 0;
 
@@ -53,17 +55,17 @@ function rateLimited<T>(fn: () => Promise<T>): Promise<T> {
 
 function addressKey(address: AddressData): string {
   return [address.street, address.city, address.state, address.postal, address.country]
-    .map((part) => part?.toLowerCase() ?? "")
+    .map((part) => part?.trim().toLowerCase() ?? "")
     .join("|");
 }
 
-async function geocodeAddress(address: AddressData): Promise<StopCoords | null> {
+async function geocodeAddress(address: AddressData): Promise<StopCoords> {
   const key = addressKey(address);
   const cached = geocodeCache.get(key);
   if (cached) return cached;
 
   if (![address.street, address.city, address.state, address.postal, address.country].some(Boolean)) {
-    return null;
+    throw new Error("A scanned truck item is missing its address.");
   }
 
   const request = rateLimited(async () => {
@@ -84,7 +86,7 @@ async function geocodeAddress(address: AddressData): Promise<StopCoords | null> 
 
     const results: Array<{ lat: string; lon: string }> = await response.json();
     const first = results[0];
-    if (!first) return null;
+    if (!first) throw new Error("A scanned truck item's address could not be geocoded.");
 
     const latitude = Number(first.lat);
     const longitude = Number(first.lon);
@@ -96,13 +98,13 @@ async function geocodeAddress(address: AddressData): Promise<StopCoords | null> 
       longitude < -180 ||
       longitude > 180
     ) {
-      return null;
+      throw new Error("Nominatim returned invalid truck address coordinates.");
     }
     return { latitude, longitude };
   }).catch((error: unknown) => {
     geocodeCache.delete(key);
-    console.error("Geocoding truck address failed.", error);
-    return null;
+    console.error("Geocoding a scanned truck address failed.");
+    throw error;
   });
 
   geocodeCache.set(key, request);
@@ -130,30 +132,26 @@ export async function getTraceMapStops(itemID: string): Promise<TraceMapStop[]> 
     ((truckData ?? []) as TruckRow[]).map((truck) => [truck.id, truck.data])
   );
   const stops: TraceMapStop[] = [];
-  let currentTripId: string | null = null;
+  const seenTripIds = new Set<string>();
   for (const stop of rows) {
-    if (stop.trip_id !== currentTripId) {
-      const truckData = trucks.get(stop.truck_item_id);
-      if (truckData) {
-        const coordinates = await geocodeAddress(truckData);
-        if (coordinates) {
-          stops.push({
-            id: `truck-${stop.trip_id}`,
-            label: truckData.label || "Truck",
-            latitude: coordinates.latitude,
-            longitude: coordinates.longitude,
-            recordedAt: stop.trip_started_at,
-          });
-        }
-      }
-      currentTripId = stop.trip_id;
-    }
+    if (seenTripIds.has(stop.trip_id)) continue;
+    seenTripIds.add(stop.trip_id);
+
+    const truckData = trucks.get(stop.truck_item_id);
+    if (!truckData) throw new Error("A scanned trip's truck item could not be found.");
+
+    const coordinates = await geocodeAddress(truckData);
+
+    const addressLabel = [truckData.street, truckData.city, truckData.state]
+      .filter(Boolean)
+      .join(", ");
     stops.push({
-      id: stop.id,
-      label: stop.label,
-      latitude: stop.latitude,
-      longitude: stop.longitude,
-      recordedAt: stop.recorded_at,
+      id: `truck-${stop.trip_id}`,
+      tripId: stop.trip_id,
+      label: truckData.location || truckData.label || addressLabel || "Truck",
+      latitude: coordinates.latitude,
+      longitude: coordinates.longitude,
+      recordedAt: stop.trip_started_at,
     });
   }
   return stops;

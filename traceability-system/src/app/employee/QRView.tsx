@@ -78,18 +78,10 @@ export default function QRViewPage({ userId, companyId, pendingCount, online, on
         if (!current || recording) return;
         setRecording(true);
         try {
-            const position = await new Promise<GeolocationPosition>((resolve, reject) =>
-                navigator.geolocation.getCurrentPosition(resolve, reject, {
-                    enableHighAccuracy: true,
-                    timeout: 10000,
-                }),
-            );
             const stop = newTripStop({
                 tripId: current.id,
                 order: nextStopOrder,
                 label: stopLabel.trim() || `Stop ${nextStopOrder}`,
-                latitude: position.coords.latitude,
-                longitude: position.coords.longitude,
                 userId,
             });
             await queue.enqueueStop(stop);
@@ -99,7 +91,7 @@ export default function QRViewPage({ userId, companyId, pendingCount, online, on
             setStopLabel("");
             setScanError("");
         } catch {
-            setScanError("Couldn't get your location or save the stop. Check location permission and try again.");
+            setScanError("Couldn't save the stop. Please try again.");
         } finally {
             setRecording(false);
         }
@@ -225,8 +217,11 @@ export default function QRViewPage({ userId, companyId, pendingCount, online, on
                             placeholder={`Stop ${nextStopOrder} name (shown to consumers)`}
                             className="min-w-0 rounded-lg border border-gray-300 bg-tertiary px-3.5 py-3 text-base font-normal text-gray-900"
                         />
+                        <p className="text-xs text-gray-600">
+                            Map locations use the scanned truck’s saved address; this name is a label.
+                        </p>
                         <Button variant="secondary" onClick={recordStop} disabled={recording}>
-                            {recording ? "Getting location…" : "Record stop here"}
+                            {recording ? "Saving stop…" : "Record stop"}
                         </Button>
                         <p className="text-center text-xs font-normal text-gray-600">
                             {activeStop
