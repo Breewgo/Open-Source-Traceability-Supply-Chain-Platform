@@ -1,8 +1,16 @@
 import { createPublicClient } from "@/lib/supabase";
 
+const OLD_ENV = process.env;
+
+afterEach(() => {
+  process.env = OLD_ENV;
+});
+
 describe("createPublicClient", () => {
   it("returns null when Supabase isn't configured", () => {
     expect(createPublicClient("", "")).toBeNull();
+    process.env = { ...OLD_ENV };
+    delete process.env.NEXT_PUBLIC_SUPABASE_URL;
     expect(createPublicClient(undefined, "key")).toBeNull();
   });
 
@@ -15,10 +23,12 @@ describe("createPublicClient", () => {
 });
 
 describe("browser client", () => {
-  const OLD_ENV = process.env;
-  afterEach(() => {
-    process.env = OLD_ENV;
+  beforeEach(() => {
     jest.resetModules();
+  });
+
+  afterEach(() => {
+    delete (globalThis as { window?: unknown }).window;
   });
 
   it("is off until the env vars are set", async () => {
@@ -34,7 +44,6 @@ describe("browser client", () => {
     const mod = await import("@/lib/supabase");
     expect(mod.isConfigured).toBe(true);
     expect(mod.supabase).not.toBeNull();
-    delete (globalThis as { window?: unknown }).window;
   });
 
   it("is not created during server rendering (no window)", async () => {
