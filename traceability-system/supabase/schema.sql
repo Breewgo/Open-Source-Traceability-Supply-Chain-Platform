@@ -492,19 +492,22 @@ revoke select, update on profiles from anon, authenticated;
 grant select (id, company_id, full_name, role, created_at) on profiles to authenticated;
 grant update (full_name, role) on profiles to authenticated;
 
--- The admin's team, with each person's email and whether they've accepted their
--- invite yet (signed in at least once). Admins only.
-create or replace function public.team_members()
-returns table (id uuid, full_name text, email text, role text, created_at timestamptz, pending boolean)
+-- The admin's team, with each person's email, whether they've accepted their
+-- invite yet (signed in at least once), and when they were removed, if they were
+-- (#10: the Users list can show removed people so admins can bring them back).
+-- Admins only. Dropped first because its columns changed; safe to run again.
+drop function if exists public.team_members();
+create function public.team_members()
+returns table (id uuid, full_name text, email text, role text, created_at timestamptz, pending boolean, removed_at timestamptz)
 language plpgsql stable security definer set search_path = public as $$
 begin
   if not is_admin() then
     raise exception 'Only admins can see the team.' using errcode = '42501';
   end if;
   return query
-    select p.id, p.full_name, p.email, p.role, p.created_at, (u.last_sign_in_at is null)
+    select p.id, p.full_name, p.email, p.role, p.created_at, (u.last_sign_in_at is null), p.removed_at
     from profiles p join auth.users u on u.id = p.id
-    where p.company_id = my_company_id() and p.removed_at is null
+    where p.company_id = my_company_id()
     order by p.full_name;
 end;
 $$;
