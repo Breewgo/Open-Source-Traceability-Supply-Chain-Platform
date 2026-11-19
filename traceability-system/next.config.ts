@@ -6,6 +6,7 @@ const nextConfig: NextConfig = {
   cacheComponents: true,
   partialPrefetching: true,
   reactCompiler: true,
+    experimental: { workerThreads: process.env.CI === "true", cpus: 2 },
     compiler: {
         define: {
             __DEV__: false,

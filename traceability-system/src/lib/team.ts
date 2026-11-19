@@ -9,12 +9,21 @@ export type TeamMember = {
   role: Role;
   createdAt: string;
   pending: boolean; // invited but hasn't signed in yet
+  removedAt: string | null; // removed from the team (can be brought back by inviting them again)
 };
 
-type Row = { id: string; full_name: string | null; email: string | null; role: Role; created_at: string; pending: boolean };
+type Row = {
+  id: string;
+  full_name: string | null;
+  email: string | null;
+  role: Role;
+  created_at: string;
+  pending: boolean;
+  removed_at: string | null;
+};
 
-// The admin's team, with emails and invite status (team_members() in schema.sql;
-// admins only, so employees never see coworkers' emails).
+// The admin's team, including removed people, with emails and invite status
+// (team_members() in schema.sql; admins only, so employees never see coworkers' emails).
 export async function fetchTeam(client: Pick<SupabaseClient, "rpc">): Promise<TeamMember[]> {
   const { data, error } = await client.rpc("team_members");
   if (error) throw new Error(error.message);
@@ -25,6 +34,7 @@ export async function fetchTeam(client: Pick<SupabaseClient, "rpc">): Promise<Te
     role: p.role,
     createdAt: p.created_at,
     pending: p.pending,
+    removedAt: p.removed_at ?? null,
   }));
 }
 
@@ -68,3 +78,20 @@ export const cancelInvite = (client: Pick<SupabaseClient, "auth">, userId: strin
 // Removes someone who has accepted their invite (they keep their scan history).
 export const removeMember = (client: Pick<SupabaseClient, "auth">, userId: string, fetcher: typeof fetch = fetch) =>
   callInvites(client, `/api/team/${encodeURIComponent(userId)}`, { method: "DELETE" }, fetcher);
+
+// #10: narrow the Users list by a search (name or email) and by role and status.
+export type StatusFilter = "current" | "active" | "pending" | "removed" | "all";
+export type RoleFilter = "all" | Role;
+
+export const statusOf = (m: TeamMember) => (m.removedAt ? "removed" : m.pending ? "pending" : "active");
+
+export function filterTeam(team: TeamMember[], query: string, role: RoleFilter, status: StatusFilter) {
+  const words = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  return team.filter((m) => {
+    const s = statusOf(m);
+    if (status === "current" ? s === "removed" : status !== "all" && s !== status) return false;
+    if (role !== "all" && m.role !== role) return false;
+    const haystack = `${m.fullName} ${m.email ?? ""}`.toLowerCase();
+    return words.every((w) => haystack.includes(w));
+  });
+}
