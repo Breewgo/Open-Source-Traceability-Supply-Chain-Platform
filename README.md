@@ -151,6 +151,12 @@ The application uses Serwist (@serwist/turbopack) to provide PWA functionality.
 `src/app/sw.ts` handles resource caching with Serwist's defaultCache, and this service worker is registered through SerwistProvider in `src/app/layout.tsx`.
 `src/app/~offline/page.tsx` is an offline page that is displayed by the service worker when there is no internet connection.
 
+To test the PWA with Cloudflare:
+1. Install Cloudflare at `https://developers.cloudflare.com/tunnel/downloads/`.
+2. In the project directory, go into the traceability-system directory with `cd traceability-system`.
+3. Run the program with `npm run start`.
+4. In a seperate terminal (ex. with PowerShell), run `cloudflared tunnel --url http://localhost:3000` and a link will be generated.
+
 ## Scanning on a phone
 
 The camera (`expo-camera` on react-native-web) needs a secure page: HTTPS, or `localhost` on the same

@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { CameraView, useCameraPermissions } from "expo-camera";
 
 type ExpoQRScannerProps = {
@@ -6,6 +7,28 @@ type ExpoQRScannerProps = {
 
 export default function ExpoQRScanner({ onScan }: ExpoQRScannerProps) {
     const [permission, requestPermission] = useCameraPermissions();
+
+    const [errorMessage, setErrorMessage] = useState("");
+
+    const handleRequestPermission = async () => {
+        setErrorMessage("");
+
+        try {
+            const result = await requestPermission();
+
+            if (!result.granted) {
+                setErrorMessage(
+                    result.canAskAgain
+                        ? "Allow camera access to scan QR codes."
+                        : "Camera access is blocked. Please enable camera permissions in your browser or device settings."
+                );
+            }
+        } catch (error) {
+            console.error("Camera permission error:", error);
+
+            setErrorMessage("We couldn't request camera access. Please check your browser permissions and try again.");
+        }
+    };
 
     if (!permission) {
         return (
@@ -20,18 +43,29 @@ export default function ExpoQRScanner({ onScan }: ExpoQRScannerProps) {
     if (!permission.granted) {
         return (
             <div className="flex h-full flex-col justify-center gap-3 p-4">
-                <p className="text-center text-xs font-normal text-gray-300">
-                    {permission.canAskAgain
-                        ? "Allow camera access to scan bin QR codes."
-                        : "Enable camera access in your browser settings, then reload."}
-                </p>
+                <div className="text-center">
+                    <p className="font-semibold text-white">
+                        Camera access unavailable
+                    </p>
+
+                    <p className="mt-2 text-xs text-gray-300">
+                        {errorMessage ||
+                            "Camera Access is needed to scan QR codes."}
+                    </p>
+                </div>
+
+                {!permission.canAskAgain && (
+                    <div className="rounded-lg bg-gray-800 p-3">
+                        <p className="text-sm font-semibold text-white">
+                            Please check your settings.
+                        </p>
+                    </div>
+                )}
 
                 {permission.canAskAgain && (
                     <button
                         type="button"
-                        onClick={async () => {
-                            await requestPermission();
-                        }}
+                        onClick={handleRequestPermission}
                         className="rounded-lg bg-tertiary px-3 py-2 text-sm font-semibold text-gray-900"
                     >
                         Allow camera access

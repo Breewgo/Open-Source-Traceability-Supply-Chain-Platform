@@ -17,6 +17,7 @@ export const EMPLOYEE_ID = "aaaaaaaa-0000-4000-8000-000000000002";
 export const TEST_BIN_ID = "00000000-0000-0000-0000-0000000b1001";
 
 const SUPABASE_SHIM = `
+  set time zone 'UTC';
   create role anon nologin;
   create role authenticated nologin;
   create schema auth;
