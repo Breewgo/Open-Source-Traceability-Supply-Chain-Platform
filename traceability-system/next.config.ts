@@ -6,6 +6,7 @@ const nextConfig: NextConfig = {
   cacheComponents: true,
   partialPrefetching: true,
   reactCompiler: true,
+    experimental: { cpus: 2 },
     compiler: {
         define: {
             __DEV__: false,
