@@ -6,6 +6,10 @@ const nextConfig: NextConfig = {
   cacheComponents: true,
   partialPrefetching: true,
   reactCompiler: true,
+  experimental: {
+    // The GitHub Actions runner can deny signals sent to build child processes.
+    workerThreads: process.env.GITHUB_ACTIONS === "true",
+  },
     compiler: {
         define: {
             __DEV__: false,
