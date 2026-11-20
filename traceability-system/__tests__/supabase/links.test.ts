@@ -4,7 +4,12 @@ import { ADMIN_ID, EMPLOYEE_ID } from "../helpers/pgdb";
 import { BIN, BIN2, BIN_TYPE, FIELD, FIELD_TYPE, TRUCK, clientFor, createLinkDb, draft } from "../helpers/linkFixtures";
 
 let db: PGlite;
-beforeEach(async () => { db = await createLinkDb(); }, 30000);
+const TRUCK2 = "cccccccc-0000-4000-8000-000000000002";
+beforeEach(async () => {
+  db = await createLinkDb();
+  await db.query(`insert into items (id, company_id, item_type_id, created_by)
+    select $1, company_id, item_type_id, created_by from items where id = $2`, [TRUCK2, TRUCK]);
+}, 30000);
 afterEach(() => db.close());
 
 it("creates one Link and two LinkItems, with a server-derived actor/count/sync time", async () => {
@@ -12,7 +17,7 @@ it("creates one Link and two LinkItems, with a server-derived actor/count/sync t
   const event = { ...draft(), location_id: location.location_id };
   const saved = await saveLink(clientFor(db, EMPLOYEE_ID), event);
   expect(saved).toEqual({
-    ...event, child_item_ids: [BIN, BIN2].sort(), linked_by: EMPLOYEE_ID,
+    ...event, trace_type_id: null, child_item_ids: [BIN, BIN2].sort(), linked_by: EMPLOYEE_ID,
     child_count: 2, linked_at: "2026-11-01T18:15:00+00:00", synced_at: expect.any(String),
   });
   expect(new Date(saved.synced_at).getTime()).toBeGreaterThan(new Date(saved.linked_at).getTime());
@@ -97,6 +102,38 @@ it("retrieves parent and child events once each, ordered by event time", async (
   expect(await fetchItemLinks(clientFor(db), FIELD)).toEqual([older]);
   expect(await fetchItemLinks(clientFor(db), BIN2)).toEqual([]);
   expect(await fetchLink(clientFor(db), "99999999-0000-4000-8000-000000000001")).toBeNull();
+});
+
+it("reports the already linked truck and leaves the entire competing request unsaved", async () => {
+  const original = { ...draft([BIN]), parent_item_id: TRUCK };
+  const saved = await saveLink(clientFor(db, EMPLOYEE_ID), original);
+  const competing = { ...draft([BIN, BIN2]), parent_item_id: TRUCK2 };
+  const unchanged = structuredClone(competing);
+
+  await expect(saveLink(clientFor(db), competing))
+    .rejects.toThrow(`Bin ${BIN} is already linked to Truck ${TRUCK}.`);
+  expect(competing).toEqual(unchanged);
+  expect(await fetchLink(clientFor(db), saved.link_id)).toEqual(saved);
+  expect(await fetchLink(clientFor(db), competing.link_id)).toBeNull();
+  expect(await fetchItemLinks(clientFor(db), BIN2)).toEqual([]);
+  expect((await db.query("select link_id, child_item_id from link_items")).rows)
+    .toEqual([{ link_id: saved.link_id, child_item_id: BIN }]);
+  expect(await saveLink(clientFor(db, EMPLOYEE_ID), original)).toEqual(saved);
+});
+
+it("applies the already linked rule by item type rather than a hardcoded Truck name", async () => {
+  await db.query("update item_types set name = 'Carrier' where id = (select item_type_id from items where id = $1)", [TRUCK]);
+  await saveLink(clientFor(db), { ...draft([BIN]), parent_item_id: TRUCK });
+  await expect(saveLink(clientFor(db), { ...draft([BIN]), parent_item_id: TRUCK2 }))
+    .rejects.toThrow(`Bin ${BIN} is already linked to Carrier ${TRUCK}.`);
+});
+
+it("permits another event for the same parent without changing earlier history", async () => {
+  const first = await saveLink(clientFor(db), { ...draft([BIN]), parent_item_id: TRUCK });
+  const second = await saveLink(clientFor(db, EMPLOYEE_ID), {
+    ...draft([BIN]), parent_item_id: TRUCK, linked_at: "2026-11-02T18:15:00Z",
+  });
+  expect(await fetchItemLinks(clientFor(db), BIN)).toEqual([second, first]);
 });
 
 it("enforces all three foreign keys and the LinkItem link foreign key", async () => {

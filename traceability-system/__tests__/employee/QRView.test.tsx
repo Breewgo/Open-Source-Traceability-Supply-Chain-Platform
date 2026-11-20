@@ -1,148 +1,146 @@
-/**
- * @jest-environment jsdom
- */
-import { act, fireEvent, render, screen } from "@testing-library/react";
+﻿/** @jest-environment jsdom */
+import "../helpers/jsdomGlobals";
+import "fake-indexeddb/auto";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import QRView from "@/app/employee/QRView";
-import { memoryQueue } from "../helpers/memoryQueue";
+import { clearTraces } from "../../lib/database.js";
+import { linkQueueFor } from "@/lib/linkQueue";
+import { CHILD_ID, PARENT_ID, harvest } from "../helpers/traceFixtures";
+import { fakeLinkScannerClient, SECOND_BIN, SCAN_TRUCK, truckTrace } from "../helpers/fakeLinkScannerClient";
+import { scope } from "../helpers/traceScanFixtures";
 
-// The camera can't run in tests: stand in for ExpoQRScanner with a button that
-// "scans" whatever code the test puts in window.__nextCode.
-jest.mock("next/dynamic", () => () =>
-  function FakeScanner({ onScan }: { onScan: (v: string) => void }) {
-    return (
-      <button type="button" onClick={() => onScan((window as unknown as { __nextCode: string }).__nextCode)}>
-        fake camera
-      </button>
-    );
-  }
-);
+let mockCode = "";
+jest.mock("next/dynamic", () => () => function FakeScanner({ onScan }: { onScan: (value: string) => void }) {
+  return <button onClick={() => onScan(mockCode)}>fake camera</button>;
+});
+beforeAll(() => {
+  HTMLDialogElement.prototype.showModal = function () { this.open = true; };
+  HTMLDialogElement.prototype.close = function () { this.open = false; };
+});
+beforeEach(() => clearTraces());
+afterEach(() => jest.restoreAllMocks());
 
-const BIN_A = "00000000-0000-0000-0000-0000000b1001";
-const BIN_B = "11111111-2222-4333-8444-5555550b2002";
-
-function showToCamera(code: string) {
-  (window as unknown as { __nextCode: string }).__nextCode = code;
-  fireEvent.click(screen.getByRole("button", { name: "fake camera" }));
-}
-
-function renderView() {
-  const queue = memoryQueue();
+async function setup(online = true) {
+  const client = fakeLinkScannerClient();
+  const queue = linkQueueFor(scope.userId, scope.companyId);
   const onQueued = jest.fn();
-  render(<QRView userId="user-1" companyId="co-1" pendingCount={0} online onQueued={onQueued} queue={queue} />);
-  return { queue, onQueued };
+  const view = render(<QRView client={client} queue={queue} online={online} pendingCount={0} onQueued={onQueued} />);
+  if (online) {
+    await screen.findByRole("button", { name: "Scan Field" });
+    await waitFor(() => expect((screen.getByRole("button", { name: "Scan Field" }) as HTMLButtonElement).disabled).toBe(false));
+  }
+  return { ...view, client, queue, onQueued };
+}
+async function scan(code: string) {
+  mockCode = code;
+  await act(async () => fireEvent.click(screen.getByRole("button", { name: "fake camera" })));
+  await waitFor(() => expect(screen.queryByText(/Checking \d+ QR code/)).toBeNull());
+}
+async function batch() {
+  await scan(PARENT_ID);
+  await scan(CHILD_ID);
+  await scan(SECOND_BIN);
 }
 
-it("counts each bin once, however many times the camera sees it", () => {
-  renderView();
-  showToCamera(`https://app.example.com/trace/${BIN_A}`);
-  showToCamera(`https://app.example.com/trace/${BIN_A}`);
-  showToCamera(`https://app.example.com/trace/${BIN_B}`);
-  expect(screen.getByText("2 Bins")).toBeTruthy();
-  expect(screen.getByText(/QR code detected · Bin 0b2002/)).toBeTruthy();
+it("lists saved trace types and links one parent to many continuously scanned children", async () => {
+  const { client } = await setup();
+  expect(screen.getByRole("option", { name: "Harvest" })).toBeTruthy();
+  expect(screen.getByRole("option", { name: "Truck loading" })).toBeTruthy();
+  expect(screen.getByText("Expecting Field scan")).toBeTruthy();
+  await scan(CHILD_ID);
+  expect(screen.getByRole("alert").textContent).toBe("Expected a Field QR code.");
+  await batch();
+  await scan(CHILD_ID);
+  const summary = screen.getByRole("region", { name: "Batch summary" });
+  expect(within(summary).getByText("2 Bins in this batch")).toBeTruthy();
+  expect(summary.compareDocumentPosition(screen.getByRole("table")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  expect(screen.queryByRole("tab", { name: "Summary" })).toBeNull();
+  expect(within(screen.getByRole("table")).getAllByRole("row")).toHaveLength(4);
+  expect(client.fake.from).not.toHaveBeenCalledWith("scans");
 });
 
-it("rejects QR codes that aren't ours", () => {
-  renderView();
-  showToCamera("https://example.com/menu");
-  expect(screen.getByRole("alert").textContent).toMatch(/isn't a bin QR code/);
-  expect(screen.getByText("0 Bins")).toBeTruthy();
-});
-
-it("Proceed saves every bin on the device, clears the list and asks for a sync", async () => {
-  const { queue, onQueued } = renderView();
-  showToCamera(`https://app.example.com/trace/${BIN_A}`);
-  showToCamera(BIN_B);
-
-  await act(async () => fireEvent.click(screen.getByRole("button", { name: "Proceed" })));
-
-  const saved = await queue.list();
-  expect(saved.map((s) => s.item_id).sort()).toEqual([BIN_A, BIN_B].sort());
-  expect(saved[0]).toMatchObject({ scanned_by: "user-1", company_id: "co-1" });
+it("reviews and confirms one atomic batch with its location and notes", async () => {
+  const { queue, onQueued } = await setup();
+  await batch();
+  fireEvent.click(screen.getByRole("button", { name: "Proceed" }));
+  expect(screen.queryByRole("button", { name: "fake camera" })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Submit" }));
+  const dialog = screen.getByRole("dialog", { name: "Submit Harvest?" });
+  fireEvent.change(within(dialog).getByLabelText("Location (optional)"), { target: { value: "location-1" } });
+  fireEvent.change(within(dialog).getByLabelText("Notes (optional)"), { target: { value: "Morning batch" } });
+  expect(await queue.list()).toEqual([]);
+  await act(async () => fireEvent.click(within(dialog).getByRole("button", { name: "Confirm submission" })));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  const [record] = await queue.list();
+  expect(record.batch.link).toMatchObject({ trace_type_id: harvest.id, parent_item_id: PARENT_ID,
+    child_item_ids: [CHILD_ID, SECOND_BIN], location_id: "location-1", details: { note: "Morning batch" } });
   expect(onQueued).toHaveBeenCalledTimes(1);
-  expect(screen.getByText("2 scans saved on this device.")).toBeTruthy();
-  expect(screen.getByText("0 Bins")).toBeTruthy();
+  expect(screen.getByRole("status").textContent).toContain("saved on this device");
 });
 
-it("Proceed is disabled until something is scanned", () => {
-  renderView();
-  expect((screen.getByRole("button", { name: "Proceed" }) as HTMLButtonElement).disabled).toBe(true);
+it("removes wrong children, manually adds damaged labels, and can resume scanning", async () => {
+  await setup();
+  await batch();
+  fireEvent.click(screen.getByRole("button", { name: "Remove Bin 1" }));
+  expect(within(screen.getByRole("region", { name: "Batch summary" })).getByText("1 Bin in this batch")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "+ Manual Add" }));
+  fireEvent.change(screen.getByLabelText("Bin UUID or trace link"), { target: { value: "invalid" } });
+  await act(async () => fireEvent.click(screen.getByRole("button", { name: "Add item" })));
+  expect(screen.getByRole("alert").textContent).toContain("isn't an item");
+  fireEvent.change(screen.getByLabelText("Bin UUID or trace link"), { target: { value: CHILD_ID } });
+  await act(async () => fireEvent.click(screen.getByRole("button", { name: "Add item" })));
+  await waitFor(() => expect(screen.queryByRole("form", { name: "Add item manually" })).toBeNull());
+  fireEvent.click(screen.getByRole("button", { name: "Add Bins" }));
+  expect(screen.getByRole("button", { name: "fake camera" })).toBeTruthy();
 });
 
-it("adds a bin typed by hand when the label won't scan", () => {
-  renderView();
-  fireEvent.click(screen.getByRole("button", { name: "Enter bin ID manually" }));
-  fireEvent.change(screen.getByLabelText("Bin ID or trace link"), { target: { value: BIN_A.toUpperCase() } });
-  fireEvent.click(screen.getByRole("button", { name: "Add" }));
-  expect(screen.getByText("1 Bin")).toBeTruthy();
-  expect((screen.getByLabelText("Bin ID or trace link") as HTMLInputElement).value).toBe("");
+it("switches workflows without mixing parents or child collections", async () => {
+  await setup();
+  await scan(PARENT_ID);
+  await scan(CHILD_ID);
+  fireEvent.change(screen.getByRole("combobox", { name: "Trace type" }), { target: { value: truckTrace.id } });
+  await screen.findByRole("button", { name: "Scan Truck" });
+  await waitFor(() => expect((screen.getByRole("button", { name: "Scan Truck" }) as HTMLButtonElement).disabled).toBe(false));
+  await scan(SCAN_TRUCK);
+  await scan(SECOND_BIN);
+  expect(within(screen.getByRole("region", { name: "Batch summary" })).getByText(/Truck ID/)).toBeTruthy();
+  fireEvent.change(screen.getByRole("combobox", { name: "Trace type" }), { target: { value: harvest.id } });
+  await screen.findByRole("button", { name: "Scan Field" });
+  expect(within(screen.getByRole("region", { name: "Batch summary" })).getByText("1 Bin in this batch")).toBeTruthy();
 });
 
-it("shows a save error if the device storage fails", async () => {
-  const queue = memoryQueue();
-  queue.enqueue = () => Promise.reject(new Error("QuotaExceededError"));
-  render(<QRView userId="u" companyId="c" pendingCount={0} online onQueued={jest.fn()} queue={queue} />);
-  showToCamera(BIN_A);
-  await act(async () => fireEvent.click(screen.getByRole("button", { name: "Proceed" })));
-  expect(screen.getByRole("alert").textContent).toMatch(/QuotaExceededError/);
+it("persists a batch across leaving the QR view and supports offline capture after setup", async () => {
+  const { client, queue, onQueued, unmount } = await setup();
+  await scan(PARENT_ID);
+  unmount();
+  render(<QRView client={client} queue={queue} online={false} pendingCount={1} onQueued={onQueued} />);
+  await waitFor(() => expect(screen.getByRole("button", { name: "fake camera" })).toBeTruthy());
+  await scan(CHILD_ID);
+  expect(screen.getByText("Awaiting verification")).toBeTruthy();
+  expect(screen.getByText("Offline · 1 batch(es) waiting to sync")).toBeTruthy();
+  cleanup();
 });
 
-it("shows whether scans are still waiting to sync", () => {
-  render(<QRView userId="u" companyId="c" pendingCount={3} online={false} onQueued={jest.fn()} queue={memoryQueue()} />);
-  expect(screen.getByText("Offline · 3 waiting to sync")).toBeTruthy();
+it("preserves all inputs after a failed submission and allows the same batch to retry", async () => {
+  const { queue } = await setup();
+  const enqueue = jest.spyOn(queue, "enqueue").mockRejectedValueOnce(new Error("Storage full"));
+  await batch();
+  fireEvent.click(screen.getByRole("button", { name: "Proceed" }));
+  fireEvent.click(screen.getByRole("button", { name: "Submit" }));
+  await act(async () => fireEvent.click(screen.getByRole("button", { name: "Confirm submission" })));
+  expect(within(screen.getByRole("dialog")).getByRole("alert").textContent).toBe("Storage full");
+  await act(async () => fireEvent.click(screen.getByRole("button", { name: "Confirm submission" })));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(enqueue.mock.calls[1]).toEqual(enqueue.mock.calls[0]);
 });
 
-it("records when each bin was scanned, not when Proceed was pressed", async () => {
-  jest.useFakeTimers({ now: new Date("2026-10-28T15:00:00Z"), doNotFake: ["nextTick", "setImmediate", "queueMicrotask"] });
-  try {
-    const { queue } = renderView();
-    showToCamera(BIN_A);
-    jest.setSystemTime(new Date("2026-10-28T15:20:00Z"));
-    showToCamera(BIN_B);
-    jest.setSystemTime(new Date("2026-10-28T16:00:00Z"));
-    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Proceed" })));
-    const byItem = Object.fromEntries((await queue.list()).map((s) => [s.item_id, s.scanned_at]));
-    expect(byItem).toEqual({ [BIN_A]: "2026-10-28T15:00:00.000Z", [BIN_B]: "2026-10-28T15:20:00.000Z" });
-  } finally {
-    jest.useRealTimers();
-  }
-});
-
-it("retrying Proceed after a partial save doesn't duplicate the bins already saved", async () => {
-  const queue = memoryQueue();
-  const realEnqueue = queue.enqueue;
-  let calls = 0;
-  queue.enqueue = (scan) => (++calls === 2 ? Promise.reject(new Error("disk full")) : realEnqueue(scan));
-  render(<QRView userId="u" companyId="c" pendingCount={0} online onQueued={jest.fn()} queue={queue} />);
-  showToCamera(BIN_A);
-  showToCamera(BIN_B);
-
-  await act(async () => fireEvent.click(screen.getByRole("button", { name: "Proceed" })));
-  expect(screen.getByRole("alert").textContent).toMatch(/disk full/);
-  expect(screen.getByText("1 Bin")).toBeTruthy(); // A was saved and left the list; B is still waiting
-  const [savedA] = await queue.list();
-
-  await act(async () => fireEvent.click(screen.getByRole("button", { name: "Proceed" })));
-  const all = await queue.list();
-  expect(all.map((s) => s.item_id).sort()).toEqual([BIN_A, BIN_B].sort());
-  expect(all.find((s) => s.item_id === BIN_A)!.id).toBe(savedA.id);
-  expect(screen.getByText("0 Bins")).toBeTruthy();
-});
-
-it("keeps a bin that was scanned while Proceed was saving", async () => {
-  const queue = memoryQueue();
-  const realEnqueue = queue.enqueue;
-  let release!: () => void;
-  const gate = new Promise<void>((r) => (release = r));
-  queue.enqueue = async (scan) => (await gate, realEnqueue(scan));
-  render(<QRView userId="u" companyId="c" pendingCount={0} online onQueued={jest.fn()} queue={queue} />);
-  showToCamera(BIN_A);
-
-  act(() => void fireEvent.click(screen.getByRole("button", { name: "Proceed" })));
-  showToCamera(BIN_B); // arrives while the save is still running
-  await act(async () => release());
-
-  expect((await queue.list()).map((s) => s.item_id)).toEqual([BIN_A]);
-  expect(screen.getByText("1 Bin")).toBeTruthy();
-  expect(screen.getByRole("list", { name: "Scanned bins" }).textContent).toBe("Bin 0b2002");
-  expect(screen.getByText(/QR code detected · Bin 0b2002/)).toBeTruthy();
+it("cancels confirmation without queuing and reports a blocking server conflict", async () => {
+  const { queue, client, rerender, onQueued } = await setup();
+  await batch();
+  fireEvent.click(screen.getByRole("button", { name: "Proceed" }));
+  fireEvent.click(screen.getByRole("button", { name: "Submit" }));
+  fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Cancel" }));
+  expect(await queue.list()).toEqual([]);
+  rerender(<QRView client={client} queue={queue} pendingCount={1} online onQueued={onQueued} syncError="Bin is already linked to Truck A." />);
+  expect(screen.getByRole("alert").textContent).toBe("Bin is already linked to Truck A.");
 });

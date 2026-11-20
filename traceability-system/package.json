@@ -13,6 +13,7 @@
     "typecheck": "next typegen && tsc --noEmit",
     "test": "node --experimental-vm-modules --no-warnings=ExperimentalWarning node_modules/jest/bin/jest.js",
     "test:ci": "npm test -- --ci --coverage",
+    "test:concurrency": "node --test scripts/link-concurrency.test.mjs",
     "qr": "node scripts/make-test-qr.mjs"
   },
   "dependencies": {

@@ -358,6 +358,8 @@ declare
   v_existing public.links%rowtype;
   v_saved_children uuid[];
   v_child_type uuid;
+  v_parent_type uuid;
+  v_conflict record;
 begin
   if auth.uid() is null or v_company is null then
     raise exception 'Sign in with an active company account.' using errcode = '42501';
@@ -402,7 +404,7 @@ begin
   -- Hold referenced items while checking their company and configured hierarchy.
   perform 1 from public.items where company_id = v_company and (id = p_parent_item_id or id = any(v_children))
   order by id for share;
-  select t.child_type_id into v_child_type
+  select t.child_type_id, t.id into v_child_type, v_parent_type
   from public.items i join public.item_types t on t.id = i.item_type_id
   where i.id = p_parent_item_id and i.company_id = v_company and t.company_id = v_company;
   if not found then
@@ -422,6 +424,26 @@ begin
     select 1 from public.locations where location_id = p_location_id and company_id = v_company
   ) then
     raise exception 'The location is not available to your company.' using errcode = '42501';
+  end if;
+  -- The company lock above makes this check see the previous submitter's save
+  -- before another assignment can be inserted. A Field and a Truck may both
+  -- contain a Bin; two different Trucks may not. Same-event retries return above.
+  select c.id as child_id, ct.name as child_type, p.id as parent_id, pt.name as parent_type
+  into v_conflict
+  from public.link_items li
+  join public.links l on l.link_id = li.link_id
+  join public.items p on p.id = l.parent_item_id
+  join public.item_types pt on pt.id = p.item_type_id
+  join public.items c on c.id = li.child_item_id
+  join public.item_types ct on ct.id = c.item_type_id
+  where li.child_item_id = any(v_children) and p.company_id = v_company
+    and p.item_type_id = v_parent_type and p.id <> p_parent_item_id
+  order by li.child_item_id, l.linked_at, l.link_id
+  limit 1;
+  if found then
+    raise exception '% % is already linked to % %.',
+      v_conflict.child_type, v_conflict.child_id, v_conflict.parent_type, v_conflict.parent_id
+      using errcode = '23505';
   end if;
   if exists (
     with recursive descendants(item_id) as (
@@ -454,6 +476,186 @@ grant execute on function public.create_location(uuid, text, text, text) to auth
 grant execute on function public.create_link(uuid, uuid, jsonb, uuid, jsonb, timestamptz) to authenticated;
 
 commit;
+
+-- ============================================================================
+-- Admin Trace Data. Run this entire section ONCE after Item linking on existing DBs.
+-- TraceType is a small extension to 3.1A: Link/LinkItem/Location retain their roles.
+-- ============================================================================
+
+begin;
+
+create table trace_types (
+  id uuid primary key,
+  company_id uuid not null references companies(id) on delete restrict,
+  name varchar(64) not null check (length(btrim(name)) > 0 and name = btrim(name)),
+  parent_type_id uuid not null references item_types(id) on delete restrict
+);
+create unique index trace_types_company_name on trace_types (company_id, lower(name));
+alter table links add column trace_type_id uuid references trace_types(id) on delete restrict;
+create index on links (trace_type_id);
+
+alter table trace_types enable row level security;
+create policy "read company trace types" on trace_types
+  for select to authenticated using (company_id = my_company_id());
+revoke all on trace_types from public, anon, authenticated;
+grant select on trace_types to authenticated;
+
+create or replace function public.create_trace_type(p_id uuid, p_name text, p_parent_type_id uuid)
+returns jsonb language plpgsql security definer set search_path = public, pg_temp as $$
+declare
+  v_company uuid := public.my_company_id();
+  v_type public.trace_types%rowtype;
+begin
+  if v_company is null or not public.is_admin() then
+    raise exception 'Only active company admins can manage trace types.' using errcode = '42501';
+  end if;
+  perform 1 from public.companies where id = v_company for update;
+  if p_name is null or length(btrim(p_name)) not between 1 and 64 then
+    raise exception 'Give the trace a name of 1 to 64 characters.' using errcode = '22023';
+  end if;
+  perform 1 from public.item_types t join public.item_types c on c.id = t.child_type_id
+  where t.id = p_parent_type_id and t.company_id = v_company and c.company_id = v_company
+  for share of t, c;
+  if not found then
+    raise exception 'Choose a company item type that accepts child items.' using errcode = '22023';
+  end if;
+  insert into public.trace_types (id, company_id, name, parent_type_id)
+  values (p_id, v_company, btrim(p_name), p_parent_type_id) on conflict (id) do nothing;
+  select * into strict v_type from public.trace_types where id = p_id;
+  if v_type.company_id <> v_company then
+    raise exception 'This trace type is not available to your company.' using errcode = '42501';
+  end if;
+  if v_type.name is distinct from btrim(p_name) or v_type.parent_type_id is distinct from p_parent_type_id then
+    raise exception 'This trace type id was already used for different data.' using errcode = '23505';
+  end if;
+  return to_jsonb(v_type) - 'company_id';
+end;
+$$;
+
+create or replace function public.remove_trace_type(p_id uuid)
+returns void language plpgsql security definer set search_path = public, pg_temp as $$
+declare v_company uuid := public.my_company_id();
+begin
+  if v_company is null or not public.is_admin() then
+    raise exception 'Only active company admins can manage trace types.' using errcode = '42501';
+  end if;
+  -- Same lock order as create_trace_link: removal cannot race the first instance.
+  perform 1 from public.companies where id = v_company for update;
+  perform 1 from public.trace_types where id = p_id and company_id = v_company for update;
+  if not found then
+    raise exception 'This trace type is not available to your company.' using errcode = '42501';
+  end if;
+  if exists (select 1 from public.links where trace_type_id = p_id) then
+    raise exception 'This trace has instances and cannot be removed.' using errcode = '23503';
+  end if;
+  delete from public.trace_types where id = p_id;
+end;
+$$;
+
+create or replace function public.create_trace_link(
+  p_trace_type_id uuid, p_link_id uuid, p_parent_item_id uuid, p_child_item_ids jsonb,
+  p_location_id uuid, p_details jsonb, p_linked_at timestamptz
+) returns jsonb language plpgsql security definer set search_path = public, pg_temp as $$
+declare
+  v_company uuid := public.my_company_id();
+  v_existing public.links%rowtype;
+  v_parent_type uuid;
+begin
+  if auth.uid() is null or v_company is null then
+    raise exception 'Sign in with an active company account.' using errcode = '42501';
+  end if;
+  perform 1 from public.companies where id = v_company for update;
+  select * into v_existing from public.links where link_id = p_link_id;
+  if found then
+    if v_existing.linked_by <> auth.uid() or not exists (
+      select 1 from public.items where id = v_existing.parent_item_id and company_id = v_company
+    ) then
+      raise exception 'This link is not available to your account.' using errcode = '42501';
+    end if;
+    if v_existing.trace_type_id is distinct from p_trace_type_id then
+      raise exception 'This link id was already used for a different trace type.' using errcode = '23505';
+    end if;
+  else
+    select parent_type_id into v_parent_type from public.trace_types
+    where id = p_trace_type_id and company_id = v_company for share;
+    if not found then
+      raise exception 'This trace type is not available to your company.' using errcode = '42501';
+    end if;
+    if not exists (select 1 from public.items where id = p_parent_item_id
+                   and company_id = v_company and item_type_id = v_parent_type) then
+      raise exception 'Choose a parent item of the trace configured type.' using errcode = '22023';
+    end if;
+  end if;
+  perform public.create_link(p_link_id, p_parent_item_id, p_child_item_ids, p_location_id, p_details, p_linked_at);
+  update public.links set trace_type_id = p_trace_type_id where link_id = p_link_id;
+  return public.get_link(p_link_id);
+end;
+$$;
+
+create or replace function public.list_trace_types()
+returns jsonb language sql stable security invoker set search_path = public, pg_temp as $$
+  select coalesce(jsonb_agg(row order by row->>'name', row->>'id'), '[]'::jsonb) from (
+    select jsonb_build_object('id', t.id, 'name', t.name, 'parent_type_id', t.parent_type_id,
+      'parent_name', p.name, 'child_type_id', p.child_type_id, 'child_name', c.name,
+      'instance_count', (select count(*) from public.links l where l.trace_type_id = t.id)) as row
+    from public.trace_types t join public.item_types p on p.id = t.parent_type_id
+    left join public.item_types c on c.id = p.child_type_id
+  ) types
+$$;
+
+-- UUID keyset pagination avoids silently dropping events at PostgREST's row cap.
+-- Each page includes all children; the client sorts the completed list by event time.
+create or replace function public.list_trace_data(p_after uuid default null, p_limit int default 200)
+returns jsonb language sql stable security invoker set search_path = public, pg_temp as $$
+  select coalesce(jsonb_agg(row order by row->>'link_id'), '[]'::jsonb) from (
+    select public.get_link(l.link_id) || jsonb_build_object(
+      'parent', jsonb_build_object('id', i.id, 'type_name', t.name),
+      'children', (select jsonb_agg(jsonb_build_object('id', c.id, 'type_name', ct.name) order by c.id)
+        from public.link_items li join public.items c on c.id = li.child_item_id
+        join public.item_types ct on ct.id = c.item_type_id where li.link_id = l.link_id),
+      'actor_name', coalesce(p.full_name, 'Former team member'), 'location_name', loc.name) as row
+    from public.links l join public.items i on i.id = l.parent_item_id
+    join public.item_types t on t.id = i.item_type_id
+    left join public.profiles p on p.id = l.linked_by
+    left join public.locations loc on loc.location_id = l.location_id
+    where p_after is null or l.link_id > p_after
+    order by l.link_id limit greatest(1, least(coalesce(p_limit, 200), 500))
+  ) events
+$$;
+
+revoke all on function public.create_trace_type(uuid, text, uuid), public.remove_trace_type(uuid),
+  public.create_trace_link(uuid, uuid, uuid, jsonb, uuid, jsonb, timestamptz),
+  public.list_trace_types(), public.list_trace_data(uuid, int) from public, anon;
+grant execute on function public.create_trace_type(uuid, text, uuid), public.remove_trace_type(uuid),
+  public.create_trace_link(uuid, uuid, uuid, jsonb, uuid, jsonb, timestamptz),
+  public.list_trace_types(), public.list_trace_data(uuid, int) to authenticated;
+
+alter publication supabase_realtime add table links, trace_types;
+
+commit;
+
+-- ============================================================================
+-- Offline link sync. Run this section after Admin Trace Data on existing DBs.
+-- The expected identity travels with the device queue; a session change must
+-- never upload the previous employee's inputs under a different actor.
+-- ============================================================================
+
+create or replace function public.sync_trace_link(
+  p_expected_user_id uuid, p_expected_company_id uuid, p_trace_type_id uuid,
+  p_link_id uuid, p_parent_item_id uuid, p_child_item_ids jsonb,
+  p_location_id uuid, p_details jsonb, p_linked_at timestamptz
+) returns jsonb language plpgsql security definer set search_path = public, pg_temp as $$
+begin
+  if auth.uid() is null or auth.uid() is distinct from p_expected_user_id
+     or public.my_company_id() is null or public.my_company_id() is distinct from p_expected_company_id then
+    raise exception 'Sign in with the company account that captured this batch.' using errcode = '42501';
+  end if;
+  return public.create_trace_link(p_trace_type_id, p_link_id, p_parent_item_id, p_child_item_ids,
+    p_location_id, p_details, p_linked_at);
+end;
+$$;
+revoke all on function public.sync_trace_link(uuid, uuid, uuid, uuid, uuid, jsonb, uuid, jsonb, timestamptz) from public, anon;
+grant execute on function public.sync_trace_link(uuid, uuid, uuid, uuid, uuid, jsonb, uuid, jsonb, timestamptz) to authenticated;
 
 -- ============================================================================
 -- Account invites (Sprint 2, #5). Safe to run again on an existing project.

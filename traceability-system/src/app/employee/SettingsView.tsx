@@ -11,7 +11,7 @@ type SettingsViewProps = {
     onSignOut: () => void;
 };
 
-// Who's signed in, whether the app is online, and scans still waiting to upload.
+// Who's signed in, connection state, and complete linking batches waiting to upload.
 export default function SettingsViewPage({ profile, online, pendingCount, syncing, lastError, onSyncNow, onSignOut }: SettingsViewProps) {
     return (
         <section className="flex flex-col gap-4">
@@ -34,7 +34,7 @@ export default function SettingsViewPage({ profile, online, pendingCount, syncin
                     <dd className="text-sm font-semibold text-gray-900">{online ? "Online" : "Offline"}</dd>
                 </div>
                 <div className="flex justify-between">
-                    <dt className="text-sm font-normal text-gray-600">Waiting to upload</dt>
+                    <dt className="text-sm font-normal text-gray-600">Batches waiting to upload</dt>
                     <dd className="text-sm font-semibold text-gray-900">{pendingCount}</dd>
                 </div>
             </dl>
