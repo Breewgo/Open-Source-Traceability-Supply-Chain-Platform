@@ -7,14 +7,16 @@ import { Button, ErrorText, Input, Muted } from "@/components/ui";
 import ObjectQrPrint from "@/components/ObjectQrPrint";
 import { fetchObjectRecords, objectRecordsCsv, shortObjectId, type ObjectRecord } from "@/lib/objectRecords";
 
-type Props = { client: SupabaseClient; typeId: string; name: string };
+type Props = { client: SupabaseClient; typeId: string; name: string; onCreate: () => void; refreshVersion?: number };
 type Load = { client: SupabaseClient; typeId: string; revision: number; records: ObjectRecord[] | null; error: string };
 type View = { source: Load | null; query: string; page: number; selected: Set<string>; expanded: string | null };
 const freshView = (source: Load | null): View => ({ source, query: "", page: 1, selected: new Set(), expanded: null });
+const sameViewScope = (source: Load | null, current: Load | null) =>
+  source?.client === current?.client && source?.typeId === current?.typeId && source?.revision === current?.revision;
 const pageSize = 5;
 const cell = "whitespace-nowrap px-6 py-4";
 
-export default function ObjectRecordsTable({ client, typeId, name }: Props) {
+export default function ObjectRecordsTable({ client, typeId, name, onCreate, refreshVersion }: Props) {
   const [revision, setRevision] = useState(0);
   const [load, setLoad] = useState<Load | null>(null);
   const [view, setView] = useState<View>(() => freshView(null));
@@ -26,18 +28,21 @@ export default function ObjectRecordsTable({ client, typeId, name }: Props) {
         if (!controller.signal.aborted) setLoad({ client, typeId, revision, records, error: "" });
       },
       (cause) => {
-        if (!controller.signal.aborted) setLoad({ client, typeId, revision, records: null,
-          error: cause instanceof Error ? cause.message : String(cause) });
+        if (!controller.signal.aborted) setLoad((previous) => ({
+          client, typeId, revision,
+          records: previous?.client === client && previous.typeId === typeId && previous.revision === revision
+            ? previous.records : null,
+          error: cause instanceof Error ? cause.message : String(cause),
+        }));
       },
     );
     return () => controller.abort();
-  }, [client, typeId, revision]);
+  }, [client, typeId, revision, refreshVersion]);
 
   const current = load?.client === client && load.typeId === typeId && load.revision === revision ? load : null;
   const records = current?.records ?? null;
-  // Bind view state to the exact loaded result, so a reload/client change cannot
-  // reuse old selection, search or pagination with a different set of records.
-  const state = view.source === current ? view : freshView(current);
+  // Registration refreshes rows in the same view. Manual refresh and scope changes start over.
+  const state = sameViewScope(view.source, current) ? view : freshView(current);
   const search = state.query.trim().toLowerCase();
   const filtered = (records ?? []).filter((record) => record.id.toLowerCase().includes(search));
   const pages = Math.max(1, Math.ceil(filtered.length / pageSize));
@@ -49,7 +54,7 @@ export default function ObjectRecordsTable({ client, typeId, name }: Props) {
   const some = visible.some((record) => state.selected.has(record.id));
 
   function updateView(update: (previous: View) => View) {
-    setView((previous) => update(previous.source === current ? previous : freshView(current)));
+    setView((previous) => update(sameViewScope(previous.source, current) ? previous : freshView(current)));
   }
 
   function toggle(ids: string[], remove: boolean) {
@@ -91,18 +96,17 @@ export default function ObjectRecordsTable({ client, typeId, name }: Props) {
         <div className="flex flex-wrap items-start gap-3">
           <Button variant="secondary" disabled={!filtered.length} onClick={exportRecords}>Export</Button>
           <ObjectQrPrint key={`${typeId}:${revision}:${Boolean(records)}`} records={selected} name={name} />
-          <Link href="/items/new" className="rounded-lg bg-primary px-4 py-2.5 text-sm font-semibold text-white">
-            + Create instance
-          </Link>
+          <Button onClick={onCreate}>+ Create instance</Button>
           <Button variant="secondary" onClick={() => setRevision((value) => value + 1)}>Refresh records</Button>
         </div>
       </div>
 
-      {current?.error ? (
+      {current?.error && (
         <div><ErrorText>{current.error}</ErrorText>
           <Button variant="secondary" onClick={() => setRevision((value) => value + 1)}>Retry records</Button>
         </div>
-      ) : !records ? <Muted>Loading records…</Muted> : (
+      )}
+      {!records ? !current?.error && <Muted>Loading records…</Muted> : (
         <section aria-label={`${name} records`} className="overflow-hidden rounded-xl border border-gray-200 bg-white">
           <div className="overflow-x-auto">
             <table className="w-full min-w-[640px] text-left text-sm font-normal">

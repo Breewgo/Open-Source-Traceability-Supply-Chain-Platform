@@ -20,6 +20,12 @@ jest.mock("@/components/ObjectRecordsTable", () => ({
     <div data-testid="records">{name}:{typeId}</div>
   )),
 }));
+jest.mock("@/components/RegisterItem", () => ({
+  __esModule: true,
+  default: ({ dialog }: { dialog: { type: { name: string }; onRegistered: () => void } }) => (
+    <button type="button" onClick={dialog.onRegistered}>Register {dialog.type.name}</button>
+  ),
+}));
 const lib = jest.mocked(itemTypes);
 const client = {} as never;
 
@@ -37,8 +43,11 @@ const TRUCK: itemTypes.ItemTypeSummary = { id: "truck", name: "Truck", childType
 
 beforeEach(() => {
   jest.resetAllMocks();
-  jest.mocked(ObjectRecordsTable).mockImplementation(({ typeId, name }) => (
-    <div data-testid="records">{name}:{typeId}</div>
+  jest.mocked(ObjectRecordsTable).mockImplementation(({ typeId, name, onCreate }) => (
+    <>
+      <div data-testid="records">{name}:{typeId}</div>
+      <button type="button" onClick={onCreate}>Create instance</button>
+    </>
   ));
   lib.listItemTypes.mockResolvedValue([
     { ...BIN, fields: BIN.fields.map((field) => ({ ...field })) }, { ...TRUCK },
@@ -58,7 +67,7 @@ async function selectTruck() {
 
 it("preserves field metadata, counts, containment, form actions and Back", async () => {
   const onBack = jest.fn();
-  render(<ItemTypesScreen companyId="co-1" client={client} onBack={onBack} />);
+  render(<ItemTypesScreen companyId="co-1" userId="u1" client={client} onBack={onBack} />);
   expect((await screen.findByRole("button", { name: "Bin" })).getAttribute("aria-pressed")).toBe("true");
   fireEvent.click(screen.getByText("Object details: Bin"));
   expect(screen.getByText("2 fields · 4 registered")).toBeTruthy();
@@ -77,7 +86,7 @@ it("preserves field metadata, counts, containment, form actions and Back", async
 });
 
 it("opens the builder without fetching the catalog again and restores focus on Escape", async () => {
-  render(<ItemTypesScreen companyId="co-1" client={client} />);
+  render(<ItemTypesScreen companyId="co-1" userId="u1" client={client} />);
   await selectTruck();
   const records = screen.getByTestId("records");
   const add = screen.getByRole("button", { name: "+ Add object" });
@@ -97,7 +106,7 @@ it("opens the builder without fetching the catalog again and restores focus on E
 it("edits the selected type, retains its draft on failure, and refreshes the mounted table after saving", async () => {
   lib.loadItemType.mockResolvedValue({ id: "truck", name: "Truck", childTypeId: "bin", fields: [] });
   lib.saveItemType.mockRejectedValueOnce(new Error("Network unavailable")).mockResolvedValueOnce(undefined);
-  render(<ItemTypesScreen companyId="co-1" client={client} />);
+  render(<ItemTypesScreen companyId="co-1" userId="u1" client={client} />);
   await selectTruck();
   const records = screen.getByTestId("records");
   fireEvent.click(screen.getByRole("button", { name: "Edit Object" }));
@@ -119,7 +128,7 @@ it("edits the selected type, retains its draft on failure, and refreshes the mou
 
 it("deletes an unused type after asking", async () => {
   lib.deleteItemType.mockResolvedValue(undefined);
-  render(<ItemTypesScreen companyId="co-1" client={client} />);
+  render(<ItemTypesScreen companyId="co-1" userId="u1" client={client} />);
   await selectTruck();
   fireEvent.click(screen.getByRole("button", { name: /Delete Object/ }));
   const dialog = screen.getByRole("alertdialog", { name: "Delete Truck?" });
@@ -136,7 +145,7 @@ it("deletes an unused type after asking", async () => {
 
 it.each([1, 4])("blocks deletion of an object with %i registered items", async (count) => {
   lib.listItemTypes.mockResolvedValue([{ ...BIN, itemCount: count }]);
-  render(<ItemTypesScreen companyId="co-1" client={client} />);
+  render(<ItemTypesScreen companyId="co-1" userId="u1" client={client} />);
   await screen.findByRole("button", { name: "Bin" });
   fireEvent.click(screen.getByRole("button", { name: /Delete Object/ }));
   const dialog = screen.getByRole("alertdialog");
@@ -149,7 +158,7 @@ it.each([1, 4])("blocks deletion of an object with %i registered items", async (
 
 it("keeps a failed deletion recoverable and retries the same selected object", async () => {
   lib.deleteItemType.mockRejectedValueOnce(new Error("Only admins can delete item types.")).mockResolvedValueOnce(undefined);
-  render(<ItemTypesScreen companyId="co-1" client={client} />);
+  render(<ItemTypesScreen companyId="co-1" userId="u1" client={client} />);
   await selectTruck();
   fireEvent.click(screen.getByRole("button", { name: /Delete Object/ }));
   await act(async () => fireEvent.click(screen.getByRole("button", { name: "Yes, delete" })));
@@ -164,7 +173,7 @@ it("keeps a failed deletion recoverable and retries the same selected object", a
 
 it("does not invent object categories when none have been configured", async () => {
   lib.listItemTypes.mockResolvedValueOnce([]);
-  render(<ItemTypesScreen companyId="co-1" client={client} />);
+  render(<ItemTypesScreen companyId="co-1" userId="u1" client={client} />);
   expect(await screen.findByText(/No item types yet/)).toBeTruthy();
   expect((screen.getByRole("button", { name: /Delete Object/ }) as HTMLButtonElement).disabled).toBe(true);
   expect((screen.getByRole("button", { name: "Edit Object" }) as HTMLButtonElement).disabled).toBe(true);
@@ -175,7 +184,7 @@ it("does not invent object categories when none have been configured", async () 
 
 it("shows load failures and Retry recovers without changing any object", async () => {
   lib.listItemTypes.mockRejectedValueOnce("JWT expired").mockResolvedValueOnce([BIN]);
-  render(<ItemTypesScreen companyId="co-1" client={client} />);
+  render(<ItemTypesScreen companyId="co-1" userId="u1" client={client} />);
   expect(await screen.findByRole("alert")).toHaveProperty("textContent", "JWT expired");
   fireEvent.click(screen.getByRole("button", { name: "Retry objects" }));
   await screen.findByRole("button", { name: "Bin" });
@@ -186,7 +195,7 @@ it("shows load failures and Retry recovers without changing any object", async (
 it("does not send duplicate delete requests while confirmation is pending", async () => {
   const deletion = deferred<void>();
   lib.deleteItemType.mockReturnValueOnce(deletion.promise);
-  render(<ItemTypesScreen companyId="co-1" client={client} />);
+  render(<ItemTypesScreen companyId="co-1" userId="u1" client={client} />);
   await selectTruck();
   fireEvent.click(screen.getByRole("button", { name: /Delete Object/ }));
   const confirm = screen.getByRole("button", { name: "Yes, delete" });
@@ -204,7 +213,7 @@ it("does not send duplicate delete requests while confirmation is pending", asyn
 
 it("does not repeat a successful deletion when the subsequent reload fails", async () => {
   lib.deleteItemType.mockResolvedValue(undefined);
-  render(<ItemTypesScreen companyId="co-1" client={client} />);
+  render(<ItemTypesScreen companyId="co-1" userId="u1" client={client} />);
   await selectTruck();
   lib.listItemTypes.mockRejectedValueOnce(new Error("Reload failed"));
   fireEvent.click(screen.getByRole("button", { name: /Delete Object/ }));
@@ -219,7 +228,7 @@ it("does not repeat a successful deletion when the subsequent reload fails", asy
 });
 
 it("closes an old confirmation when another object is selected", async () => {
-  render(<ItemTypesScreen companyId="co-1" client={client} />);
+  render(<ItemTypesScreen companyId="co-1" userId="u1" client={client} />);
   await screen.findByRole("button", { name: "Bin" });
   fireEvent.click(screen.getByRole("button", { name: /Delete Object/ }));
   await selectTruck();
@@ -230,8 +239,8 @@ it("closes an old confirmation when another object is selected", async () => {
 it("ignores an old client's late response", async () => {
   const old = deferred<itemTypes.ItemTypeSummary[]>();
   lib.listItemTypes.mockReturnValueOnce(old.promise).mockResolvedValueOnce([TRUCK]);
-  const { rerender } = render(<ItemTypesScreen companyId="co-1" client={client} />);
-  rerender(<ItemTypesScreen companyId="co-1" client={{} as never} />);
+  const { rerender } = render(<ItemTypesScreen companyId="co-1" userId="u1" client={client} />);
+  rerender(<ItemTypesScreen companyId="co-1" userId="u1" client={{} as never} />);
   await screen.findByRole("button", { name: "Truck" });
   await act(async () => old.resolve([BIN]));
   expect(screen.queryByRole("button", { name: "Bin" })).toBeNull();
@@ -241,8 +250,20 @@ it("ignores an old client's late response", async () => {
 it("ignores a pending load's rejection after unmount", async () => {
   const old = deferred<itemTypes.ItemTypeSummary[]>();
   lib.listItemTypes.mockReturnValueOnce(old.promise);
-  const { unmount } = render(<ItemTypesScreen companyId="co-1" client={client} />);
+  const { unmount } = render(<ItemTypesScreen companyId="co-1" userId="u1" client={client} />);
   unmount();
   await act(async () => old.reject(new Error("Late load failure")));
   expect(screen.queryByRole("alert")).toBeNull();
+});
+
+it("refreshes the selected object's record list and count after registration", async () => {
+  render(<ItemTypesScreen companyId="co-1" userId="u1" client={client} />);
+  await selectTruck();
+  const records = screen.getByTestId("records");
+  fireEvent.click(screen.getByRole("button", { name: "Create instance" }));
+  lib.listItemTypes.mockResolvedValueOnce([BIN, { ...TRUCK, itemCount: 1 }]);
+  fireEvent.click(screen.getByRole("button", { name: "Register Truck" }));
+  expect(await screen.findByText("0 fields · 1 registered · contains Bin")).toBeTruthy();
+  expect(screen.getByTestId("records")).toBe(records);
+  expect(jest.mocked(ObjectRecordsTable).mock.lastCall?.[0]).toMatchObject({ typeId: "truck", refreshVersion: 1 });
 });

@@ -6,18 +6,20 @@ import AdminFormDialog from "@/components/AdminFormDialog";
 import ItemTypeBuilder from "@/components/ItemTypeBuilder";
 import { Button, ErrorText, Muted } from "@/components/ui";
 import ObjectRecordsTable from "@/components/ObjectRecordsTable";
+import RegisterItem from "@/components/RegisterItem";
 import { FIELD_TYPES, deleteItemType, listItemTypes, type ItemTypeDraft, type ItemTypeSummary } from "@/lib/itemTypes";
 
 const typeLabel = Object.fromEntries(FIELD_TYPES.map((t) => [t.value, t.label]));
 type LoadedTypes = { client: SupabaseClient; revision: number; types: ItemTypeSummary[] | null; error: string };
-type Panel = { kind: "add" } | { kind: "edit" | "delete"; typeId: string };
+type Panel = { kind: "add" } | { kind: "edit" | "delete" | "register"; typeId: string };
 
 // Admin: every item type with its fields. Create, edit or delete types here.
-export default function ItemTypesScreen({ client, companyId, onBack }: {
-  client: SupabaseClient; companyId: string; onBack?: () => void;
+export default function ItemTypesScreen({ client, companyId, userId, onBack }: {
+  client: SupabaseClient; companyId: string; userId: string; onBack?: () => void;
 }) {
   const [loaded, setLoaded] = useState<LoadedTypes | null>(null);
   const [revision, setRevision] = useState(0);
+  const [recordsRevision, setRecordsRevision] = useState(0);
   const [selectedId, setSelectedId] = useState("");
   const [error, setError] = useState("");
   const [panel, setPanel] = useState<Panel | null>(null);
@@ -47,6 +49,7 @@ export default function ItemTypesScreen({ client, companyId, onBack }: {
   const types = current?.types ?? null;
   const selected = types?.find((type) => type.id === selectedId) ?? types?.[0] ?? null;
   const target = panel?.kind === "delete" ? types?.find((type) => type.id === panel.typeId) : null;
+  const registering = panel?.kind === "register" ? types?.find((type) => type.id === panel.typeId) : null;
 
   function open(next: Panel | null) {
     setNotice("");
@@ -152,7 +155,8 @@ export default function ItemTypesScreen({ client, companyId, onBack }: {
 
         </details>
       )}
-      {selected && <ObjectRecordsTable key={selected.id} client={client} typeId={selected.id} name={selected.name} />}
+      {selected && <ObjectRecordsTable key={selected.id} client={client} typeId={selected.id} name={selected.name}
+        refreshVersion={recordsRevision} onCreate={() => open({ kind: "register", typeId: selected.id })} />}
       {types && (panel?.kind === "add" || panel?.kind === "edit") && (
         <ItemTypeBuilder key={panel.kind === "edit" ? `editor:${panel.typeId}` : "editor:new"} client={client} companyId={companyId}
           typeId={panel.kind === "edit" ? panel.typeId : undefined}
@@ -177,6 +181,14 @@ export default function ItemTypesScreen({ client, companyId, onBack }: {
             )}
           </div>
         </AdminFormDialog>
+      )}
+      {registering && (
+        <RegisterItem client={client} companyId={companyId} userId={userId}
+          dialog={{ type: registering, onClose: () => open(null), onRegistered: () => {
+            setSelectedId(registering.id);
+            setRecordsRevision((value) => value + 1);
+            setRevision((value) => value + 1);
+          } }} />
       )}
     </main>
   );

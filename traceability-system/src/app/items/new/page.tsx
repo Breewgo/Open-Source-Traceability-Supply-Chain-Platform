@@ -25,7 +25,7 @@ export default function RegisterItemPage() {
             <p className="text-xs font-medium text-gray-600">Items / New</p>
             <h1 className="text-2xl font-bold text-gray-900">Register an item</h1>
           </div>
-          <RegisterItem client={supabase!} userId={session.user.id} profile={profile} />
+          <RegisterItem client={supabase!} userId={session.user.id} companyId={profile.company_id} />
         </main>
       )}
     </RequireRole>

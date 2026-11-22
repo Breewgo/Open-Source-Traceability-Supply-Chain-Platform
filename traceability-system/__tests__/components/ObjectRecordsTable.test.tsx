@@ -48,7 +48,7 @@ async function exportedText() {
 }
 
 it("loads the selected type and renders real identifiers with bounded pagination", async () => {
-  render(<ObjectRecordsTable client={client} typeId="bins" name="Bin" />);
+  render(<ObjectRecordsTable onCreate={jest.fn()} client={client} typeId="bins" name="Bin" />);
   expect(screen.getByText("Loading records…")).toBeTruthy();
   expect((screen.getByRole("button", { name: "Export" }) as HTMLButtonElement).disabled).toBe(true);
   await screen.findByRole("table", { name: "Registered Bin records" });
@@ -67,7 +67,7 @@ it("loads the selected type and renders real identifiers with bounded pagination
 });
 
 it("selects only the current page, preserves other pages and reports mixed selection", async () => {
-  render(<ObjectRecordsTable client={client} typeId="bins" name="Bin" />);
+  render(<ObjectRecordsTable onCreate={jest.fn()} client={client} typeId="bins" name="Bin" />);
   await screen.findByText(id(1));
   fireEvent.click(screen.getByRole("checkbox", { name: `Select ${id(1)}` }));
   const all = screen.getByRole("checkbox", { name: "Select all records on this page" }) as HTMLInputElement;
@@ -90,7 +90,7 @@ it("displays each record's creation time in the Created column", async () => {
     { id: id(1), created_at: "2026-11-06T18:00:00+00:00" },
     { id: id(2), created_at: "2026-11-07T21:30:00+00:00" },
   ]);
-  render(<ObjectRecordsTable client={client} typeId="bins" name="Bin" />);
+  render(<ObjectRecordsTable onCreate={jest.fn()} client={client} typeId="bins" name="Bin" />);
   const table = await screen.findByRole("table", { name: "Registered Bin records" });
   expect(within(table).getAllByRole("columnheader").map((header) => header.textContent)).toEqual([
     "", "Bin ID", "UUID", "Created", "Actions",
@@ -108,7 +108,7 @@ it("displays each record's creation time in the Created column", async () => {
 
 it("filters case-insensitively, resets page/selection and handles zero matches", async () => {
   fetchRecords.mockResolvedValue([{ ...record(1), id: "abcdefab-0000-0000-0000-000000000001" }, ...rows(7)]);
-  render(<ObjectRecordsTable client={client} typeId="bins" name="Bin" />);
+  render(<ObjectRecordsTable onCreate={jest.fn()} client={client} typeId="bins" name="Bin" />);
   await screen.findByText(id(1));
   fireEvent.click(screen.getByRole("checkbox", { name: `Select ${id(1)}` }));
   fireEvent.click(screen.getByRole("button", { name: "Next page" }));
@@ -122,7 +122,7 @@ it("filters case-insensitively, resets page/selection and handles zero matches",
 });
 
 it("exports selected records across pages and releases the download resource", async () => {
-  render(<ObjectRecordsTable client={client} typeId="bins" name="Bin" />);
+  render(<ObjectRecordsTable onCreate={jest.fn()} client={client} typeId="bins" name="Bin" />);
   await screen.findByText(id(1));
   fireEvent.click(screen.getByRole("checkbox", { name: `Select ${id(1)}` }));
   fireEvent.click(screen.getByRole("button", { name: "Next page" }));
@@ -135,7 +135,7 @@ it("exports selected records across pages and releases the download resource", a
 });
 
 it("exports all filtered records when there is no explicit selection", async () => {
-  render(<ObjectRecordsTable client={client} typeId="bins" name="Bin" />);
+  render(<ObjectRecordsTable onCreate={jest.fn()} client={client} typeId="bins" name="Bin" />);
   await screen.findByText(id(1));
   fireEvent.change(screen.getByRole("searchbox"), { target: { value: "00000007" } });
   fireEvent.click(screen.getByRole("button", { name: "Export" }));
@@ -146,7 +146,7 @@ it("exports all filtered records when there is no explicit selection", async () 
 it("clears selection and pagination on refresh even when the server returns the same array", async () => {
   const sameArray = rows(7);
   fetchRecords.mockResolvedValue(sameArray);
-  render(<ObjectRecordsTable client={client} typeId="bins" name="Bin" />);
+  render(<ObjectRecordsTable onCreate={jest.fn()} client={client} typeId="bins" name="Bin" />);
   await screen.findByText(id(1));
   fireEvent.click(screen.getByRole("checkbox", { name: `Select ${id(1)}` }));
   fireEvent.click(screen.getByRole("button", { name: "Next page" }));
@@ -159,9 +159,9 @@ it("clears selection and pagination on refresh even when the server returns the 
 it("hides old rows on a category change and ignores a late response from the old category", async () => {
   const old = deferred<ObjectRecord[]>();
   fetchRecords.mockReturnValueOnce(old.promise).mockResolvedValueOnce([record(50)]);
-  const { rerender } = render(<ObjectRecordsTable client={client} typeId="bins" name="Bin" />);
+  const { rerender } = render(<ObjectRecordsTable onCreate={jest.fn()} client={client} typeId="bins" name="Bin" />);
   const oldSignal = fetchRecords.mock.calls[0][2]!;
-  rerender(<ObjectRecordsTable client={client} typeId="trucks" name="Truck" />);
+  rerender(<ObjectRecordsTable onCreate={jest.fn()} client={client} typeId="trucks" name="Truck" />);
   expect(oldSignal.aborted).toBe(true);
   await screen.findByText(id(50));
   await act(async () => old.resolve([record(1)]));
@@ -173,9 +173,9 @@ it("clears visible data on a client change and never shows a rejected stale load
   const otherClient = {} as never;
   const pending = deferred<ObjectRecord[]>();
   fetchRecords.mockResolvedValueOnce(rows(1)).mockReturnValueOnce(pending.promise);
-  const { rerender, unmount } = render(<ObjectRecordsTable client={client} typeId="bins" name="Bin" />);
+  const { rerender, unmount } = render(<ObjectRecordsTable onCreate={jest.fn()} client={client} typeId="bins" name="Bin" />);
   await screen.findByText(id(1));
-  rerender(<ObjectRecordsTable client={otherClient} typeId="bins" name="Bin" />);
+  rerender(<ObjectRecordsTable onCreate={jest.fn()} client={otherClient} typeId="bins" name="Bin" />);
   expect(screen.queryByText(id(1))).toBeNull();
   const signal = fetchRecords.mock.calls[1][2]!;
   unmount();
@@ -186,7 +186,7 @@ it("clears visible data on a client change and never shows a rejected stale load
 
 it("shows a failed load and lets Retry recover without old rows or selection", async () => {
   fetchRecords.mockRejectedValueOnce("Offline").mockResolvedValueOnce(rows(1));
-  render(<ObjectRecordsTable client={client} typeId="bins" name="Bin" />);
+  render(<ObjectRecordsTable onCreate={jest.fn()} client={client} typeId="bins" name="Bin" />);
   expect(await screen.findByRole("alert")).toHaveProperty("textContent", "Offline");
   expect(screen.queryByRole("table")).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "Retry records" }));
@@ -194,11 +194,13 @@ it("shows a failed load and lets Retry recover without old rows or selection", a
   expect(screen.queryByRole("alert")).toBeNull();
 });
 
-it("provides an honest empty state, registration link and row consumer action", async () => {
+it("provides an honest empty state, opens registration and links to the consumer page", async () => {
   fetchRecords.mockResolvedValueOnce([]).mockResolvedValueOnce(rows(1));
-  render(<ObjectRecordsTable client={client} typeId="bins" name="Bin" />);
+  const onCreate = jest.fn();
+  render(<ObjectRecordsTable onCreate={onCreate} client={client} typeId="bins" name="Bin" />);
   expect((await screen.findByText("No Bin instances yet.")).closest("td")?.colSpan).toBe(5);
-  expect(screen.getByRole("link", { name: "+ Create instance" }).getAttribute("href")).toBe("/items/new");
+  fireEvent.click(screen.getByRole("button", { name: "+ Create instance" }));
+  expect(onCreate).toHaveBeenCalledTimes(1);
   expect((screen.getByRole("checkbox", { name: "Select all records on this page" }) as HTMLInputElement).disabled).toBe(true);
   fireEvent.click(screen.getByRole("button", { name: "Refresh records" }));
   await screen.findByText(id(1));
