@@ -56,9 +56,33 @@ create table items (
   created_at timestamptz not null default now()
 );
 
+-- Tracks production stage that is in process; an expected time can be set to check tardiness.
+create table production_stages (
+  id uuid primary key default gen_random_uuid(),
+  company_id uuid not null references companies(id),
+  name text not null,
+  sort_order int not null default 0,
+  max_duration_hours int,
+  unique (company_id, name)
+);
+
+-- Records every time an item moves to a new production stage
+create table item_stage_history (
+  id uuid primary key default gen_random_uuid(),
+  company_id uuid not null references companies(id),
+  item_id uuid not null references items(id),
+  stage_id uuid not null references production_stages(id),
+  entered_at timestamptz not null default now(),
+  changed_by uuid references profiles(id),
+  source_link_id uuid references links(link_id)
+);
+
 create index on item_types (company_id);
 create index on field_definitions (item_type_id, sort_order);
 create index on items (company_id, item_type_id);
+
+create index on production_stages (company_id, sort_order);
+create index on item_stage_history (company_id, item_id, entered_at desc);
 
 -- ---------- Helper functions (used by RLS) ----------
 -- security definer so they can read profiles without recursing through RLS.
