@@ -76,10 +76,11 @@ export default function TraceDataScreen({
       </div>
 
       <div className="flex flex-col gap-3">
-        <div className="flex flex-wrap items-center gap-3">
-          <div role="group" aria-label="Trace type" className="flex flex-wrap gap-3">
+        <div className="flex flex-col gap-3 lg:flex-row lg:items-start">
+          <div role="group" aria-label="Trace type" className="flex min-w-0 flex-wrap gap-3 lg:flex-1">
             {categories.map((type) => (
               <Button key={type.id} aria-pressed={selectedTypeId === type.id} disabled={locked}
+                className="max-w-full wrap-anywhere"
                 variant={selectedTypeId === type.id ? "primary" : "secondary"}
                 onClick={() => {
                   onSelectType(type.id);
@@ -90,14 +91,17 @@ export default function TraceDataScreen({
               </Button>
             ))}
           </div>
-          <Button variant="secondary" disabled={!onAddTrace}
-            onClick={onAddTrace}>
-            <span aria-hidden="true">+</span> Add Trace
-          </Button>
-          <Button variant="secondary" disabled={!onDeleteTrace}
-            onClick={onDeleteTrace}>
-            <span aria-hidden="true">−</span> Remove Trace
-          </Button>
+          <div role="group" aria-label="Trace actions"
+            className="flex flex-wrap justify-end gap-2 border-t border-gray-300 pt-3 lg:shrink-0 lg:border-l lg:border-t-0 lg:pl-4 lg:pt-0">
+            <Button variant="secondary" disabled={!onAddTrace}
+              onClick={onAddTrace}>
+              <span aria-hidden="true">+</span> Add Trace
+            </Button>
+            <Button variant="secondary" disabled={!onDeleteTrace}
+              onClick={onDeleteTrace}>
+              <span aria-hidden="true">−</span> Remove Trace
+            </Button>
+          </div>
         </div>
 
         <div className="flex flex-wrap items-center justify-between gap-3">

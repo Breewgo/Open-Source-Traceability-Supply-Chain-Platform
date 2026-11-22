@@ -98,24 +98,28 @@ export default function ItemTypesScreen({ client, companyId, userId, onBack }: {
         </div>
         {onBack && <Button variant="secondary" onClick={onBack} disabled={deleting}>Back</Button>}
       </header>
-      <div className="flex flex-wrap items-center gap-3" aria-label="Object controls">
-        <div role="group" aria-label="Objects" className="flex flex-wrap gap-3">
+      <div className="flex flex-col gap-3 lg:flex-row lg:items-start" aria-label="Object controls">
+        <div role="group" aria-label="Objects" className="flex min-w-0 flex-wrap gap-3 lg:flex-1">
           {types?.map((type) => (
             <Button key={type.id} variant={selected?.id === type.id ? "primary" : "secondary"}
+              className="max-w-full wrap-anywhere"
               aria-pressed={selected?.id === type.id} disabled={deleting}
               onClick={() => { setSelectedId(type.id); open(null); }}>
               {type.name}
             </Button>
           ))}
         </div>
-        <Button variant="secondary" disabled={!types || deleting} onClick={() => open({ kind: "add" })}>+ Add object</Button>
-        <Button variant="secondary" disabled={!selected || deleting} onClick={() => {
-          if (!selected) return;
-          open({ kind: "delete", typeId: selected.id });
-        }}>− Delete Object</Button>
-        <Button variant="secondary" disabled={!selected || deleting} onClick={() => {
-          if (selected) open({ kind: "edit", typeId: selected.id });
-        }}>Edit Object</Button>
+        <div role="group" aria-label="Object actions"
+          className="flex flex-wrap justify-end gap-2 border-t border-gray-300 pt-3 lg:shrink-0 lg:border-l lg:border-t-0 lg:pl-4 lg:pt-0">
+          <Button variant="secondary" disabled={!types || deleting} onClick={() => open({ kind: "add" })}>+ Add object</Button>
+          <Button variant="secondary" disabled={!selected || deleting} onClick={() => {
+            if (!selected) return;
+            open({ kind: "delete", typeId: selected.id });
+          }}>− Delete Object</Button>
+          <Button variant="secondary" disabled={!selected || deleting} onClick={() => {
+            if (selected) open({ kind: "edit", typeId: selected.id });
+          }}>Edit Object</Button>
+        </div>
       </div>
       {notice && (
         <p role="status" className="mb-2 text-sm text-green-800">
