@@ -40,14 +40,11 @@ export default function TraceMap({
         {error ? (
           <p role="alert">{error}</p>
         ) : validStops.length === 0 ? (
-          <p>No truck addresses are linked to this item’s trips yet.</p>
+          <p>No finalized shipping route is available for this item yet.</p>
         ) : !hasRoute ? (
           <p>A driving route will appear when this item has trips with at least two truck addresses.</p>
         ) : (
-          <p>
-            Showing truck addresses for this route in scan order, connected by an OSRM driving
-            route. Stop names are labels; truck addresses determine map locations.
-          </p>
+          <p>Follow this finalized route from stop to stop.</p>
         )}
         {invalidLocationCount > 0 && (
           <p role="alert" className="mt-1 text-amber-800">

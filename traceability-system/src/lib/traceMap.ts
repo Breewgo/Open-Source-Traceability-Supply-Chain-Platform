@@ -36,8 +36,10 @@ type AddressData = {
 };
 type TruckRow = {
   id: string;
-  data: (AddressData & { label?: string | null }) | null;
+  item_type_id: string;
+  data: (AddressData & Record<string, unknown>) | null;
 };
+type FieldDefinitionRow = { item_type_id: string; key: string; label: string };
 type StopCoords = Pick<TraceMapStop, "latitude" | "longitude">;
 
 const NOMINATIM_URL = "https://nominatim.openstreetmap.org/search";
@@ -62,6 +64,24 @@ function addressKey(address: AddressData): string {
   return [address.street, address.city, address.state, address.postal, address.country]
     .map((part) => part?.trim().toLowerCase() ?? "")
     .join("|");
+}
+
+function readLocationName(data: TruckRow["data"], fields: FieldDefinitionRow[] = []): string {
+  if (!data) return "";
+  const field = fields.find(
+    (candidate) =>
+      candidate.key.trim().toLowerCase() === "location" ||
+      candidate.key.trim().toLowerCase() === "location_name" ||
+      candidate.label.trim().toLowerCase() === "location name"
+  );
+  const values = [
+    data.location,
+    data.location_name,
+    data["Location Name"],
+    field ? data[field.key] : undefined,
+    field ? data[field.label] : undefined,
+  ];
+  return values.find((value): value is string => typeof value === "string" && value.trim().length > 0)?.trim() ?? "";
 }
 
 async function geocodeAddress(address: AddressData): Promise<StopCoords> {
@@ -122,19 +142,53 @@ export async function getTraceMapStops(itemID: string): Promise<TraceMapResult> 
   const { data, error } = await client.rpc("trace_stops", { p_item_id: itemID });
   if (error) throw new Error(error.message);
 
-  const rows = (data ?? []) as StopRow[];
+  return mapTraceRows(client, (data ?? []) as StopRow[]);
+}
+
+export async function getTraceMapRoute(routeID: string): Promise<TraceMapResult> {
+  const client = createAdminClient();
+  if (!client) throw new Error("Truck route lookup requires SUPABASE_SERVICE_ROLE_KEY.");
+
+  const { data, error } = await client.rpc("trace_route_stops", { p_route_id: routeID });
+  if (error) throw new Error(error.message);
+
+  return mapTraceRows(client, (data ?? []) as StopRow[]);
+}
+
+async function mapTraceRows(
+  client: NonNullable<ReturnType<typeof createAdminClient>>,
+  rows: StopRow[]
+): Promise<TraceMapResult> {
   const truckIds = [...new Set(rows.map((stop) => stop.truck_item_id))];
   if (truckIds.length === 0) return { stops: [], unresolvedAddressCount: 0 };
 
   const { data: truckData, error: truckError } = await client
     .from("items")
-    .select("id, data")
+    .select("id, item_type_id, data")
     .in("id", truckIds);
   if (truckError) throw new Error(truckError.message);
 
-  const trucks = new Map(
-    ((truckData ?? []) as TruckRow[]).map((truck) => [truck.id, truck.data])
-  );
+  const truckRows = (truckData ?? []) as TruckRow[];
+  const trucks = new Map(truckRows.map((truck) => [truck.id, truck]));
+  const truckTypesMissingLocation = [
+    ...new Set(
+      truckRows
+        .filter((truck) => !readLocationName(truck.data))
+        .map((truck) => truck.item_type_id)
+    ),
+  ];
+  let fieldsByType = new Map<string, FieldDefinitionRow[]>();
+  if (truckTypesMissingLocation.length > 0) {
+    const { data: fields, error: fieldsError } = await client
+      .from("field_definitions")
+      .select("item_type_id, key, label")
+      .in("item_type_id", truckTypesMissingLocation);
+    if (fieldsError) throw new Error(fieldsError.message);
+    fieldsByType = new Map<string, FieldDefinitionRow[]>();
+    for (const field of (fields ?? []) as FieldDefinitionRow[]) {
+      fieldsByType.set(field.item_type_id, [...(fieldsByType.get(field.item_type_id) ?? []), field]);
+    }
+  }
   const stops: TraceMapStop[] = [];
   const seenTripIds = new Set<string>();
   let unresolvedAddressCount = 0;
@@ -142,8 +196,10 @@ export async function getTraceMapStops(itemID: string): Promise<TraceMapResult> 
     if (seenTripIds.has(stop.trip_id)) continue;
     seenTripIds.add(stop.trip_id);
 
-    const truckData = trucks.get(stop.truck_item_id);
-    if (!truckData) throw new Error("A scanned trip's truck item could not be found.");
+    const truck = trucks.get(stop.truck_item_id);
+    if (!truck) throw new Error("A scanned trip's truck item could not be found.");
+    const truckData = truck.data;
+    if (!truckData) throw new Error("A scanned trip's truck item has no saved data.");
 
     let coordinates: StopCoords;
     try {
@@ -154,13 +210,10 @@ export async function getTraceMapStops(itemID: string): Promise<TraceMapResult> 
       continue;
     }
 
-    const addressLabel = [truckData.street, truckData.city, truckData.state]
-      .filter(Boolean)
-      .join(", ");
     stops.push({
       id: `truck-${stop.trip_id}`,
       tripId: stop.trip_id,
-      label: truckData.location || truckData.label || addressLabel || "Truck",
+      label: readLocationName(truckData, fieldsByType.get(truck.item_type_id)) || "Truck",
       latitude: coordinates.latitude,
       longitude: coordinates.longitude,
       recordedAt: stop.recorded_at,

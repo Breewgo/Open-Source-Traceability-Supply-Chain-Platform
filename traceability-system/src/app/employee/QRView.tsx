@@ -1,9 +1,10 @@
 import dynamic from "next/dynamic";
 import Link from "next/link";
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useRef, useState, useSyncExternalStore } from "react";
 import Button from '../../components/ButtonMobile';
 import { parseItemId } from "@/lib/qr";
-import { newScan, newTrip, newTripStop, scanQueue, type QueuedScan, type QueuedTrip, type QueuedTripStop, type ScanQueue } from "@/lib/scanQueue";
+import { newRouteSession, newScan, newTrip, newTripStop, scanQueue, type QueuedScan, type QueuedTrip, type QueuedTripStop, type ScanQueue } from "@/lib/scanQueue";
+import { supabase } from "@/lib/supabase";
 
 const ExpoQRScanner = dynamic(
     () => import("../../components/ExpoQRScanner"),
@@ -20,8 +21,49 @@ type QRViewProps = {
 };
 
 const shortId = (id: string) => id.slice(-6);
+type ItemField = { key: string; label: string };
+
+function readLocationName(data: unknown, fields: ItemField[] = []): string {
+    if (typeof data !== "object" || data === null) return "";
+    const values = data as Record<string, unknown>;
+    const locationField = fields.find(
+        (field) =>
+            field.key.trim().toLowerCase() === "location" ||
+            field.key.trim().toLowerCase() === "location_name" ||
+            field.label.trim().toLowerCase() === "location name"
+    );
+    const candidates = [
+        values.location,
+        values.location_name,
+        values["Location Name"],
+        locationField ? values[locationField.key] : undefined,
+        locationField ? values[locationField.label] : undefined,
+    ];
+    return candidates.find((value): value is string => typeof value === "string" && value.trim().length > 0)?.trim() ?? "";
+}
+
+const ROUTE_SESSION_EVENT = "trace-route-session-change";
+
+function subscribeToRouteSession(onChange: () => void) {
+    window.addEventListener(ROUTE_SESSION_EVENT, onChange);
+    return () => window.removeEventListener(ROUTE_SESSION_EVENT, onChange);
+}
+
+function serverRouteSessionSnapshot() {
+    return null;
+}
 
 export default function QRViewPage({ userId, companyId, pendingCount, online, onQueued, queue = scanQueue }: QRViewProps) {
+    const routeSessionStorageKey = `trace-route-session:${companyId}:${userId}`;
+    const getRouteSessionSnapshot = useCallback(
+        () => window.sessionStorage.getItem(routeSessionStorageKey),
+        [routeSessionStorageKey]
+    );
+    const routeSessionId = useSyncExternalStore(
+        subscribeToRouteSession,
+        getRouteSessionSnapshot,
+        serverRouteSessionSnapshot
+    );
 
     // One scan per bin, made the moment its code is read: that's the scan's id and
     // its scanned_at time, however long it takes to press Proceed.
@@ -33,93 +75,150 @@ export default function QRViewPage({ userId, companyId, pendingCount, online, on
     const [saving, setSaving] = useState(false);
     const [notice, setNotice] = useState("");
 
-    // Every scan belongs to the latest recorded stop.
+    // Product scans link to the current truck location in the active route.
     const [trip, setTrip] = useState<QueuedTrip | null>(null);
-    const [routeSessionId, setRouteSessionId] = useState<string | null>(null);
     const [activeStop, setActiveStop] = useState<QueuedTripStop | null>(null);
-    const [nextStopOrder, setNextStopOrder] = useState(1);
-    const [stopLabel, setStopLabel] = useState("");
-    const [recording, setRecording] = useState(false);
+    const [addingLocation, setAddingLocation] = useState(false);
+    const addingLocationRef = useRef(false);
+    const [finalizingRoute, setFinalizingRoute] = useState(false);
     const [pickingTruck, setPickingTruck] = useState(false);
     // Refs so the camera callback (addBin) always reads the latest values.
     const tripRef = useRef<QueuedTrip | null>(null);
     const routeSessionIdRef = useRef<string | null>(null);
     const activeStopRef = useRef<QueuedTripStop | null>(null);
     const pickingTruckRef = useRef(false);
+    const lastTruckAttemptIdRef = useRef<string | null>(null);
 
    function beginPickingTruck() {
+        if (addingLocationRef.current || pickingTruckRef.current) return;
+        lastTruckAttemptIdRef.current = null;
         pickingTruckRef.current = true;
         setPickingTruck(true);
         setScanError("");
     }
 
-    const startTrip = useCallback((truckId: string) => {
-        const isNewRoute = routeSessionIdRef.current === null;
-        const next = newTrip({
-            truckItemId: truckId,
-            userId,
-            companyId,
-            routeSessionId: routeSessionIdRef.current ?? undefined,
-        });
-        routeSessionIdRef.current = next.route_session_id;
-        setRouteSessionId(next.route_session_id);
-        tripRef.current = next; // set now, so a second camera frame can't start another trip
-        activeStopRef.current = null;
-        setTrip(next);
-        setActiveStop(null);
-        setNextStopOrder(1);
-        queue.enqueueTrip(next).catch((e: unknown) => {
-            tripRef.current = null;
-            setTrip(null);
-            if (isNewRoute) {
-                routeSessionIdRef.current = null;
-                setRouteSessionId(null);
-            }
-            setScanError(`Couldn't save the trip on this device: ${e instanceof Error ? e.message : String(e)}`);
-        });
-    }, [userId, companyId, queue]);
-
-    function endTrip() {
-        tripRef.current = null;
-        activeStopRef.current = null;
-        setTrip(null);
-        setActiveStop(null);
-        setNextStopOrder(1);
+    function retryTruckScan() {
+        lastTruckAttemptIdRef.current = null;
+        setScanError("");
     }
 
-    function finishRoute() {
-        tripRef.current = null;
-        routeSessionIdRef.current = null;
-        activeStopRef.current = null;
+    function cancelTruckScan() {
         pickingTruckRef.current = false;
-        setTrip(null);
-        setRouteSessionId(null);
-        setActiveStop(null);
         setPickingTruck(false);
-        setNextStopOrder(1);
     }
 
-    async function recordStop() {
-        const current = tripRef.current;
-        if (!current || recording) return;
-        setRecording(true);
+    const startTrip = useCallback(async (truckId: string) => {
+        if (addingLocationRef.current) return;
+        addingLocationRef.current = true;
+        setAddingLocation(true);
         try {
+            if (!supabase) throw new Error("The scanning service is unavailable.");
+            const { data: truck, error } = await supabase
+                .from("items")
+                .select("data, item_type_id")
+                .eq("id", truckId)
+                .single();
+            if (error) throw new Error(error.message);
+            const { data: itemType, error: itemTypeError } = await supabase
+                .from("item_types")
+                .select("name")
+                .eq("id", truck.item_type_id)
+                .single();
+            if (itemTypeError) throw new Error(itemTypeError.message);
+            const typeName = itemType?.name;
+            if (typeof typeName !== "string" || typeName.trim().toLowerCase() !== "truck") {
+                throw new Error("This QR code does not belong to a truck.");
+            }
+            const truckData = truck?.data;
+            let locationName = readLocationName(truckData);
+            if (!locationName) {
+                const { data: fields, error: fieldsError } = await supabase
+                    .from("field_definitions")
+                    .select("key, label")
+                    .eq("item_type_id", truck.item_type_id);
+                if (fieldsError) throw new Error(fieldsError.message);
+                locationName = readLocationName(truckData, (fields ?? []) as ItemField[]);
+            }
+            if (!locationName) {
+                throw new Error('No location name was found in the truck item data (expected the "location" / "Location Name" field).');
+            }
+
+            let existingRouteSessionId =
+            routeSessionIdRef.current ?? window.sessionStorage.getItem(routeSessionStorageKey);
+            if (!existingRouteSessionId) {
+                const route = newRouteSession({ userId, companyId });
+                await queue.enqueueRouteSession(route);
+                existingRouteSessionId = route.id;
+                routeSessionIdRef.current = route.id;
+                window.sessionStorage.setItem(routeSessionStorageKey, route.id);
+                window.dispatchEvent(new Event(ROUTE_SESSION_EVENT));
+            }
+            const nextTrip = newTrip({
+                truckItemId: truckId,
+                userId,
+                companyId,
+                routeSessionId: existingRouteSessionId,
+            });
+            await queue.enqueueTrip(nextTrip);
             const stop = newTripStop({
-                tripId: current.id,
-                order: nextStopOrder,
-                label: stopLabel.trim() || `Stop ${nextStopOrder}`,
+                tripId: nextTrip.id,
+                order: 1,
+                label: locationName,
                 userId,
             });
             await queue.enqueueStop(stop);
+            tripRef.current = nextTrip;
             activeStopRef.current = stop;
+            setTrip(nextTrip);
             setActiveStop(stop);
-            setNextStopOrder(nextStopOrder + 1);
-            setStopLabel("");
-            setScanError("");
-        } catch {
-            setScanError("Couldn't save the stop. Please try again.");
+            pickingTruckRef.current = false;
+            setPickingTruck(false);
+            setNotice(`${locationName} added to this route.`);
+            onQueued();
+        } catch (error) {
+            setScanError(`Couldn't add this truck location: ${error instanceof Error ? error.message : String(error)}`);
         } finally {
-            setRecording(false);
+            addingLocationRef.current = false;
+            setAddingLocation(false);
+        }
+    }, [userId, companyId, queue, routeSessionStorageKey, onQueued]);
+
+    async function finishRoute() {
+        const id = routeSessionIdRef.current ?? window.sessionStorage.getItem(routeSessionStorageKey);
+        if (!id || finalizingRoute || addingLocationRef.current || pickingTruckRef.current) return;
+        setFinalizingRoute(true);
+        setScanError("");
+        const toSave = scannedBins;
+        const savedScanIds = new Set<string>();
+        try {
+            for (const scan of toSave) {
+                await queue.enqueue(scan);
+                savedScanIds.add(scan.id);
+            }
+            await queue.finalizeRouteSession(id, new Date().toISOString());
+            onQueued();
+            setScannedBins((current) => current.filter((scan) => !savedScanIds.has(scan.id)));
+            setLastScannedBin((last) =>
+                toSave.some((scan) => scan.item_id === last && savedScanIds.has(scan.id)) ? null : last
+            );
+            tripRef.current = null;
+            routeSessionIdRef.current = null;
+            window.sessionStorage.removeItem(routeSessionStorageKey);
+            window.dispatchEvent(new Event(ROUTE_SESSION_EVENT));
+            activeStopRef.current = null;
+            pickingTruckRef.current = false;
+            setTrip(null);
+            setActiveStop(null);
+            setPickingTruck(false);
+            setNotice("Route finalized. Its trace map is now available.");
+        } catch (error) {
+            setScanError(`Couldn't finalize this route: ${error instanceof Error ? error.message : String(error)}`);
+            setScannedBins((current) => current.filter((scan) => !savedScanIds.has(scan.id)));
+            setLastScannedBin((last) =>
+                toSave.some((scan) => scan.item_id === last && savedScanIds.has(scan.id)) ? null : last
+            );
+        } finally {
+            setFinalizingRoute(false);
         }
     }
 
@@ -131,17 +230,22 @@ export default function QRViewPage({ userId, companyId, pendingCount, online, on
             setScanError("That isn't a bin QR code or bin ID.");
             return false;
         }
+        if (addingLocationRef.current) return false;
         if(pickingTruckRef.current){
-            pickingTruckRef.current = false;
-            setPickingTruck(false);
+            if (lastTruckAttemptIdRef.current === binId) return false;
+            lastTruckAttemptIdRef.current = binId;
             setScanError("");
-            startTrip(binId);
+            void startTrip(binId);
             return true;
         }
 
         if(binId === tripRef.current?.truck_item_id){ return false; }
 
         const stop = activeStopRef.current;
+        if (routeSessionId && !stop) {
+            setScanError("Scan a truck location before scanning bins in this route.");
+            return false;
+        }
         if(tripRef.current && !stop){
             setScanError("Record a stop before scanning bins.");
             return false;
@@ -151,12 +255,16 @@ export default function QRViewPage({ userId, companyId, pendingCount, online, on
         setNotice("");
         setLastScannedBin(binId);
         setScannedBins((current) =>
-            current.some((scan) => scan.item_id === binId)
+            current.some(
+                (scan) =>
+                    scan.item_id === binId &&
+                    scan.trip_stop_id === (stop?.id ?? null)
+            )
                 ? current
                 : [...current, newScan({ itemId: binId, userId, companyId, tripStopId: stop?.id })],
         );
         return true;
-    }, [userId, companyId, startTrip]);
+    }, [userId, companyId, routeSessionId, startTrip]);
 
     function handleManualAdd() {
         if (addBin(manualCode)) setManualCode("");
@@ -228,56 +336,27 @@ export default function QRViewPage({ userId, companyId, pendingCount, online, on
             </figure>
 
             <div className="flex flex-col gap-2">
-                {!trip ? (
+                {!routeSessionId ? (
                     <>
-                        <Button variant="secondary" onClick={beginPickingTruck} disabled={pickingTruck}>
-                            {pickingTruck
-                                ? "Scan the truck's QR code…"
-                                : routeSessionId
-                                  ? "Start another trip"
-                                  : "Start a trip"}
+                        <Button variant="secondary" onClick={beginPickingTruck} disabled={pickingTruck || addingLocation}>
+                            {addingLocation || pickingTruck ? "Scan the first truck location…" : "Start route"}
                         </Button>
-                        {routeSessionId && (
-                            <>
-                                <p className="text-center text-xs text-gray-600">
-                                    Route in progress. Trips started before you finish the route are grouped together.
-                                </p>
-                                <Button variant="secondary" onClick={finishRoute}>
-                                    Finish route
-                                </Button>
-                            </>
-                        )}
                     </>
                 ) : (
                     <>
-                        <p className="text-sm font-medium text-gray-900">
-                            Trip running · Truck {shortId(trip.truck_item_id)}
-                        </p>
-                        <input
-                            value={stopLabel}
-                            onChange={(e) => setStopLabel(e.target.value)}
-                            placeholder={`Stop ${nextStopOrder} name (shown to consumers)`}
-                            className="min-w-0 rounded-lg border border-gray-300 bg-tertiary px-3.5 py-3 text-base font-normal text-gray-900"
-                        />
-                        <p className="text-xs text-gray-600">
-                            Map locations use the scanned truck’s saved address; this name is a label.
-                        </p>
-                        <Button variant="secondary" onClick={recordStop} disabled={recording}>
-                            {recording ? "Saving stop…" : "Record stop"}
-                        </Button>
-                        <p className="text-center text-xs font-normal text-gray-600">
-                            {activeStop
-                                ? `At stop ${activeStop.stop_order}: ${activeStop.label}. Scan bins for this stop.`
-                                : "Record a stop before scanning bins."}
-                        </p>
-                        <Button variant="secondary" onClick={endTrip}>
-                            End trip
+                        {trip && activeStop && (
+                            <p className="text-sm font-medium text-gray-900">
+                                Current location · {activeStop.label}
+                            </p>
+                        )}
+                        <Button variant="secondary" onClick={beginPickingTruck} disabled={pickingTruck || addingLocation}>
+                            {pickingTruck || addingLocation ? "Scan the next truck location…" : "Add location"}
                         </Button>
                         <p className="text-center text-xs text-gray-600">
-                            End this trip to add another truck to the same route, or finish the route to close it.
+                            Each truck scan adds its saved location name and address in route order.
                         </p>
-                        <Button variant="secondary" onClick={finishRoute}>
-                            Finish route
+                        <Button variant="secondary" onClick={finishRoute} disabled={finalizingRoute || pickingTruck || addingLocation}>
+                            {finalizingRoute ? "Finalizing route…" : "Finish route"}
                         </Button>
                     </>
                 )}
@@ -288,11 +367,21 @@ export default function QRViewPage({ userId, companyId, pendingCount, online, on
                     {scanError}
                 </p>
             )}
+            {pickingTruck && !addingLocation && (
+                <div className="flex flex-col gap-2">
+                    <Button variant="secondary" onClick={retryTruckScan}>
+                        Retry truck scan
+                    </Button>
+                    <Button variant="secondary" onClick={cancelTruckScan}>
+                        Cancel truck scan
+                    </Button>
+                </div>
+            )}
 
             <div className="flex items-center justify-center gap-2">
                 <p className="text-xl font-bold text-gray-900">
                     {scannedBins.length}{" "}
-                    {scannedBins.length === 1 ? "Bin" : "Bins"}
+                    {scannedBins.length === 1 ? "Scan" : "Scans"}
                 </p>
 
                 <span className="rounded-full bg-green-100 px-2.5 py-1 text-xs font-semibold text-green-900">

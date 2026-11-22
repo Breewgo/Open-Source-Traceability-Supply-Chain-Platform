@@ -120,7 +120,7 @@ export default function TraceDataScreen({
               onClick={() => onExport?.(selected.length ? selected : filtered)}>
               Export
             </Button>
-            <Button variant="secondary" disabled={!onPrintQr || !selected.length}
+            <Button variant="secondary" disabled={!onPrintQr || !selected.length || traceType !== "Harvest"}
               onClick={() => onPrintQr?.(selected)}>
               Print QR
             </Button>

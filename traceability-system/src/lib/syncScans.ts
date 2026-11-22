@@ -1,4 +1,4 @@
-import type { QueuedScan, QueuedTrip, QueuedTripStop, ScanQueue } from "./scanQueue";
+import type { QueuedRouteSession, QueuedScan, QueuedTrip, QueuedTripStop, ScanQueue } from "./scanQueue";
 
 // Sends queued scans to Supabase and removes each one once the server has it.
 //
@@ -7,7 +7,7 @@ import type { QueuedScan, QueuedTrip, QueuedTripStop, ScanQueue } from "./scanQu
 // server but the reply was lost, the next sync sends it again and nothing changes.
 
 type SyncError = { code?: string; message: string };
-type SyncTable = "trips" | "trip_stops" | "scans";
+type SyncTable = "route_sessions" | "trips" | "trip_stops" | "scans";
 // The one supabase-js call this needs, so tests can pass a small fake.
 export type ScansClient = {
   from(table: SyncTable): {
@@ -36,6 +36,16 @@ export function toTripRow({
   return { id, route_session_id, company_id, truck_item_id, created_by, started_at };
 }
 
+export function toRouteSessionRow({
+  id,
+  company_id,
+  created_by,
+  started_at,
+  finalized_at,
+}: QueuedRouteSession) {
+  return { id, company_id, created_by, started_at, finalized_at };
+}
+
 export function toStopRow({ id, trip_id, stop_order, label, recorded_at, created_by, }: QueuedTripStop) {
   return { id, trip_id, stop_order, label, recorded_at, created_by };
 }
@@ -62,18 +72,25 @@ export async function syncScans({
   async function push<T extends { id: string }>(
     table: SyncTable,
     rows: T[],
-    map: (row: T) => object
+    map: (row: T) => object,
+    ignoreDuplicates: boolean | ((row: T) => boolean) = true,
+    removeOnSuccess: (row: T) => boolean = () => true
   ): Promise<boolean> {
     for (const row of rows) {
       let error: SyncError | null;
       try {
-        ({ error } = await api.from(table).upsert(map(row), { onConflict: "id", ignoreDuplicates: true }));
+        ({
+          error,
+        } = await api.from(table).upsert(map(row), {
+          onConflict: "id",
+          ignoreDuplicates: typeof ignoreDuplicates === "function" ? ignoreDuplicates(row) : ignoreDuplicates,
+        }));
       } catch (e) {
         error = { message: e instanceof Error ? e.message : String(e) };
       }
 
       if (!error) {
-        await queue.remove(row.id);
+        if (removeOnSuccess(row)) await queue.remove(row.id);
         result.synced++;
         continue;
       }
@@ -85,9 +102,20 @@ export async function syncScans({
   }
 
   // Parents first: scans point at stops, and stops point at trips.
-  (await push("trips", await queue.listTrips(), toTripRow)) &&
-    (await push("trip_stops", await queue.listStops(), toStopRow)) &&
-    (await push("scans", await queue.list(), toRow));
+  const routeSessionsSynced = await push(
+    "route_sessions",
+    await queue.listRouteSessions(),
+    toRouteSessionRow,
+    (route) => route.finalized_at === null,
+    (route) => route.finalized_at !== null
+  );
+  if (routeSessionsSynced) {
+    const tripsSynced = await push("trips", await queue.listTrips(), toTripRow);
+    if (tripsSynced) {
+      const stopsSynced = await push("trip_stops", await queue.listStops(), toStopRow);
+      if (stopsSynced) await push("scans", await queue.list(), toRow);
+    }
+  }
 
   return result;
 }

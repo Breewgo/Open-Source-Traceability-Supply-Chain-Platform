@@ -9,6 +9,7 @@ import { Button, ErrorText, Muted } from "@/components/ui";
 import { traceUrl } from "@/lib/items";
 import { qrSvgDataUrl } from "@/lib/qrImage";
 import { fetchRecentScans, subscribeToScans, type RecentScan } from "@/lib/recentScans";
+import { fetchRecentFinalizedRoutes, type RecentRoute } from "@/lib/recentRoutes";
 
 // Feeds the Trace Data table (TraceDataScreen) with the company's recent scans,
 // updated live through Supabase Realtime. Every scan today is a field scan of a
@@ -60,9 +61,18 @@ export function scansCsv(scans: RecentScan[]) {
   return "﻿" + rows.map((row) => row.map(cell).join(",")).join("\r\n");
 }
 
+export function routesCsv(routes: RecentRoute[]) {
+  const rows = [
+    ["Route ID", "Created by", "Finalized at"],
+    ...routes.map((route) => [route.id, route.createdByName, route.finalizedAt]),
+  ];
+  return "\uFEFF" + rows.map((row) => row.map(cell).join(",")).join("\r\n");
+}
+
 export default function TraceDataLive({ client, origin }: { client: SupabaseClient; origin?: string }) {
   const router = useRouter();
   const [scans, setScans] = useState<RecentScan[] | null>(null);
+  const [routes, setRoutes] = useState<RecentRoute[] | null>(null);
   const [error, setError] = useState("");
   const [live, setLive] = useState(false);
   const [labels, setLabels] = useState<Label[]>([]);
@@ -75,9 +85,13 @@ export default function TraceDataLive({ client, origin }: { client: SupabaseClie
   const load = useCallback(async () => {
     const request = ++latest.current;
     try {
-      const found = await fetchRecentScans(client, RECENT);
+      const [found, finalizedRoutes] = await Promise.all([
+        fetchRecentScans(client, RECENT),
+        fetchRecentFinalizedRoutes(client, RECENT),
+      ]);
       if (request !== latest.current) return; // a newer Refresh or live reload won
       setScans(found);
+      setRoutes(finalizedRoutes);
       setError("");
     } catch (e) {
       if (request === latest.current) setError(e instanceof Error ? e.message : String(e));
@@ -114,13 +128,31 @@ export default function TraceDataLive({ client, origin }: { client: SupabaseClie
   }, [clearSheet]);
 
   const { records, byRecord } = toTraceRecords(scans ?? []);
+  const recentRoutes = routes ?? [];
+  const routeRecords = recentRoutes.map((route) => ({
+    id: `route-${short(route.id)}`,
+    traceType: "Shipping" as const,
+    lineId: "—",
+    binId: `Route ${short(route.id)}`,
+    user: route.createdByName,
+    timestamp: new Date(route.finalizedAt).toLocaleString(),
+  }));
+  const byRouteRecord = new Map(
+    routeRecords.map((record, index) => [record.id, recentRoutes[index]])
+  );
+  const allRecords = [...records, ...routeRecords];
   const scansFor = (picked: TraceRecord[]) => picked.map((r) => byRecord.get(r.id)).filter((s): s is RecentScan => Boolean(s));
+  const routesFor = (picked: TraceRecord[]) =>
+    picked.map((record) => byRouteRecord.get(record.id)).filter((route): route is RecentRoute => Boolean(route));
 
   function exportCsv(picked: TraceRecord[]) {
-    const url = URL.createObjectURL(new Blob([scansCsv(scansFor(picked))], { type: "text/csv;charset=utf-8" }));
+    const pickedRoutes = routesFor(picked);
+    const isShippingExport = pickedRoutes.length > 0;
+    const csv = isShippingExport ? routesCsv(pickedRoutes) : scansCsv(scansFor(picked));
+    const url = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8" }));
     const link = document.createElement("a");
     link.href = url;
-    link.download = `harvest-scans-${new Date().toLocaleDateString("en-CA")}.csv`; // local YYYY-MM-DD
+    link.download = `${isShippingExport ? "shipping-routes" : "harvest-scans"}-${new Date().toLocaleDateString("en-CA")}.csv`; // local YYYY-MM-DD
     document.body.append(link);
     try {
       link.click();
@@ -170,10 +202,15 @@ export default function TraceDataLive({ client, origin }: { client: SupabaseClie
         </div>
       )}
       <TraceDataScreen
-        records={records}
+        records={allRecords}
         onExport={exportCsv}
         onPrintQr={printQr}
         onRecordAction={(record) => {
+          const route = byRouteRecord.get(record.id);
+          if (route) {
+            router.push(`/trace/route/${route.id}`);
+            return;
+          }
           const scan = byRecord.get(record.id);
           if (scan) router.push(`/trace/${scan.itemId}`);
         }}

@@ -57,9 +57,17 @@ create table items (
 );
 
 -- A trip groups one Truck's journey; ordered stops are shared by all bins scanned there.
+create table route_sessions (
+  id uuid primary key,
+  company_id uuid not null references companies(id) on delete cascade,
+  created_by uuid not null references profiles(id),
+  started_at timestamptz not null,
+  finalized_at timestamptz
+);
+
 create table trips (
   id uuid primary key,
-  route_session_id uuid not null default gen_random_uuid(),
+  route_session_id uuid not null references route_sessions(id) on delete cascade,
   company_id uuid not null references companies(id) on delete cascade,
   truck_item_id uuid not null references items(id) on delete restrict,
   created_by uuid not null references profiles(id),
@@ -68,9 +76,30 @@ create table trips (
 );
 
 alter table trips add column if not exists route_session_id uuid;
+insert into route_sessions (id, company_id, created_by, started_at, finalized_at)
+select distinct on (route_session_id)
+       route_session_id, company_id, created_by, started_at, now()
+from trips
+where route_session_id is not null
+  and not exists (select 1 from route_sessions r where r.id = trips.route_session_id)
+order by route_session_id, started_at;
 update trips set route_session_id = id where route_session_id is null;
-alter table trips alter column route_session_id set default gen_random_uuid();
+insert into route_sessions (id, company_id, created_by, started_at)
+select t.route_session_id, t.company_id, t.created_by, t.started_at
+from trips t
+where not exists (select 1 from route_sessions r where r.id = t.route_session_id);
 alter table trips alter column route_session_id set not null;
+do $$
+begin
+  if not exists (
+    select 1 from pg_constraint
+    where conrelid = 'public.trips'::regclass
+      and conname = 'trips_route_session_id_fkey'
+  ) then
+    alter table trips add constraint trips_route_session_id_fkey
+      foreign key (route_session_id) references route_sessions(id) on delete cascade;
+  end if;
+end $$;
 
 create table trip_stops (
   id uuid primary key,
@@ -93,6 +122,8 @@ create index on field_definitions (item_type_id, sort_order);
 create index on items (company_id, item_type_id);
 create index on trips (company_id, started_at desc);
 create index if not exists trips_route_session_id_idx on trips (route_session_id);
+create index if not exists route_sessions_company_finalized_idx
+  on route_sessions (company_id, finalized_at desc);
 create index on trip_stops (trip_id, stop_order);
 
 -- ---------- Helper functions (used by RLS) ----------
@@ -163,6 +194,17 @@ create policy "admins delete items" on items
 
 alter table trips enable row level security;
 alter table trip_stops enable row level security;
+alter table route_sessions enable row level security;
+
+create policy "read company route sessions" on route_sessions
+  for select to authenticated using (company_id = my_company_id());
+create policy "create company route sessions" on route_sessions
+  for insert to authenticated
+  with check (company_id = my_company_id() and created_by = auth.uid());
+create policy "finalize own route sessions" on route_sessions
+  for update to authenticated
+  using (company_id = my_company_id() and created_by = auth.uid())
+  with check (company_id = my_company_id() and created_by = auth.uid() and finalized_at is not null);
 
 create policy "read company trips" on trips
   for select to authenticated using (company_id = my_company_id());
@@ -239,6 +281,17 @@ create policy "create own scans" on scans
 
 -- Admin dashboard listens for new rows.
 alter publication supabase_realtime add table scans;
+do $$
+begin
+  if not exists (
+    select 1 from pg_publication_tables
+    where pubname = 'supabase_realtime'
+      and schemaname = 'public'
+      and tablename = 'route_sessions'
+  ) then
+    alter publication supabase_realtime add table route_sessions;
+  end if;
+end $$;
 
 -- Public, no-login view of one item for the consumer page (/trace/[itemId]).
 -- security definer so anon can call it without any table access. It returns only
@@ -278,33 +331,58 @@ returns table (trip_id uuid, trip_started_at timestamptz, truck_item_id uuid,
                longitude double precision, recorded_at timestamptz)
 language sql stable security definer set search_path = public as $$
   with latest_route as (
-    select t.route_session_id
+    select r.id as route_session_id
     from scans sc
     join trip_stops s on s.id = sc.trip_stop_id
     join trips t on t.id = s.trip_id
+    join route_sessions r on r.id = t.route_session_id
     where sc.item_id = p_item_id
-    order by sc.scanned_at desc, sc.id desc
+      and r.finalized_at is not null
+    order by r.finalized_at desc, r.id desc
     limit 1
   ),
-  scanned_trips as (
+  route_stops as (
     select distinct on (t.id)
            t.id as trip_id, t.started_at as trip_started_at, t.truck_item_id,
-           s.id, s.label, s.latitude, s.longitude, sc.scanned_at as recorded_at
-    from scans sc
-    join trip_stops s on s.id = sc.trip_stop_id
-    join trips t on t.id = s.trip_id
-    where sc.item_id = p_item_id
-      and t.route_session_id = (select route_session_id from latest_route)
-    order by t.id, sc.scanned_at, s.stop_order
+           s.id, s.label, s.latitude, s.longitude, s.recorded_at
+    from trips t
+    join trip_stops s on s.trip_id = t.id
+    where t.route_session_id = (select route_session_id from latest_route)
+    order by t.id, s.stop_order
   )
   select trip_id, trip_started_at, truck_item_id, id, label,
          latitude, longitude, recorded_at
-  from scanned_trips
+  from route_stops
   order by recorded_at, trip_id
 $$;
 
 revoke all on function public.trace_stops(uuid) from public, anon, authenticated;
 grant execute on function public.trace_stops(uuid) to service_role;
+
+create or replace function public.trace_route_stops(p_route_id uuid)
+returns table (trip_id uuid, trip_started_at timestamptz, truck_item_id uuid,
+               id uuid, label text, latitude double precision,
+               longitude double precision, recorded_at timestamptz)
+language sql stable security definer set search_path = public as $$
+  with route_stops as (
+    select distinct on (t.id)
+           t.id as trip_id, t.started_at as trip_started_at, t.truck_item_id,
+           s.id, s.label, s.latitude, s.longitude, s.recorded_at
+    from route_sessions r
+    join trips t on t.route_session_id = r.id
+    join trip_stops s on s.trip_id = t.id
+    where r.id = p_route_id
+      and r.finalized_at is not null
+    order by t.id, s.stop_order
+  )
+  select trip_id, trip_started_at, truck_item_id, id, label,
+         latitude, longitude, recorded_at
+  from route_stops
+  order by recorded_at, trip_id
+$$;
+
+revoke all on function public.trace_route_stops(uuid) from public, anon, authenticated;
+grant execute on function public.trace_route_stops(uuid) to service_role;
 -- ============================================================================
 -- Form builder (Sprint 2). Safe to run again on an existing project.
 -- ============================================================================
