@@ -24,16 +24,16 @@ beforeEach(() => {
 });
 
 it("answers common questions", async () => {
-  render(<HelpView client={client} userId="u1" online onBack={() => {}} />);
+  render(<HelpView client={client} online onBack={() => {}} />);
   expect(screen.getByRole("heading", { name: "Help" })).toBeTruthy();
   expect(screen.getByText("What if I have no signal?")).toBeTruthy();
   expect(await screen.findByText("You haven't sent any yet.")).toBeTruthy();
-  expect(recent).toHaveBeenCalledWith(client, "u1"); // only this person's items
+  expect(recent).toHaveBeenCalledWith(client); // the server knows who you are
   expect(document.activeElement).toBe(screen.getByRole("heading", { name: "Help" })); // focus starts at the title
 });
 
 it("sends a request about one of your recent items, then lists it", async () => {
-  render(<HelpView client={client} userId="u1" online onBack={() => {}} />);
+  render(<HelpView client={client} online onBack={() => {}} />);
   await screen.findByRole("option", { name: /Bin 000b1001/ });
   fireEvent.click(screen.getByLabelText("I scanned the wrong item"));
   fireEvent.change(screen.getByLabelText("Which item? (optional)"), { target: { value: BIN } });
@@ -50,7 +50,7 @@ it("sends a request about one of your recent items, then lists it", async () => 
 
 it("checks the form and shows a failed send", async () => {
   submit.mockRejectedValue(new Error("Your request didn't send. Check your connection and try again."));
-  render(<HelpView client={client} userId="u1" online onBack={() => {}} />);
+  render(<HelpView client={client} online onBack={() => {}} />);
   fireEvent.click(screen.getByRole("button", { name: "Send to admin" }));
   expect(screen.getByText("Choose what the problem is.")).toBeTruthy();
   expect(screen.getByText("Describe what happened.")).toBeTruthy();
@@ -62,7 +62,7 @@ it("checks the form and shows a failed send", async () => {
 });
 
 it("waits for signal before sending or loading", async () => {
-  render(<HelpView client={client} userId="u1" online={false} onBack={() => {}} />);
+  render(<HelpView client={client} online={false} onBack={() => {}} />);
   expect((screen.getByRole("button", { name: "Send to admin" }) as HTMLButtonElement).disabled).toBe(true);
   expect(screen.getByText(/You're offline/)).toBeTruthy();
   expect(screen.getByText("Connect to see your requests.")).toBeTruthy();
@@ -72,20 +72,20 @@ it("waits for signal before sending or loading", async () => {
 it("shows resolved requests, a load error, and goes back", async () => {
   const onBack = jest.fn();
   mine.mockResolvedValue([{ id: "r1", category: "other", message: "Thanks", status: "resolved", createdAt: "2026-11-13T18:05:00Z", resolvedAt: "x" }]);
-  const { unmount } = render(<HelpView client={client} userId="u1" online onBack={onBack} />);
+  const { unmount } = render(<HelpView client={client} online onBack={onBack} />);
   expect(await screen.findByText("Resolved")).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: /Back/ }));
   expect(onBack).toHaveBeenCalled();
   unmount();
   mine.mockRejectedValue(new Error("Couldn't load your requests."));
-  render(<HelpView client={client} userId="u1" online onBack={onBack} />);
+  render(<HelpView client={client} online onBack={onBack} />);
   expect(await screen.findByText("Couldn't load your requests.")).toBeTruthy();
 });
 
 it("ignores a second tap while sending", async () => {
   let finish = () => {};
   submit.mockImplementation(() => new Promise<void>((r) => (finish = r)));
-  render(<HelpView client={client} userId="u1" online onBack={() => {}} />);
+  render(<HelpView client={client} online onBack={() => {}} />);
   await screen.findByRole("option", { name: /Bin 000b1001/ });
   fireEvent.click(screen.getByLabelText("Something else"));
   fireEvent.change(screen.getByLabelText("What happened?"), { target: { value: "Hi" } });
@@ -102,7 +102,7 @@ it("lists your recent items in order, with a hint about where they come from", a
     { itemId: "00000000-0000-0000-0000-0000000a0001", itemType: "Truck", at: "2026-11-13T18:10:00Z" },
     { itemId: BIN, itemType: "Bin", at: "2026-11-13T18:10:00Z" },
   ]);
-  render(<HelpView client={client} userId="u1" online onBack={() => {}} />);
+  render(<HelpView client={client} online onBack={() => {}} />);
   await screen.findByRole("option", { name: /Truck 000a0001/ });
   expect(screen.getAllByRole("option").map((o) => o.textContent)).toEqual([
     "Not about a specific item",
@@ -114,7 +114,7 @@ it("lists your recent items in order, with a hint about where they come from", a
 
 it("clears the last failure when a retry works, and points at what to fix", async () => {
   submit.mockRejectedValueOnce(new Error("Your request didn't send. Check your connection and try again.")).mockResolvedValueOnce(undefined);
-  render(<HelpView client={client} userId="u1" online onBack={() => {}} />);
+  render(<HelpView client={client} online onBack={() => {}} />);
   fireEvent.click(screen.getByRole("button", { name: "Send to admin" }));
   expect(document.activeElement).toBe(screen.getByLabelText("I scanned the wrong item")); // first problem
   expect(screen.getByLabelText("What happened?").getAttribute("aria-describedby")).toBeTruthy();

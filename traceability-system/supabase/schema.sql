@@ -788,8 +788,11 @@ begin
   return v_id;
 end;
 $$;
-revoke all on function public.submit_customer_report(uuid, text, text, text) from public;
-grant execute on function public.submit_customer_report(uuid, text, text, text) to anon, authenticated;
+-- Server-only: /api/reports calls this with the service role after its own checks
+-- (hidden bot field, size limit), so nobody can skip them by calling the database
+-- directly with the public key. The per-product limit above still applies.
+revoke all on function public.submit_customer_report(uuid, text, text, text) from public, anon, authenticated;
+grant execute on function public.submit_customer_report(uuid, text, text, text) to service_role;
 
 -- A signed-in employee (or admin) asks their admins for help, optionally about one
 -- of their company's items. 20 requests an hour per person.
@@ -830,13 +833,28 @@ grant execute on function public.submit_help_request(text, text, uuid) to authen
 
 -- The admin's inbox: every report for their company, newest first, with the item's
 -- type and the names of who sent and who resolved it. Admins only.
+-- The admin inbox, one page at a time. Filters run here, before the page limit, so an
+-- older open report can't be hidden behind newer ones. Pages go newest first; pass the
+-- last row's created_at and id to get the next page.
 drop function if exists public.company_reports();
-create function public.company_reports()
+drop function if exists public.company_reports(text, text, text, timestamptz, uuid, int);
+create function public.company_reports(
+  p_source text,
+  p_status text default null,          -- 'new', 'resolved', or null for all
+  p_query text default null,           -- every word must appear somewhere in the report
+  p_before_created timestamptz default null,
+  p_before_id uuid default null,
+  p_limit int default 50
+)
 returns table (
   id uuid, source text, item_id uuid, item_type text, category text, message text, contact text,
   submitted_by_name text, status text, created_at timestamptz, resolved_at timestamptz, resolved_by_name text
 )
 language plpgsql stable security definer set search_path = public as $$
+declare
+  v_words text[] := array(
+    select w from regexp_split_to_table(lower(coalesce(p_query, '')), '\s+') w where w <> ''
+  );
 begin
   if not is_admin() then
     raise exception 'Only admins can see reports.' using errcode = '42501';
@@ -850,13 +868,42 @@ begin
     left join profiles sp on sp.id = r.submitted_by
     left join profiles rp on rp.id = r.resolved_by
     where r.company_id = my_company_id()
-    -- Open ones first, so they never fall off the end of a long inbox.
-    order by (r.status = 'new') desc, r.created_at desc
-    limit 500;
+      and r.source = p_source
+      and (p_status is null or r.status = p_status)
+      and (p_before_created is null or (r.created_at, r.id) < (p_before_created, p_before_id))
+      and not exists (
+        select 1 from unnest(v_words) w
+        where position(w in lower(concat_ws(' ', r.message, r.contact, sp.full_name, t.name, r.item_id::text, r.category,
+          -- the labels the app shows (keep in step with src/lib/reports.ts)
+          case r.category
+            when 'quality' then 'taste or quality' when 'damaged' then 'damaged or spoiled'
+            when 'label' then 'wrong or missing label' when 'wrong_scan' then 'i scanned the wrong item'
+            when 'wrong_item' then 'an item was registered wrong' when 'app_problem' then 'the app isn''t working'
+            else 'something else' end))) = 0
+      )
+    order by r.created_at desc, r.id desc
+    limit greatest(1, least(coalesce(p_limit, 50), 200));
 end;
 $$;
-revoke all on function public.company_reports() from public, anon;
-grant execute on function public.company_reports() to authenticated;
+revoke all on function public.company_reports(text, text, text, timestamptz, uuid, int) from public, anon;
+grant execute on function public.company_reports(text, text, text, timestamptz, uuid, int) to authenticated;
+
+-- Open reports per inbox, for the counts on the Customers / Employees buttons.
+create or replace function public.report_open_counts()
+returns table (customer bigint, employee bigint)
+language plpgsql stable security definer set search_path = public as $$
+begin
+  if not is_admin() then
+    raise exception 'Only admins can see reports.' using errcode = '42501';
+  end if;
+  return query
+    select count(*) filter (where r.source = 'customer'), count(*) filter (where r.source = 'employee')
+    from reports r
+    where r.company_id = my_company_id() and r.status = 'new';
+end;
+$$;
+revoke all on function public.report_open_counts() from public, anon;
+grant execute on function public.report_open_counts() to authenticated;
 
 -- What the field app shows under "Your requests": this person's own help requests.
 drop function if exists public.my_help_requests();
@@ -893,3 +940,28 @@ end;
 $$;
 revoke all on function public.set_report_status(uuid, text) from public, anon;
 grant execute on function public.set_report_status(uuid, text) to authenticated;
+
+-- Help's "Which item?" list: items from the caller's own most recent batches (each
+-- batch's parent, then its children), newest first, each item once. Runs as the caller,
+-- so the links table's company rules apply; removed people get nothing.
+create or replace function public.my_recent_items(p_limit int default 10)
+returns table (item_id uuid, item_type text, linked_at timestamptz)
+language sql stable security invoker set search_path = public as $$
+  with mine as (
+    select l.link_id, l.linked_at, l.parent_item_id as item_id, 0 as pos
+    from links l where l.linked_by = auth.uid()
+    union all
+    select l.link_id, l.linked_at, li.child_item_id, 1
+    from links l join link_items li on li.link_id = l.link_id where l.linked_by = auth.uid()
+  ), latest as (
+    select distinct on (m.item_id) m.item_id, m.linked_at, m.link_id, m.pos
+    from mine m order by m.item_id, m.linked_at desc, m.link_id desc, m.pos
+  )
+  select x.item_id, t.name, x.linked_at
+  from latest x join items i on i.id = x.item_id join item_types t on t.id = i.item_type_id
+  order by x.linked_at desc, x.link_id desc, x.pos, x.item_id
+  limit greatest(1, least(coalesce(p_limit, 10), 50))
+$$;
+revoke all on function public.my_recent_items(int) from public, anon;
+grant execute on function public.my_recent_items(int) to authenticated;
+create index if not exists links_linked_by_time on links (linked_by, linked_at desc);

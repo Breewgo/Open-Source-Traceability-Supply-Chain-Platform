@@ -163,7 +163,7 @@ function EmployeeApp({ userId, profile }: { userId: string; profile: Profile }) 
                     await sync.syncNow();
                 }} />}
                 {tab === "help" && (supabase ? (
-                    <HelpView client={supabase} userId={userId} online={online} onBack={leaveHelp} />
+                    <HelpView client={supabase} online={online} onBack={leaveHelp} />
                 ) : (
                     <section className="flex flex-col gap-3">
                         <button type="button" onClick={leaveHelp} className="self-start text-sm font-semibold text-primary">

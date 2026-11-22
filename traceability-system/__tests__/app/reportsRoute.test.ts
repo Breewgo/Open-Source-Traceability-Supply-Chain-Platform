@@ -1,10 +1,10 @@
 import { POST } from "@/app/api/reports/route";
 import * as reports from "@/lib/reports";
-import * as supabase from "@/lib/supabase";
+import * as admin from "@/lib/supabaseAdmin";
 
-jest.mock("@/lib/supabase", () => ({ createPublicClient: jest.fn() }));
+jest.mock("@/lib/supabaseAdmin", () => ({ createAdminClient: jest.fn() }));
 jest.mock("@/lib/reports", () => ({ ...jest.requireActual("@/lib/reports"), submitCustomerReport: jest.fn() }));
-const createPublicClient = jest.mocked(supabase.createPublicClient);
+const createAdminClient = jest.mocked(admin.createAdminClient);
 const submit = jest.mocked(reports.submitCustomerReport);
 
 const BIN = "00000000-0000-0000-0000-0000000b1001";
@@ -13,10 +13,10 @@ const post = (body: unknown) =>
 
 beforeEach(() => {
   jest.resetAllMocks();
-  createPublicClient.mockReturnValue({} as never);
+  createAdminClient.mockReturnValue({} as never);
 });
 
-it("saves a report through the public client", async () => {
+it("saves a report through the server-only client", async () => {
   submit.mockResolvedValue("r1");
   const res = await post({ itemId: BIN.toUpperCase(), category: "quality", message: "Sour", contact: "pat@example.com" });
   expect(res.status).toBe(201);
@@ -53,8 +53,8 @@ it("passes on the reason and status when a report is refused", async () => {
   expect((await post({ itemId: BIN, category: "quality", message: "x" })).status).toBe(500);
 });
 
-it("says so when the site isn't connected to a database", async () => {
-  createPublicClient.mockReturnValue(null);
+it("says so when the server key isn't set up", async () => {
+  createAdminClient.mockReturnValue(null);
   expect((await post({ itemId: BIN, category: "quality", message: "x" })).status).toBe(503);
 });
 

@@ -20,12 +20,13 @@ const SUPABASE_SHIM = `
   set time zone 'UTC';
   create role anon nologin;
   create role authenticated nologin;
+  create role service_role nologin bypassrls;
   create schema auth;
   create table auth.users (id uuid primary key, email text unique, email_confirmed_at timestamptz, last_sign_in_at timestamptz);
   create function auth.uid() returns uuid language sql stable as $$
     select nullif(current_setting('request.jwt.claim.sub', true), '')::uuid
   $$;
-  grant usage on schema public, auth to anon, authenticated;
+  grant usage on schema public, auth to anon, authenticated, service_role;
   grant execute on function auth.uid() to anon, authenticated;
   alter default privileges in schema public grant all on tables to anon, authenticated;
   alter default privileges in schema public grant all on functions to anon, authenticated;
@@ -50,6 +51,15 @@ export async function as<T>(db: PGlite, userId: string | null, fn: (tx: Transact
   return db.transaction(async (tx) => {
     await tx.query("select set_config('request.jwt.claim.sub', $1, true)", [userId || ""]);
     await tx.exec(`set local role ${userId ? "authenticated" : "anon"}`);
+    return fn(tx);
+  });
+}
+
+// Run fn as Supabase's server-side service role (what API routes use with the secret key).
+export async function asService<T>(db: PGlite, fn: (tx: Transaction) => Promise<T>): Promise<T> {
+  return db.transaction(async (tx) => {
+    await tx.query("select set_config('request.jwt.claim.sub', '', true)");
+    await tx.exec("set local role service_role");
     return fn(tx);
   });
 }

@@ -4,11 +4,12 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { Button, ErrorText, Input, Muted } from "@/components/ui";
-import { categoryLabel, fetchReports, setReportStatus, shortItemId, shortWhen as when, type Report, type ReportStatus } from "@/lib/reports";
+import { categoryLabel, fetchOpenCounts, fetchReports, setReportStatus, shortItemId, shortWhen as when, type Report, type ReportFilter, type ReportStatus } from "@/lib/reports";
 
 // Admin dashboard → Reports: problems consumers reported from a product's
 // trace page (#16), and help requests from employees in the field app (#11).
-// Styled like the dashboard's Trace Data and Object Data screens.
+// Styled like the dashboard's Trace Data and Object Data screens. The database does the
+// filtering and paging, so older reports are never hidden behind newer ones.
 
 type Source = Report["source"];
 type StatusFilter = ReportStatus | "all";
@@ -18,20 +19,16 @@ const sources: { id: Source; label: string }[] = [
 ];
 const cell = "px-4 py-4 align-top";
 
-export function matches(report: Report, query: string) {
-  const words = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
-  const text = [report.message, report.contact, report.submittedBy, report.itemType, report.itemId, categoryLabel(report.source, report.category)]
-    .join(" ")
-    .toLowerCase();
-  return words.every((w) => text.includes(w));
-}
-
 export default function ReportsScreen({ client }: { client: SupabaseClient }) {
   const [reports, setReports] = useState<Report[] | null>(null);
+  const [more, setMore] = useState(false);
+  const [counts, setCounts] = useState<Record<Source, number> | null>(null);
   const [loadError, setLoadError] = useState("");
+  const [loadingMore, setLoadingMore] = useState(false);
   const [source, setSource] = useState<Source>("customer");
   const [status, setStatus] = useState<StatusFilter>("new");
   const [query, setQuery] = useState("");
+  const [search, setSearch] = useState(""); // the query, once typing pauses
   const [busy, setBusy] = useState<ReadonlySet<string>>(new Set());
   const latest = useRef(0); // only the newest load may update the list
   const [rowError, setRowError] = useState<{ id: string; message: string } | null>(null);
@@ -41,23 +38,67 @@ export default function ReportsScreen({ client }: { client: SupabaseClient }) {
   const tableRef = useRef<HTMLElement>(null);
   const refocus = useRef<string | null>(null);
 
-  const load = useCallback(async () => {
-    const ticket = ++latest.current;
-    try {
-      const rows = await fetchReports(client);
-      if (ticket !== latest.current) return;
-      setReports(rows);
-      setLoadError("");
-    } catch (e) {
-      if (ticket !== latest.current) return;
-      setLoadError(e instanceof Error ? e.message : String(e));
-    }
-  }, [client]);
+  useEffect(() => {
+    const t = setTimeout(() => setSearch(query), 300);
+    return () => clearTimeout(t);
+  }, [query]);
+
+  // The filters the rows on screen were loaded with. Load more always continues that
+  // list, never a newer filter's, so two lists can't get mixed together.
+  const shownFilter = useRef<ReportFilter | null>(null);
+
+  // The current filters' list from the top, plus the open counts. After a status change
+  // it reloads as many rows as were showing, so pages you'd loaded don't disappear.
+  const load = useCallback(
+    async (atLeast = 1) => {
+      const ticket = ++latest.current;
+      const filter: ReportFilter = { source, status, query: search };
+      try {
+        const [first, open] = await Promise.all([fetchReports(client, filter), fetchOpenCounts(client)]);
+        let rows = first.reports;
+        let hasMore = first.more;
+        while (hasMore && rows.length < atLeast && ticket === latest.current) {
+          const next = await fetchReports(client, filter, rows[rows.length - 1]);
+          rows = [...rows, ...next.reports];
+          hasMore = next.more;
+        }
+        if (ticket !== latest.current) return;
+        shownFilter.current = filter;
+        setReports(rows);
+        setMore(hasMore);
+        setCounts(open);
+        setLoadError("");
+      } catch (e) {
+        if (ticket !== latest.current) return;
+        setLoadError(e instanceof Error ? e.message : String(e));
+      }
+    },
+    [client, source, status, search],
+  );
 
   useEffect(() => {
-    const t = setTimeout(load, 0);
+    const t = setTimeout(() => load(), 0);
     return () => clearTimeout(t);
   }, [load]);
+
+  async function loadMore() {
+    const last = reports?.[reports.length - 1];
+    const filter = shownFilter.current;
+    if (!last || !filter) return;
+    const ticket = latest.current; // any newer load replaces the list, and this page is dropped
+    setLoadingMore(true);
+    try {
+      const page = await fetchReports(client, filter, last);
+      // Dropped if a newer list started or landed meanwhile (it would be another filter's rows).
+      if (ticket !== latest.current || shownFilter.current !== filter) return;
+      setReports((rows) => [...(rows ?? []), ...page.reports]);
+      setMore(page.more);
+    } catch (e) {
+      if (ticket === latest.current) setLoadError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setLoadingMore(false);
+    }
+  }
 
   async function changeStatus(report: Report, next: ReportStatus) {
     setBusy((b) => new Set(b).add(report.id));
@@ -67,7 +108,7 @@ export default function ReportsScreen({ client }: { client: SupabaseClient }) {
       refocus.current = report.id;
       // Name the report, so resolving two in a row is announced both times.
       setAnnounce(`${next === "resolved" ? "Marked resolved" : "Reopened"}: ${categoryLabel(report.source, report.category)} from ${when(report.createdAt)}.`);
-      await load();
+      await load(reports?.length ?? 1);
     } catch (e) {
       setRowError({ id: report.id, message: e instanceof Error ? e.message : String(e) });
     } finally {
@@ -87,14 +128,10 @@ export default function ReportsScreen({ client }: { client: SupabaseClient }) {
     (table?.querySelector<HTMLElement>(`[data-report-action="${id}"]`) ?? table)?.focus();
   }, [reports, busy]);
 
-  const all = reports ?? [];
-  const openCount = (s: Source) => all.filter((r) => r.source === s && r.status === "new").length;
-  // The server lists open ones first (so none fall past its cap); "All" shows newest first.
-  const shown = all
-    .filter((r) => r.source === source && (status === "all" || r.status === status) && matches(r, query))
-    .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  const shown = reports ?? [];
+  const openCount = (s: Source) => counts?.[s] ?? 0;
   const emptyText =
-    query.trim() !== ""
+    search.trim() !== ""
       ? "No reports match your search."
       : status === "new"
         ? `No open ${source === "customer" ? "customer reports" : "employee requests"}.`
@@ -115,7 +152,7 @@ export default function ReportsScreen({ client }: { client: SupabaseClient }) {
             {sources.map((s) => (
               <Button key={s.id} aria-pressed={source === s.id} variant={source === s.id ? "primary" : "secondary"} onClick={() => setSource(s.id)}>
                 {s.label}
-                {reports && openCount(s.id) > 0 && (
+                {openCount(s.id) > 0 && (
                   <span
                     className={`ml-2 rounded-full px-2 py-0.5 text-xs ${source === s.id ? "bg-white/20 text-white" : "bg-amber-100 text-amber-900"}`}
                     aria-label={`${openCount(s.id)} open`}
@@ -126,7 +163,7 @@ export default function ReportsScreen({ client }: { client: SupabaseClient }) {
               </Button>
             ))}
           </div>
-          <Button variant="secondary" onClick={load}>
+          <Button variant="secondary" onClick={() => load()}>
             Refresh
           </Button>
         </div>
@@ -240,8 +277,18 @@ export default function ReportsScreen({ client }: { client: SupabaseClient }) {
             </table>
           </div>
           <footer className="border-t border-gray-200 px-6 py-4 text-sm font-normal text-gray-500">
-            {shown.length} {shown.length === 1 ? "report" : "reports"} shown · {openCount(source)} open
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <span>
+                {shown.length} {shown.length === 1 ? "report" : "reports"} shown{more ? " so far" : ""} · {openCount(source)} open
+              </span>
+              {more && (
+                <Button variant="secondary" className="px-3 py-1.5 text-sm" disabled={loadingMore} onClick={loadMore}>
+                  {loadingMore ? "Loading…" : "Load more"}
+                </Button>
+              )}
+            </div>
           </footer>
+
         </section>
       )}
     </main>

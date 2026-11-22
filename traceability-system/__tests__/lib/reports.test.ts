@@ -1,5 +1,7 @@
 import {
+  PAGE_SIZE,
   fetchMyRecentItems,
+  fetchOpenCounts,
   ReportError,
   categoryLabel,
   fetchMyHelpRequests,
@@ -101,7 +103,9 @@ it("reads the admin inbox and the employee's own requests", async () => {
     resolved_at: null,
     resolved_by_name: null,
   };
-  expect(await fetchReports(rpc({ data: [row] }).client)).toEqual([
+  const filter = { source: "customer" as const, status: "new" as const, query: "  sour " };
+  const page = rpc({ data: [row] });
+  expect(await fetchReports(page.client, filter)).toEqual({ more: false, reports: [
     {
       id: "r1",
       source: "customer",
@@ -116,9 +120,24 @@ it("reads the admin inbox and the employee's own requests", async () => {
       resolvedAt: null,
       resolvedBy: null,
     },
-  ]);
-  expect(await fetchReports(rpc({ data: null }).client)).toEqual([]);
-  await expect(fetchReports(rpc({ error: { message: "Only admins can see reports.", code: "42501" } }).client)).rejects.toThrow("Only admins");
+  ] });
+  // filters go to the database, which applies them before the page limit
+  expect(page.calls).toEqual([["company_reports", {
+    p_source: "customer", p_status: "new", p_query: "sour", p_before_created: null, p_before_id: null, p_limit: PAGE_SIZE + 1,
+  }]]);
+  expect(await fetchReports(rpc({ data: null }).client, { source: "employee", status: "all", query: "" })).toEqual({ reports: [], more: false });
+  await expect(fetchReports(rpc({ error: { message: "Only admins can see reports.", code: "42501" } }).client, filter)).rejects.toThrow("Only admins");
+
+  // the next page starts after the last report shown; an extra row means there's more
+  const full = rpc({ data: Array.from({ length: PAGE_SIZE + 1 }, (_, n) => ({ ...row, id: `r${n}` })) });
+  const next = await fetchReports(full.client, { source: "customer", status: "all", query: "" }, { id: "r0", createdAt: "2026-11-13T10:00:00Z" } as never);
+  expect(next.reports).toHaveLength(PAGE_SIZE);
+  expect(next.more).toBe(true);
+  expect(full.calls[0][1]).toMatchObject({ p_status: null, p_query: null, p_before_created: "2026-11-13T10:00:00Z", p_before_id: "r0" });
+
+  expect(await fetchOpenCounts(rpc({ data: [{ customer: "3", employee: 1 }] }).client)).toEqual({ customer: 3, employee: 1 });
+  expect(await fetchOpenCounts(rpc({ data: [] }).client)).toEqual({ customer: 0, employee: 0 });
+  await expect(fetchOpenCounts(rpc({ error: { message: "x" } }).client)).rejects.toThrow("Couldn't load reports.");
 
   const mine = { id: "r2", category: "other", message: "Hi", status: "resolved", created_at: "a", resolved_at: "b" };
   expect(await fetchMyHelpRequests(rpc({ data: [mine] }).client)).toEqual([
@@ -135,29 +154,10 @@ it("changes a report's status", async () => {
   await expect(setReportStatus(rpc({ error: { message: "x" } }).client, "r1", "new")).rejects.toThrow("Couldn't update the report.");
 });
 
-it("lists the items from your own recent batches, newest first, each once", async () => {
-  const item = (n: number, type = "Bin") => ({ id: `00000000-0000-0000-0000-${String(n).padStart(12, "0")}`, type_name: type });
-  const event = (link: string, by: string, at: string, parent: number, children: number[]) => ({
-    link_id: link, linked_by: by, linked_at: at, parent: item(parent, "Truck"), children: children.map((c) => item(c)),
-  });
-  const rpc = jest
-    .fn()
-    .mockResolvedValueOnce({
-      data: [
-        event("a1", "u1", "2026-11-13T18:00:00Z", 1, [2, 3]),
-        event("a2", "someone-else", "2026-11-13T19:00:00Z", 9, [8]),
-        event("a3", "u1", "2026-11-13T20:00:00Z", 4, [2, 5]),
-      ],
-      error: null,
-    })
-    .mockResolvedValueOnce({ data: [], error: null });
-  const items = await fetchMyRecentItems({ rpc } as never, "u1", 4);
-  expect(rpc).toHaveBeenCalledWith("list_trace_data", { p_after: null, p_limit: 200 });
-  // newest batch first (truck 4, then its bins), item 2 only once, other people's batches skipped, capped at 4
-  expect(items.map((i) => [i.itemType, i.itemId.slice(-2)])).toEqual([["Truck", "04"], ["Bin", "02"], ["Bin", "05"], ["Truck", "01"]]);
-});
-
-it("returns fewer items when you haven't linked many", async () => {
-  const rpc = jest.fn().mockResolvedValue({ data: [], error: null });
-  expect(await fetchMyRecentItems({ rpc } as never, "u1")).toEqual([]);
+it("asks the database for your own recent items", async () => {
+  const recent = rpc({ data: [{ item_id: "t1", item_type: "Truck", linked_at: "2026-11-13T20:00:00Z" }] });
+  expect(await fetchMyRecentItems(recent.client)).toEqual([{ itemId: "t1", itemType: "Truck", at: "2026-11-13T20:00:00Z" }]);
+  expect(recent.calls).toEqual([["my_recent_items", { p_limit: 10 }]]); // the server limits it and knows who's asking
+  expect(await fetchMyRecentItems(rpc({ data: null }).client, 5)).toEqual([]);
+  await expect(fetchMyRecentItems(rpc({ error: { message: "x" } }).client)).rejects.toThrow("Couldn't load your recent items.");
 });

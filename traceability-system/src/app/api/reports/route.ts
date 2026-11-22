@@ -1,11 +1,12 @@
 import { ReportError, submitCustomerReport } from "@/lib/reports";
 import { parseItemId } from "@/lib/qr";
-import { createPublicClient } from "@/lib/supabase";
+import { createAdminClient } from "@/lib/supabaseAdmin";
 
 // POST /api/reports  { itemId, category, message, contact?, leave_blank? }
-// A consumer reports a problem with a product from its trace page (#16). No login:
-// the submit_customer_report() database function checks everything and limits how
-// many reports one product can get. "leave_blank" is a hidden field people never fill
+// A consumer reports a problem with a product from its trace page (#16). No login.
+// Only this route can submit (the database function is granted to the service role
+// alone), so the checks here can't be skipped; the function still checks every field
+// and limits how many reports one product can get. "leave_blank" is a hidden field people never fill
 // in; bots that do get a normal-looking reply and nothing is saved.
 const MAX_BODY = 8_000; // bytes; a full report is well under this
 
@@ -32,7 +33,7 @@ export async function POST(request: Request) {
 
   const itemId = parseItemId(text("itemId"));
   if (!itemId) return Response.json({ message: "That product wasn't found." }, { status: 404 });
-  const client = createPublicClient();
+  const client = createAdminClient();
   if (!client) return Response.json({ message: "Reporting isn't available right now." }, { status: 503 });
   try {
     await submitCustomerReport(client, { itemId, category: text("category"), message: text("message"), contact: text("contact") });

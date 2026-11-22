@@ -1,5 +1,4 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { fetchTraceEvents } from "./traceData";
 
 // Reports: problems consumers report from a product's trace page (#16) and help
 // requests employees send from the field app (#11). Both land in the admin
@@ -153,10 +152,35 @@ type ReportRow = {
   resolved_by_name: string | null;
 };
 
-export async function fetchReports(client: RpcClient): Promise<Report[]> {
-  const { data, error } = await client.rpc("company_reports");
+export type ReportFilter = { source: Report["source"]; status: ReportStatus | "all"; query: string };
+export const PAGE_SIZE = 50;
+
+/** One page of the admin inbox. The database applies the filters before the page
+ * limit; pass the last report of a page as `after` to get the next one. */
+export async function fetchReports(client: RpcClient, filter: ReportFilter, after?: Report): Promise<{ reports: Report[]; more: boolean }> {
+  const { data, error } = await client.rpc("company_reports", {
+    p_source: filter.source,
+    p_status: filter.status === "all" ? null : filter.status,
+    p_query: filter.query.trim() || null,
+    p_before_created: after?.createdAt ?? null,
+    p_before_id: after?.id ?? null,
+    p_limit: PAGE_SIZE + 1, // one extra tells us whether there's another page
+  });
   if (error) throw new Error(friendly(error, "Couldn't load reports."));
-  return ((data ?? []) as ReportRow[]).map((r) => ({
+  const rows = (data ?? []) as ReportRow[];
+  return { reports: rows.slice(0, PAGE_SIZE).map(toReport), more: rows.length > PAGE_SIZE };
+}
+
+/** Open reports in each inbox, for the counts on the Customers / Employees buttons. */
+export async function fetchOpenCounts(client: RpcClient): Promise<Record<Report["source"], number>> {
+  const { data, error } = await client.rpc("report_open_counts");
+  if (error) throw new Error(friendly(error, "Couldn't load reports."));
+  const row = (Array.isArray(data) ? data[0] : data) as { customer?: number | string; employee?: number | string } | null;
+  return { customer: Number(row?.customer ?? 0), employee: Number(row?.employee ?? 0) };
+}
+
+function toReport(r: ReportRow): Report {
+  return {
     id: r.id,
     source: r.source,
     itemId: r.item_id,
@@ -169,7 +193,7 @@ export async function fetchReports(client: RpcClient): Promise<Report[]> {
     createdAt: r.created_at,
     resolvedAt: r.resolved_at,
     resolvedBy: r.resolved_by_name,
-  }));
+  };
 }
 
 export async function setReportStatus(client: RpcClient, id: string, status: ReportStatus) {
@@ -180,20 +204,14 @@ export async function setReportStatus(client: RpcClient, id: string, status: Rep
 
 export type RecentItem = { itemId: string; itemType: string; at: string };
 
-/** Items in this person's most recent synced links (each batch's parent, then its
- * children), newest first, each item once. Used by Help's "Which item?" list. */
-export async function fetchMyRecentItems(client: SupabaseClient, userId: string, limit = 10): Promise<RecentItem[]> {
-  const events = await fetchTraceEvents(client); // newest first
-  const seen = new Set<string>();
-  const items: RecentItem[] = [];
-  for (const event of events) {
-    if (event.linked_by !== userId) continue;
-    for (const item of [event.parent, ...event.children]) {
-      if (seen.has(item.id)) continue;
-      seen.add(item.id);
-      items.push({ itemId: item.id, itemType: item.type_name, at: event.linked_at });
-      if (items.length === limit) return items;
-    }
-  }
-  return items;
+/** Items from this person's most recent submitted batches (each batch's parent, then
+ * its children), newest first, each item once. Used by Help's "Which item?" list. */
+export async function fetchMyRecentItems(client: RpcClient, limit = 10): Promise<RecentItem[]> {
+  const { data, error } = await client.rpc("my_recent_items", { p_limit: limit });
+  if (error) throw new Error(friendly(error, "Couldn't load your recent items."));
+  return ((data ?? []) as { item_id: string; item_type: string; linked_at: string }[]).map((r) => ({
+    itemId: r.item_id,
+    itemType: r.item_type,
+    at: r.linked_at,
+  }));
 }

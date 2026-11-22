@@ -1,5 +1,5 @@
 import type { PGlite } from "@electric-sql/pglite";
-import { ADMIN_ID, COMPANY_ID, EMPLOYEE_ID, TEST_BIN_ID, as, createDb } from "../helpers/pgdb";
+import { ADMIN_ID, COMPANY_ID, EMPLOYEE_ID, TEST_BIN_ID, as, asService, createDb } from "../helpers/pgdb";
 
 // Reports (#16 customer reports, #11 employee help) against the real schema and RLS.
 
@@ -22,14 +22,19 @@ beforeEach(() => db.query("delete from reports"));
 type Row = Record<string, unknown>;
 const call = <T = Row>(userId: string | null, sql: string, params: unknown[] = []) =>
   as(db, userId, (tx) => tx.query<T>(sql, params)).then((r) => r.rows);
+// Customer reports are submitted by /api/reports with the service role, never by the browser.
 const customer = (item: string, category = "quality", message = "Bruised arils", contact: string | null = null) =>
-  call(null, "select public.submit_customer_report($1, $2, $3, $4) as id", [item, category, message, contact]);
+  asService(db, (tx) => tx.query("select public.submit_customer_report($1, $2, $3, $4) as id", [item, category, message, contact])).then((r) => r.rows);
 const help = (userId: string, category = "wrong_scan", message = "Scanned bin 1001 twice", item: string | null = null) =>
   call(userId, "select public.submit_help_request($1, $2, $3) as id", [category, message, item]);
-const inbox = (userId: string) => call<Row>(userId, "select * from public.company_reports()");
+type Page = { status?: string | null; query?: string | null; before?: [unknown, unknown]; limit?: number };
+const page = (userId: string | null, source: string, { status = null, query = null, before = [null, null], limit = 50 }: Page = {}) =>
+  call<Row>(userId, "select * from public.company_reports($1, $2, $3, $4, $5, $6)", [source, status, query, before[0], before[1], limit]);
+// Both inboxes, customers first: most tests only put reports in one of them.
+const inbox = async (userId: string) => [...(await page(userId, "customer")), ...(await page(userId, "employee"))];
 
 describe("customer reports (#16)", () => {
-  it("anyone can report a problem with a product, and it goes to that product's company", async () => {
+  it("the server can report a problem with a product, and it goes to that product's company", async () => {
     await customer(TEST_BIN_ID, "damaged", "  Juice tasted fizzy  ", "  Pat@Example.com ");
     const rows = await inbox(ADMIN_ID);
     expect(rows).toEqual([
@@ -63,6 +68,13 @@ describe("customer reports (#16)", () => {
     await expect(customer(TEST_BIN_ID)).rejects.toThrow(/a lot of reports/);
     await db.query("update reports set created_at = now() - interval '2 hours'");
     await expect(customer(TEST_BIN_ID)).resolves.toHaveLength(1);
+  });
+
+  it("only the server can submit, so the route's checks can't be skipped with the public key", async () => {
+    for (const user of [null, EMPLOYEE_ID, ADMIN_ID]) {
+      await expect(call(user, "select public.submit_customer_report($1, 'quality', 'x', null)", [TEST_BIN_ID])).rejects.toThrow(/permission denied/);
+    }
+    expect(await inbox(ADMIN_ID)).toEqual([]);
   });
 
   it("nobody can read or write the table directly, not even signed in", async () => {
@@ -123,7 +135,8 @@ describe("the admin inbox", () => {
     await expect(inbox(EMPLOYEE_ID)).rejects.toThrow("Only admins can see reports.");
     const [{ id }] = await inbox(ADMIN_ID);
     await expect(call(EMPLOYEE_ID, "select public.set_report_status($1, 'resolved')", [id])).rejects.toThrow("Only admins can update reports.");
-    await expect(call(null, "select * from public.company_reports()")).rejects.toThrow(/permission denied/);
+    await expect(page(null, "customer")).rejects.toThrow(/permission denied/);
+    await expect(call(EMPLOYEE_ID, "select * from public.report_open_counts()")).rejects.toThrow("Only admins can see reports.");
   });
 
   it("resolving records who and when; reopening clears it", async () => {
@@ -140,13 +153,34 @@ describe("the admin inbox", () => {
     await expect(call(ADMIN_ID, "select public.set_report_status($1, 'done')", [id])).rejects.toThrow("Unknown status.");
   });
 
-  it("lists open reports before resolved ones, so the 500 cap never hides open work", async () => {
-    await help(EMPLOYEE_ID, "other", "older one");
-    await db.query("update reports set created_at = now() - interval '1 day' where message = 'older one'");
-    await help(EMPLOYEE_ID, "other", "newer one");
-    const newer = (await inbox(ADMIN_ID)).find((r) => r.message === "newer one")!;
-    await call(ADMIN_ID, "select public.set_report_status($1, 'resolved')", [newer.id]);
-    expect((await inbox(ADMIN_ID)).map((r) => r.message)).toEqual(["older one", "newer one"]);
+  it("filters before the page limit, so an older open request can't hide behind newer reports", async () => {
+    await help(EMPLOYEE_ID, "other", "old request");
+    await db.query("update reports set created_at = now() - interval '1 day'");
+    for (let n = 0; n < 3; n++) await customer(TEST_BIN_ID, "quality", `customer ${n}`);
+    // a page of 2: the employee inbox still finds the old request, and Open finds it too
+    expect((await page(ADMIN_ID, "employee", { limit: 2 })).map((r) => r.message)).toEqual(["old request"]);
+    expect((await page(ADMIN_ID, "employee", { status: "new", limit: 2 })).map((r) => r.message)).toEqual(["old request"]);
+    expect(await call(ADMIN_ID, "select * from public.report_open_counts()")).toEqual([{ customer: 3, employee: 1 }]);
+  });
+
+  it("filters by status and search, and pages newest first", async () => {
+    await help(EMPLOYEE_ID, "wrong_scan", "Truck 7 bins mixed up");
+    await help(EMPLOYEE_ID, "app_problem", "Camera froze");
+    await help(EMPLOYEE_ID, "other", "Truck 9 late");
+    await db.query("update reports set created_at = now() - (case message when 'Truck 7 bins mixed up' then 3 when 'Camera froze' then 2 else 1 end) * interval '1 hour'");
+    const froze = (await page(ADMIN_ID, "employee", { query: "camera" }))[0];
+    await call(ADMIN_ID, "select public.set_report_status($1, 'resolved')", [froze.id]);
+
+    expect((await page(ADMIN_ID, "employee", { status: "new" })).map((r) => r.message)).toEqual(["Truck 9 late", "Truck 7 bins mixed up"]);
+    expect((await page(ADMIN_ID, "employee", { status: "resolved" })).map((r) => r.message)).toEqual(["Camera froze"]);
+    expect((await page(ADMIN_ID, "employee", { query: "TRUCK mixed" })).map((r) => r.message)).toEqual(["Truck 7 bins mixed up"]);
+    expect((await page(ADMIN_ID, "employee", { query: "wrong item demo" })).map((r) => r.message)).toEqual(["Truck 7 bins mixed up"]); // label and sender
+    expect(await page(ADMIN_ID, "employee", { query: "zzz" })).toEqual([]);
+
+    const first = await page(ADMIN_ID, "employee", { limit: 2 });
+    expect(first.map((r) => r.message)).toEqual(["Truck 9 late", "Camera froze"]);
+    const last = first[first.length - 1];
+    expect((await page(ADMIN_ID, "employee", { limit: 2, before: [last.created_at, last.id] })).map((r) => r.message)).toEqual(["Truck 7 bins mixed up"]);
   });
 
   it("an admin can't change another company's report", async () => {
@@ -162,5 +196,33 @@ describe("the admin inbox", () => {
     await customer(item.rows[0].id);
     await db.query("delete from items where id = $1", [item.rows[0].id]);
     expect((await inbox(ADMIN_ID))[0]).toMatchObject({ item_id: null, item_type: null, message: "Bruised arils" });
+  });
+});
+
+describe("Help's recent items", () => {
+  it("lists the items from your own latest batches, newest first, each once", async () => {
+    const truckType = await db.query<{ id: string }>("insert into item_types (company_id, name) values ($1, 'Trailer') returning id", [COMPANY_ID]);
+    const truck = (n: number) => `00000000-0000-0000-0000-0000000d000${n}`;
+    for (const n of [1, 2]) {
+      await db.query("insert into items (id, company_id, item_type_id) values ($1, $2, $3)", [truck(n), COMPANY_ID, truckType.rows[0].id]);
+    }
+    const link = async (id: string, parent: string, by: string, hoursAgo: number, children: string[]) => {
+      await db.query("insert into links (link_id, parent_item_id, linked_by, child_count, linked_at) values ($1, $2, $3, $4, now() - $5 * interval '1 hour')", [id, parent, by, children.length, hoursAgo]);
+      for (const child of children) await db.query("insert into link_items (link_id, child_item_id) values ($1, $2)", [id, child]);
+    };
+    await link("11111111-0000-4000-8000-000000000001", truck(1), EMPLOYEE_ID, 3, [TEST_BIN_ID]);
+    await link("11111111-0000-4000-8000-000000000002", truck(2), ADMIN_ID, 1, [TEST_BIN_ID]); // someone else's
+    try {
+      const recent = (userId: string) => call<Row>(userId, "select item_id, item_type from public.my_recent_items(10)");
+      expect(await recent(EMPLOYEE_ID)).toEqual([
+        { item_id: truck(1), item_type: "Trailer" },
+        { item_id: TEST_BIN_ID, item_type: "Bin" },
+      ]);
+      expect((await recent(ADMIN_ID)).map((r) => r.item_id)).toEqual([truck(2), TEST_BIN_ID]); // only your own batches
+      expect(await recent(OTHER_ADMIN)).toEqual([]);
+      await expect(call(null, "select * from public.my_recent_items()")).rejects.toThrow(/permission denied/);
+    } finally {
+      await db.query("delete from links where link_id::text like '11111111%'");
+    }
   });
 });

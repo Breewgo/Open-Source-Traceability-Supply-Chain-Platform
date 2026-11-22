@@ -45,12 +45,10 @@ const empty = { category: "", itemId: "", message: "" };
 
 export default function HelpView({
   client,
-  userId,
   online,
   onBack,
 }: {
   client: SupabaseClient;
-  userId: string;
   online: boolean;
   onBack: () => void;
 }) {
@@ -71,14 +69,14 @@ export default function HelpView({
 
   const load = useCallback(async () => {
     try {
-      const [items, mine] = await Promise.all([fetchMyRecentItems(client, userId), fetchMyHelpRequests(client)]);
+      const [items, mine] = await Promise.all([fetchMyRecentItems(client), fetchMyHelpRequests(client)]);
       setRecent(items);
       setRequests(mine);
       setLoadError("");
     } catch (e) {
       setLoadError(e instanceof Error ? e.message : String(e));
     }
-  }, [client, userId]);
+  }, [client]);
 
   useEffect(() => {
     if (!online) return;
