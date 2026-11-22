@@ -9,8 +9,8 @@ jest.mock("@/lib/team", () => ({ ...jest.requireActual("@/lib/team"), fetchTeam:
 const lib = jest.mocked(team);
 const client = {} as never;
 
-const ANA = { id: "u1", fullName: "Ana Admin", email: "ana@outlook.com", role: "admin" as const, createdAt: "", pending: false };
-const MARIA = { id: "u2", fullName: "Maria Lopez", email: "maria@gmail.com", role: "employee" as const, createdAt: "", pending: true };
+const ANA = { id: "u1", fullName: "Ana Admin", email: "ana@outlook.com", role: "admin" as const, createdAt: "", pending: false, removedAt: null };
+const MARIA = { id: "u2", fullName: "Maria Lopez", email: "maria@gmail.com", role: "employee" as const, createdAt: "", pending: true, removedAt: null };
 
 beforeEach(() => {
   jest.resetAllMocks();
@@ -125,7 +125,7 @@ describe("pending invites", () => {
 });
 
 describe("removing someone", () => {
-  const ELI = { id: "u3", fullName: "Eli Ruiz", email: "eli@gmail.com", role: "employee" as const, createdAt: "", pending: false };
+  const ELI = { id: "u3", fullName: "Eli Ruiz", email: "eli@gmail.com", role: "employee" as const, createdAt: "", pending: false, removedAt: null };
 
   it("asks first, then removes them and refreshes the list", async () => {
     lib.fetchTeam.mockResolvedValue([ANA, ELI]);
@@ -161,5 +161,40 @@ describe("removing someone", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Remove Eli Ruiz" }));
     await act(async () => fireEvent.click(screen.getByRole("button", { name: "Yes, remove Eli" })));
     expect(screen.getByText("They aren't on your team anymore.")).toBeTruthy();
+  });
+});
+
+describe("searching and filtering (#10)", () => {
+  const ELI = { id: "u3", fullName: "Eli Ruiz", email: "eli@gmail.com", role: "employee" as const, createdAt: "", pending: false, removedAt: "2026-11-10" };
+  const rows = () => within(screen.getByRole("table", { name: "Team members" })).getAllByRole("row").slice(1).map((r) => r.textContent);
+
+  it("searches by name or email and filters by role", async () => {
+    lib.fetchTeam.mockResolvedValue([ANA, MARIA, ELI]);
+    render(<TeamScreen client={client} currentUserId="u1" />);
+    await screen.findByText("ana@outlook.com");
+    expect(rows()).toHaveLength(2); // Eli was removed, so hidden by default
+    fireEvent.change(screen.getByLabelText("Search users"), { target: { value: "GMAIL" } });
+    expect(rows()).toEqual([expect.stringContaining("Maria Lopez")]);
+    fireEvent.change(screen.getByLabelText("Search users"), { target: { value: "" } });
+    fireEvent.change(screen.getByLabelText("Filter by role"), { target: { value: "admin" } });
+    expect(rows()).toEqual([expect.stringContaining("Ana Admin")]);
+    fireEvent.change(screen.getByLabelText("Search users"), { target: { value: "zzz" } });
+    expect(screen.getByText("No one matches your search.")).toBeTruthy();
+    expect(screen.getByText((_, el) => el?.tagName === "FOOTER").textContent).toMatch(/2 people · 1 pending · 1 removed · showing 0/);
+  });
+
+  it("shows removed people on request and can bring them back", async () => {
+    lib.fetchTeam.mockResolvedValue([ANA, MARIA, ELI]);
+    lib.sendInvite.mockResolvedValue("Eli Ruiz is back on your team. They can sign in with their old password.");
+    render(<TeamScreen client={client} currentUserId="u1" />);
+    await screen.findByText("ana@outlook.com");
+    fireEvent.change(screen.getByLabelText("Filter by status"), { target: { value: "removed" } });
+    expect(rows()).toEqual([expect.stringMatching(/Eli Ruiz.*Removed/)]);
+    expect(screen.queryByRole("button", { name: "Remove Eli Ruiz" })).toBeNull();
+    lib.fetchTeam.mockResolvedValue([ANA, MARIA, { ...ELI, removedAt: null }]);
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Bring back Eli Ruiz" })));
+    expect(lib.sendInvite).toHaveBeenCalledWith(client, { fullName: "Eli Ruiz", email: "eli@gmail.com", role: "employee" });
+    expect(screen.getByRole("status").textContent).toMatch(/Eli Ruiz is back on your team/);
+    expect(screen.getByText("No one matches your search.")).toBeTruthy(); // no longer removed
   });
 });

@@ -1,246 +1,229 @@
-/**
- * @jest-environment jsdom
- */
+/** @jest-environment jsdom */
 import "../helpers/jsdomGlobals";
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
-import TraceDataLive, { scansCsv, toTraceRecords } from "@/components/TraceDataLive";
-import type { RecentScan } from "@/lib/recentScans";
-import { fakeScansClient, scanRow } from "../helpers/fakeScansClient";
+import type { SupabaseClient } from "@supabase/supabase-js";
+import TraceDataLive, { routesCsv } from "@/components/TraceDataLive";
+import { useTraceData } from "@/lib/useTraceData";
+import { fetchObjectRecords } from "@/lib/objectRecords";
+import { qrSvgDataUrl } from "@/lib/qrImage";
+import { CHILD_ID, PARENT_ID, PARENT_TYPE, childType, harvest, parentType, traceEvent } from "../helpers/traceFixtures";
+import type { TraceEvent, TraceType } from "@/lib/traceData";
+import type { RecentRoute } from "@/lib/recentRoutes";
 
-const push = jest.fn();
-jest.mock("next/navigation", () => ({ useRouter: () => ({ push }) }));
-jest.mock("@/lib/qrImage", () => ({ qrSvgDataUrl: async (text: string) => `data:image/svg+xml,${encodeURIComponent(text)}` }));
+const mockPush = jest.fn();
+jest.mock("next/navigation", () => ({ useRouter: () => ({ push: mockPush }) }));
+jest.mock("@/lib/useTraceData", () => ({ useTraceData: jest.fn() }));
+jest.mock("@/lib/objectRecords", () => ({ ...jest.requireActual("@/lib/objectRecords"), fetchObjectRecords: jest.fn() }));
+jest.mock("@/lib/qrImage", () => ({ qrSvgDataUrl: jest.fn() }));
+const useData = jest.mocked(useTraceData);
 
-const BIN = "00000000-0000-0000-0000-0000000b1001";
+const routeId = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeee12345678";
+const route: RecentRoute = {
+  id: routeId,
+  finalizedAt: "2026-10-22T21:00:00Z",
+  createdBy: "employee-1",
+  createdByName: "Ana",
+};
+
+function setupClient(routes: RecentRoute[] = []) {
+  const query = {} as {
+    select: jest.Mock;
+    not: jest.Mock;
+    order: jest.Mock;
+    limit: jest.Mock;
+  };
+  query.select = jest.fn(() => query);
+  query.not = jest.fn(() => query);
+  query.order = jest.fn(() => query);
+  query.limit = jest.fn(async () => ({ data: routes.map((item) => ({
+      id: item.id,
+      finalized_at: item.finalizedAt,
+      created_by: item.createdBy,
+      creator: { full_name: item.createdByName },
+    })), error: null }));
+  const channel = {} as { on: jest.Mock; subscribe: jest.Mock };
+  channel.on = jest.fn(() => channel);
+  channel.subscribe = jest.fn(() => channel);
+  const rpc = jest.fn().mockResolvedValue({ data: harvest, error: null });
+  const client = {
+    rpc,
+    from: jest.fn(() => query),
+    channel: jest.fn(() => channel),
+    removeChannel: jest.fn(),
+  } as unknown as SupabaseClient;
+  return { client, rpc, query, channel };
+}
+
+function setup(events: TraceEvent[] = [traceEvent()], types: TraceType[] = [{ ...harvest, instance_count: events.length }],
+  routes: RecentRoute[] = []) {
+  const { client, rpc, query, channel } = setupClient(routes);
+  const reload = jest.fn().mockResolvedValue(undefined);
+  const state = { data: { client, types, events, itemTypes: [parentType, childType], locations: [] },
+    error: "", loading: false, live: true, reload };
+  useData.mockReturnValue(state);
+  const rendered = render(<TraceDataLive client={client} origin="https://farm.example" />);
+  return { ...rendered, state, client, rpc, reload, query, channel };
+}
 
 beforeEach(() => {
-  push.mockReset();
+  jest.clearAllMocks();
+  mockPush.mockReset();
   window.print = jest.fn();
+  jest.mocked(qrSvgDataUrl).mockResolvedValue("data:image/svg+xml,%3Csvg%2F%3E");
+  jest.mocked(fetchObjectRecords).mockImplementation(async (_client, type) => [
+    { id: type === PARENT_TYPE ? PARENT_ID : CHILD_ID, created_at: "2026-11-01" },
+  ]);
+});
+afterEach(() => { jest.restoreAllMocks(); });
+
+it("renders actual linking events and opens complete details", () => {
+  setup();
+  expect(screen.getByText("Field 00000001")).toBeTruthy();
+  expect(screen.getByText("Bin 00000001")).toBeTruthy();
+  expect(screen.getByText("Ana")).toBeTruthy();
+  expect(screen.getByText("Live: trace changes appear automatically.")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: /Details for Harvest/ }));
+  const details = screen.getByRole("region", { name: "Trace details" });
+  expect(within(details).getByText(traceEvent().link_id)).toBeTruthy();
+  expect(within(details).getByRole("link", { name: `Bin ${CHILD_ID}` }).getAttribute("href")).toBe(`/trace/${CHILD_ID}`);
+  fireEvent.click(within(details).getByRole("button", { name: "Close details" }));
+  expect(screen.queryByRole("region", { name: "Trace details" })).toBeNull();
 });
 
-it("lists recent scans in the Trace Data table, live", async () => {
-  const client = fakeScansClient({ rows: [scanRow("aaaaaaaa-0000-0000-0000-000000000001")] });
-  render(<TraceDataLive client={client} />);
-  const row = (await screen.findByText("Bin 000b1001")).closest("tr")!;
-  expect(within(row).getByText("00000001")).toBeTruthy();
-  expect(within(row).getByText("Demo Employee")).toBeTruthy();
-  expect(within(row).getByText("—")).toBeTruthy();
-  expect(screen.getByText(/Live: new scans appear automatically/)).toBeTruthy();
-  expect(client.fake.queries[0]).toMatchObject({ table: "scans", limit: 200 });
-
-  client.fake.rows = [scanRow("s2", { item_id: "11111111-2222-4333-8444-555555abcdef" }), ...client.fake.rows];
-  await act(async () => client.fake.emitInsert({ id: "s2" }));
-  expect(await screen.findByText("Bin 55abcdef")).toBeTruthy();
-});
-
-it("shows scans under Harvest only, and an error if they can't load", async () => {
-  render(<TraceDataLive client={fakeScansClient({ rows: [scanRow("s1")] })} />);
-  await screen.findByText("Bin 000b1001");
-  fireEvent.click(screen.getByRole("button", { name: "Shipping" }));
-  expect(screen.getByText("No shipping records yet.")).toBeTruthy();
-
-  render(<TraceDataLive client={fakeScansClient({ error: { message: "JWT expired" } })} />);
-  expect(await screen.findByText("JWT expired")).toBeTruthy();
-});
-
-it("lists only finalized routes in Shipping and opens their route trace", async () => {
-  const routeId = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeee12345678";
-  const client = fakeScansClient({
-    rows: [scanRow("s1")],
-    routes: [
-      {
-        id: routeId,
-        finalized_at: "2026-10-22T21:00:00Z",
-        created_by: "employee-1",
-        creator: { full_name: "Ana" },
-      },
-      {
-        id: "bbbbbbbb-bbbb-cccc-dddd-eeeeeeee87654321",
-        finalized_at: null,
-        created_by: "employee-2",
-        creator: { full_name: "Ben" },
-      },
-    ],
+it("adds a named trace through the real data helper then refreshes", async () => {
+  const { rpc, reload } = setup([], []);
+  fireEvent.click(screen.getByRole("button", { name: /Add Trace/ }));
+  fireEvent.change(screen.getByLabelText("Trace name"), { target: { value: "Harvest" } });
+  fireEvent.change(screen.getByLabelText("Parent item type"), { target: { value: PARENT_TYPE } });
+  await act(async () => fireEvent.click(screen.getByRole("button", { name: "Save trace" })));
+  expect(rpc).toHaveBeenCalledWith("create_trace_type", {
+    p_id: expect.any(String), p_name: "Harvest", p_parent_type_id: PARENT_TYPE,
   });
-  render(<TraceDataLive client={client} />);
-  await screen.findByText("Bin 000b1001");
-  expect(client.fake.queries.find((query) => query.table === "route_sessions")).toMatchObject({
-    not: ["finalized_at", "is", null],
-    order: ["finalized_at", { ascending: false }],
-    limit: 200,
+  expect(screen.getByRole("status").textContent).toBe("Trace added.");
+  expect(reload).toHaveBeenCalledTimes(1);
+});
+
+it("confirms removal, retains server errors, and allows retry", async () => {
+  const { rpc, reload } = setup([]);
+  rpc.mockResolvedValueOnce({ data: null, error: { message: "Connection lost" } });
+  fireEvent.click(screen.getByRole("button", { name: /Remove Trace/ }));
+  expect(screen.getByRole("alertdialog")).toBeTruthy();
+  expect(rpc).not.toHaveBeenCalled();
+  await act(async () => fireEvent.click(screen.getByRole("button", { name: "Confirm removal" })));
+  expect(screen.getByRole("alert").textContent).toBe("Connection lost");
+  expect(screen.getByRole("alertdialog")).toBeTruthy();
+  await act(async () => fireEvent.click(screen.getByRole("button", { name: "Confirm removal" })));
+  expect(rpc).toHaveBeenLastCalledWith("remove_trace_type", { p_id: harvest.id });
+  expect(screen.getByRole("status").textContent).toBe("Trace removed.");
+  expect(reload).toHaveBeenCalledTimes(1);
+});
+
+it("protects traces with instances and cancels unused-type removal without a write", () => {
+  const { rpc, state, client, rerender } = setup();
+  fireEvent.click(screen.getByRole("button", { name: /Remove Trace/ }));
+  expect(screen.getByRole("alert").textContent).toBe("This trace has instances and cannot be removed.");
+  expect(rpc).not.toHaveBeenCalled();
+  useData.mockReturnValue({ ...state, data: { ...state.data, types: [harvest], events: [] } });
+  rerender(<TraceDataLive client={client} />);
+  fireEvent.click(screen.getByRole("button", { name: /Remove Trace/ }));
+  fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+  expect(screen.queryByRole("alertdialog")).toBeNull();
+  expect(rpc).not.toHaveBeenCalled();
+});
+
+it("creates an instance through the transactional typed-link helper", async () => {
+  const { rpc, reload } = setup([]);
+  rpc.mockResolvedValue({ data: traceEvent(), error: null });
+  fireEvent.click(screen.getByRole("button", { name: /Create instance/ }));
+  fireEvent.click(await screen.findByRole("radio", { name: `Field ${PARENT_ID}` }));
+  fireEvent.click(await screen.findByRole("checkbox", { name: `Bin ${CHILD_ID}` }));
+  fireEvent.change(screen.getByLabelText("Notes (optional)"), { target: { value: "Admin input" } });
+  await act(async () => fireEvent.click(screen.getByRole("button", { name: "Save instance" })));
+  expect(rpc).toHaveBeenCalledWith("create_trace_link", {
+    p_trace_type_id: harvest.id, p_link_id: expect.any(String), p_parent_item_id: PARENT_ID,
+    p_child_item_ids: [CHILD_ID], p_location_id: null, p_details: { note: "Admin input" }, p_linked_at: expect.any(String),
   });
-
-  fireEvent.click(screen.getByRole("button", { name: "Shipping" }));
-  const row = (await screen.findByText("Route 12345678")).closest("tr")!;
-  expect(within(row).getByText("Ana")).toBeTruthy();
-  fireEvent.click(within(row).getByRole("button", { name: /^Actions for Shipping/ }));
-  expect(push).toHaveBeenCalledWith(`/trace/route/${routeId}`);
+  expect(screen.getByRole("status").textContent).toBe("Trace instance created.");
+  expect(reload).toHaveBeenCalledTimes(1);
 });
 
-it("opens the bin's consumer page from a row's actions", async () => {
-  render(<TraceDataLive client={fakeScansClient({ rows: [scanRow("s1")] })} />);
-  await screen.findByText("Bin 000b1001");
-  fireEvent.click(screen.getByRole("button", { name: /^Actions for Harvest/ }));
-  expect(push).toHaveBeenCalledWith(`/trace/${BIN}`);
-});
-
-it("prints one label per selected bin, then clears the sheet", async () => {
-  const other = "11111111-2222-4333-8444-555555abcdef";
-  const client = fakeScansClient({ rows: [scanRow("s1"), scanRow("s2"), scanRow("s3", { item_id: other })] });
-  render(<TraceDataLive client={client} />);
-  await screen.findAllByText("Bin 000b1001");
+it("prints each selected child once using its item consumer URL", async () => {
+  setup([traceEvent(), traceEvent({ link_id: "second" })]);
   fireEvent.click(screen.getByRole("checkbox", { name: "Select all records on this page" }));
   await act(async () => fireEvent.click(screen.getByRole("button", { name: "Print QR" })));
-
+  expect(qrSvgDataUrl).toHaveBeenCalledTimes(1);
+  expect(qrSvgDataUrl).toHaveBeenCalledWith(`https://farm.example/trace/${CHILD_ID}`);
   expect(window.print).toHaveBeenCalledTimes(1);
-  const sheet = document.querySelector("[data-trace-qr-sheet]")!;
-  expect([...sheet.querySelectorAll("img")].map((img) => img.getAttribute("alt"))).toEqual([
-    "QR code for Bin 000b1001",
-    "QR code for Bin 55abcdef",
-  ]);
-  expect(sheet.querySelector("img")!.getAttribute("src")).toContain(encodeURIComponent(`/trace/${BIN}`));
-
   await act(async () => window.dispatchEvent(new Event("afterprint")));
-  expect(document.querySelector("[data-trace-qr-sheet]")).toBeNull();
+  expect(document.querySelector("[data-object-qr-sheet]")).toBeNull();
 });
 
-it("shows why printing failed and lets you try again", async () => {
-  window.print = jest.fn(() => {
-    throw new Error("Printing is blocked");
-  });
-  render(<TraceDataLive client={fakeScansClient({ rows: [scanRow("s1")] })} />);
-  await screen.findByText("Bin 000b1001");
-  fireEvent.click(screen.getByRole("checkbox", { name: /^Select Harvest/ }));
-  await act(async () => fireEvent.click(screen.getByRole("button", { name: "Print QR" })));
-  expect(screen.getByText("Printing is blocked")).toBeTruthy();
-  expect(document.querySelector("[data-trace-qr-sheet]")).toBeNull();
-});
-
-it("exports the scans as a CSV", async () => {
-  const created: Blob[] = [];
-  URL.createObjectURL = jest.fn((blob: Blob) => (created.push(blob), "blob:x"));
+it("exports full trace records as a dated CSV and releases its download URL", async () => {
+  const blobs: Blob[] = [];
+  URL.createObjectURL = jest.fn((blob: Blob) => (blobs.push(blob), "blob:traces"));
   URL.revokeObjectURL = jest.fn();
   const names: string[] = [];
-  const click = jest.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (this: HTMLAnchorElement) {
-    names.push(this.download);
-  });
-  render(<TraceDataLive client={fakeScansClient({ rows: [scanRow("s1")] })} />);
-  await screen.findByText("Bin 000b1001");
+  jest.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (this: HTMLAnchorElement) { names.push(this.download); });
+  setup();
   fireEvent.click(screen.getByRole("button", { name: "Export" }));
-  expect(click).toHaveBeenCalled();
-  expect(document.querySelector("a[download]")).toBeNull();
-  expect(names[0]).toMatch(/^harvest-scans-\d{4}-\d{2}-\d{2}\.csv$/);
-  const text = await new Promise<string>((done) => {
-    const reader = new FileReader();
-    reader.onload = () => done(String(reader.result));
-    reader.readAsText(created[0]);
-  });
-  expect(text).toContain(`"s1","Bin","${BIN}","Demo Employee"`);
-  click.mockRestore();
+  expect(blobs).toHaveLength(1);
+  expect(blobs[0].type).toBe("text/csv;charset=utf-8");
+  expect(names[0]).toMatch(/^trace-records-\d{4}-\d{2}-\d{2}\.csv$/);
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  expect(URL.revokeObjectURL).toHaveBeenCalledWith("blob:traces");
 });
 
-const scan = (id: string, over: Partial<RecentScan> = {}): RecentScan => ({
-  id,
-  itemId: BIN,
-  itemType: "Bin",
-  scannedBy: "Ana",
-  scannedAt: "2026-10-22T20:00:00Z",
-  receivedAt: "2026-10-22T20:00:05Z",
-  ...over,
-});
-
-it("keeps record ids unique even if two scans end the same way", () => {
-  const { records, byRecord } = toTraceRecords([scan("aaaa-12345678"), scan("bbbb-12345678")]);
-  expect(records.map((r) => r.id)).toEqual(["12345678", "bbbb-12345678"]);
-  expect(byRecord.get("bbbb-12345678")!.id).toBe("bbbb-12345678");
-});
-
-it("stops spreadsheets running names as formulas", () => {
-  const csv = scansCsv([scan("s1", { scannedBy: '=HYPERLINK("x")' })]);
-  expect(csv.startsWith("﻿")).toBe(true);
-  expect(csv).toContain(`"'=HYPERLINK(""x"")"`);
-});
-
-it("leaves the Realtime channel when the section closes", async () => {
-  const client = fakeScansClient({ rows: [scanRow("s1")] });
-  const { unmount } = render(<TraceDataLive client={client} />);
-  await screen.findByText("Bin 000b1001");
-  unmount();
-  expect(client.fake.removed).toEqual(client.fake.channels);
-});
-
-it("reloads with Refresh, and says when a scan synced late", async () => {
-  const client = fakeScansClient({ rows: [] });
-  render(<TraceDataLive client={client} />);
-  await screen.findByText("No harvest records yet.");
-  client.fake.rows = [scanRow("s1", { scanned_at: "2026-10-22T20:00:00Z", received_at: "2026-10-22T21:30:00Z" })];
+it("shows refresh errors, loading/offline status, and blocks invalid trace creation", async () => {
+  const { state, client, rerender, reload } = setup([], [{ ...harvest, child_type_id: null }]);
+  expect((screen.getByRole("button", { name: /Create instance/ }) as HTMLButtonElement).disabled).toBe(true);
+  expect(screen.getByText(/Configure a child type for Field/)).toBeTruthy();
+  useData.mockReturnValue({ ...state, error: "JWT expired", loading: true, live: false });
+  rerender(<TraceDataLive client={client} />);
+  expect(screen.getByRole("alert").textContent).toBe("JWT expired");
+  expect(screen.getByText("Loading traces…")).toBeTruthy();
+  useData.mockReturnValue({ ...state, live: false });
+  rerender(<TraceDataLive client={client} />);
+  expect(screen.getByText(/Not live/)).toBeTruthy();
   await act(async () => fireEvent.click(screen.getByRole("button", { name: "Refresh" })));
-  const row = (await screen.findByText("Bin 000b1001")).closest("tr")!;
-  expect(row.textContent).toMatch(/· synced /);
+  expect(reload).toHaveBeenCalledTimes(1);
 });
 
-it("can print again even if the browser never says printing finished", async () => {
-  render(<TraceDataLive client={fakeScansClient({ rows: [scanRow("s1")] })} />);
-  await screen.findByText("Bin 000b1001");
-  fireEvent.click(screen.getByRole("checkbox", { name: /^Select Harvest/ }));
-  await act(async () => fireEvent.click(screen.getByRole("button", { name: "Print QR" })));
-  await act(async () => fireEvent.click(screen.getByRole("button", { name: "Print QR" })));
-  expect(window.print).toHaveBeenCalledTimes(2);
-  expect(document.querySelectorAll("[data-trace-qr-sheet]")).toHaveLength(1);
-  await act(async () => window.dispatchEvent(new Event("afterprint")));
+it("keeps existing untyped links uncategorized and supports cancellation", () => {
+  setup([traceEvent({ trace_type_id: null })], []);
+  expect(screen.getByRole("button", { name: "Uncategorized" })).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Harvest" })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: /Details for Uncategorized/ }));
+  expect(screen.getByText("Uncategorized instance")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Close details" }));
+  fireEvent.click(screen.getByRole("button", { name: /Add Trace/ }));
+  fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+  expect(screen.queryByRole("form")).toBeNull();
 });
 
-it("doesn't print or leave a sheet behind if the admin leaves while labels are being made", async () => {
-  let finish!: (url: string) => void;
-  const qr = jest.requireMock("@/lib/qrImage") as { qrSvgDataUrl: (text: string) => Promise<string> };
-  const original = qr.qrSvgDataUrl;
-  qr.qrSvgDataUrl = () => new Promise((resolve) => (finish = resolve));
-  try {
-    const { unmount } = render(<TraceDataLive client={fakeScansClient({ rows: [scanRow("s1")] })} />);
-    await screen.findByText("Bin 000b1001");
-    fireEvent.click(screen.getByRole("checkbox", { name: /^Select Harvest/ }));
-    fireEvent.click(screen.getByRole("button", { name: "Print QR" }));
-    unmount();
-    await act(async () => finish("data:image/svg+xml,x"));
-    expect(window.print).not.toHaveBeenCalled();
-    expect(document.querySelector("[data-trace-qr-sheet]")).toBeNull();
-  } finally {
-    qr.qrSvgDataUrl = original;
-  }
+it("lists only finalized routes in Shipping and opens the route trace", async () => {
+  const { query } = setup([], [harvest], [route]);
+  fireEvent.click(screen.getByRole("button", { name: "Shipping" }));
+  const row = (await screen.findByText("12345678")).closest("tr")!;
+  expect(within(row).getByText("Ana")).toBeTruthy();
+  expect(query.not).toHaveBeenCalledWith("finalized_at", "is", null);
+  expect(query.order).toHaveBeenCalledWith("finalized_at", { ascending: false });
+  expect(query.limit).toHaveBeenCalledWith(200);
+  fireEvent.click(within(row).getByRole("button", { name: `Actions for Shipping ${routeId}` }));
+  expect(mockPush).toHaveBeenCalledWith(`/trace/route/${routeId}`);
 });
 
-it("ignores an older load that finishes after a newer one", async () => {
-  const client = fakeScansClient({ rows: [] });
-  const limit = jest.fn();
-  let releaseOld!: () => void;
-  type Result = { data: unknown; error: unknown };
-  type Chain = { limit: (n: number) => Promise<Result> };
-  const fake = client.fake as unknown as { from: (table: string) => Chain };
-  const realFrom = fake.from.bind(fake);
-  fake.from = (table: string) => {
-    const chain = realFrom(table);
-    const realLimit = chain.limit;
-    chain.limit = (n: number) => {
-      limit(n);
-      if (limit.mock.calls.length === 2) {
-        // The Refresh below: it answers late, with stale data.
-        const stale = realLimit(n).then((r: Result) => ({ ...r, data: [] }));
-        return new Promise<Result>((resolve) => (releaseOld = () => resolve(stale)));
-      }
-      return realLimit(n);
-    };
-    return chain;
-  };
-  render(<TraceDataLive client={client} />);
-  await screen.findByText("No harvest records yet.");
-  fireEvent.click(screen.getByRole("button", { name: "Refresh" })); // slow, stale
-  client.fake.rows = [scanRow("s1")];
-  await act(async () => client.fake.emitInsert({ id: "s1" })); // newer, fresh
-  expect(await screen.findByText("Bin 000b1001")).toBeTruthy();
-  await act(async () => releaseOld());
-  expect(screen.getByText("Bin 000b1001")).toBeTruthy();
-});
-
-it("guards cells that start with a tab or carriage return too", () => {
-  expect(scansCsv([scan("s1", { scannedBy: "\t=1+1" })])).toContain(`"'\t=1+1"`);
+it("exports selected Shipping route rows and protects spreadsheet formulas", async () => {
+  const blobs: Blob[] = [];
+  URL.createObjectURL = jest.fn((blob: Blob) => (blobs.push(blob), "blob:routes"));
+  URL.revokeObjectURL = jest.fn();
+  const names: string[] = [];
+  jest.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (this: HTMLAnchorElement) { names.push(this.download); });
+  setup([], [harvest], [route]);
+  fireEvent.click(screen.getByRole("button", { name: "Shipping" }));
+  await screen.findByText("12345678");
+  fireEvent.click(screen.getByRole("checkbox", { name: `Select Shipping ${routeId}` }));
+  fireEvent.click(screen.getByRole("button", { name: "Export" }));
+  expect(names[0]).toMatch(/^shipping-routes-\d{4}-\d{2}-\d{2}\.csv$/);
+  expect(blobs).toHaveLength(1);
+  expect(routesCsv([{ ...route, createdByName: "=HYPERLINK(\"x\")" }])).toContain(`"'=HYPERLINK(""x"")"`);
 });

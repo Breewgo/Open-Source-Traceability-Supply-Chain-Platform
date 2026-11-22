@@ -92,6 +92,7 @@ npm run dev        # http://localhost:3000
 | `npm run typecheck` | Generates Next.js route types, then `tsc --noEmit` |
 | `npm test` | Jest unit, component and database tests |
 | `npm run test:ci` | Tests with coverage; fails if a new file drops below 70% |
+| `npm run test:concurrency` | Link concurrency checks using PostgreSQL 18.6; requires Docker |
 | `npm run qr -- <app-url>` | Printable QR code for the seeded test Bin |
 
 Database tests run the real `supabase/schema.sql` and `seed.sql` in PGlite (Postgres compiled to
@@ -104,9 +105,9 @@ without Docker or a Supabase project.
 |---|---|---|
 | `/` | everyone | Sends you to login or your role's home |
 | `/login` | everyone | Email/password login; admins go to `/admin`, employees to `/employee` |
-| `/employee` | signed-in users | Field app: scan bin QR codes (or type the ID), **Proceed** saves them on the phone and syncs; History shows scans still waiting; Settings has sync status and logout |
+| `/employee` | signed-in users | Pick a trace type, scan one parent and many children, then review and submit the batch. History shows pending batches and errors; Settings has sync status and logout |
 | `/items/new` | signed-in users | Register an item (pick a type, fill in its fields) and print its QR code |
-| `/admin` | admin | Manager dashboard. Sidebar sections: **Trace Data** (recent scans, live via Supabase Realtime: search, export, print the bins' QR labels), **Object Data** (item types and their registered items), **Customer Reports**, **Users** (the team). `?section=trace\|objects\|reports\|users` opens a section; the account menu has Settings and Log out, and the sidebar opens the field app |
+| `/admin` | admin | Manager dashboard. Sidebar sections: **Trace Data** (trace types and linking events, live updates, CSV export and child QR labels), **Object Data** (item types and their registered items), **Reports**, **Users** (the team). `?section=trace\|objects\|reports\|users` opens a section; the account menu has Settings and Log out, and the sidebar opens the field app |
 | `/admin/scans` | admin | Redirects to **Trace Data** on the dashboard |
 | `/admin/item-types` | admin | Redirects to **Object Data** on the dashboard. The form builder lives at `/admin/item-types/new` and `/admin/item-types/[id]` (text, number, date, dropdown; required; shown to consumers or private, with a live preview) |
 | `/admin/team` | admin | Redirects to **Users** on the dashboard: the team list and **Invite someone** (name, email, role). Supabase emails them a link to set their password. People who haven't accepted show **Pending**, with **Resend** and **Cancel invite**; others can be **Removed** (after a confirm) |
@@ -114,35 +115,42 @@ without Docker or a Supabase project.
 | `/forgot-password` | anyone | Sends a password reset link (same answer whether or not the email has an account) |
 | `/trace/[itemId]` | anyone, no login | Consumer page the QR code opens: the item, its public details and every scan |
 
-## The walking skeleton (try it end to end)
+## Try batch linking
 
-1. Log in as `employee@test.com` → **Register a new item** → pick **Bin**, fill in the fields →
-   **Register and create QR code** → **Print label** (or use the seeded Bin: `npm run qr -- <app-url>`).
-2. **QR** tab → scan the code (or **Enter bin ID manually**) → **Proceed**.
-   Try it in airplane mode: the scan waits on the phone (History tab) and syncs when you reconnect.
-3. Log in as `admin@test.com` → **View recent scans**: the scan appears without refreshing.
-4. Scan the same QR code with a normal phone camera app: `/trace/<id>` shows the Bin and its scan, no login.
+1. In Admin → Trace Data, create a trace type such as Harvesting (Field → Bin).
+2. Register a Field and several Bins and print their QR labels.
+3. In the employee QR tab, choose that trace type, scan the parent, then scan the children.
+4. Press **Proceed**, review the batch and confirm **Submit**. The link appears in Admin Trace Data.
 
-`__tests__/integration/steelThread.test.ts` runs the same path in CI against the real schema:
-QR text → IndexedDB → sync (offline, then online, then a retry) → Postgres with RLS → anonymous `trace_item()`.
+## Offline linking
 
-## Offline scan queue
-
-Every scan is saved on the device first, in the IndexedDB `traces` store (`lib/database.js`), and only
-removed once Supabase has it. `src/lib/syncScans.ts` sends each one as
-`upsert(row, { onConflict: "id", ignoreDuplicates: true })` (`INSERT ... ON CONFLICT (id) DO NOTHING`).
-The id is a UUID made on the phone, so a retry after a lost reply can't create a second row.
-`src/lib/useScanSync.ts` syncs when the app opens, when the phone comes back online, every 30 s, and
-right after **Proceed**.
+Drafts and submitted batches are saved in IndexedDB, scoped to the user and company.
+The Summary stays above the batch table. Duplicate scans are ignored; unknown offline codes
+are marked **Awaiting verification** until the server checks them. Reconnect, app startup,
+the 30-second timer, or submission triggers sync. Retries preserve the batch ID and time.
+Rejected batches stay in History with the error and a retry action.
 
 ## Item linking backend
 
 The backend supports linking parent and child items, saving locations, and reading
-item link history through `src/lib/links.ts`. UI and scanner integration will follow.
+item link history through `src/lib/links.ts`. Admin Dashboard → Trace Data lets admins
+add/remove named traces and create instances from registered parent and child items,
+with optional locations and notes. Search, export CSV, view details, and print child QR labels there.
+
+A child can have a Field and a Truck, but two different Trucks return an
+"already linked" error identifying the existing truck. Transfers/unlinking are not implemented yet.
 
 For an existing database, run the complete **Item linking (System Design 3.1A)**
 section in `supabase/schema.sql` once, including `begin` and `commit`. Fresh database
 setups already include it.
+If the link tables already exist, rerun only the `create_link` function definition to apply this update.
+
+For named traces, run the **Admin Trace Data** section once after Item linking.
+It adds trace definitions and an optional type on each link. Existing links stay
+uncategorized, and traces with instances cannot be removed.
+
+Device linking batches also need the **Offline link sync** section. It checks
+the user and company that captured a queued batch before saving it.
 
 ## Progressive Web App (PWA)
 
@@ -150,6 +158,12 @@ The application uses Serwist (@serwist/turbopack) to provide PWA functionality.
 `src/app/manifest.ts` defines application name, icons, theme color, and standalone display mode.
 `src/app/sw.ts` handles resource caching with Serwist's defaultCache, and this service worker is registered through SerwistProvider in `src/app/layout.tsx`.
 `src/app/~offline/page.tsx` is an offline page that is displayed by the service worker when there is no internet connection.
+
+To test the PWA with Cloudflare:
+1. Install Cloudflare at `https://developers.cloudflare.com/tunnel/downloads/`.
+2. In the project directory, go into the traceability-system directory with `cd traceability-system`.
+3. Run the program with `npm run start`.
+4. In a seperate terminal (ex. with PowerShell), run `cloudflared tunnel --url http://localhost:3000` and a link will be generated.
 
 ## Scanning on a phone
 

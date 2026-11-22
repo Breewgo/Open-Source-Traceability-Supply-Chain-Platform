@@ -28,8 +28,10 @@ const type = (label: string, value: string) => fireEvent.change(screen.getByLabe
 it("builds a new type and previews the form as it goes", async () => {
   const onDone = jest.fn();
   lib.saveItemType.mockResolvedValue(undefined);
-  render(<ItemTypeBuilder client={client} companyId="co-1" onDone={onDone} />);
-  await screen.findByRole("option", { name: "Truck" });
+  await act(async () => {
+    render(<ItemTypeBuilder client={client} companyId="co-1" onDone={onDone} />);
+  });
+  expect(screen.getByRole("option", { name: "Truck" })).toBeTruthy();
 
   type("Name", "Juice Batch");
   expect(preview().getByText("Register Juice Batch")).toBeTruthy();
@@ -89,8 +91,10 @@ it("shows what's wrong instead of saving", async () => {
 });
 
 it("catches a name that only differs in capitals before saving", async () => {
-  render(<ItemTypeBuilder client={client} companyId="co-1" onDone={jest.fn()} />);
-  await screen.findByRole("option", { name: "Truck" });
+  await act(async () => {
+    render(<ItemTypeBuilder client={client} companyId="co-1" onDone={jest.fn()} />);
+  });
+  expect(screen.getByRole("option", { name: "Truck" })).toBeTruthy();
   type("Name", "truck");
   type("Label", "Notes");
   await act(async () => fireEvent.click(screen.getByRole("button", { name: "Save" })));

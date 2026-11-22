@@ -1,0 +1,101 @@
+"use client";
+
+import { useEffect, useRef, useState, type FormEvent } from "react";
+import type { SupabaseClient } from "@supabase/supabase-js";
+import { Button, Card, ErrorText, Input, Label, Muted } from "@/components/ui";
+import TraceItemPicker from "@/components/TraceItemPicker";
+import { newLinkDraft, newLocationDraft, saveLink, saveLocation, type Location } from "@/lib/links";
+import type { TraceType } from "@/lib/traceData";
+
+type Props = { client: SupabaseClient; traceType: TraceType; locations: Location[]; onSaved: () => void; onCancel: () => void };
+
+export default function TraceInstanceForm({ client, traceType, locations, onSaved, onCancel }: Props) {
+  const [draft, setDraft] = useState(() => newLinkDraft({ parentItemId: "", childItemIds: [], traceTypeId: traceType.id }));
+  const [locationChoice, setLocationChoice] = useState("");
+  const [locationDraft, setLocationDraft] = useState(() => newLocationDraft(""));
+  const [createdLocation, setCreatedLocation] = useState<Location | null>(null);
+  const [error, setError] = useState("");
+  const [saving, setSaving] = useState(false);
+  const pending = useRef(false);
+  const active = useRef(true);
+  useEffect(() => { active.current = true; return () => { active.current = false; }; }, []);
+
+  async function submit(event: FormEvent) {
+    event.preventDefault();
+    if (pending.current) return;
+    if (!draft.parent_item_id || !draft.child_item_ids.length) {
+      setError("Select one parent and at least one child item.");
+      return;
+    }
+    if (!traceType.child_type_id) { setError("This parent type no longer accepts child items."); return; }
+    if (locationChoice === "new" && !locationDraft.name.trim()) { setError("Give the location a name."); return; }
+    pending.current = true;
+    setSaving(true);
+    setError("");
+    try {
+      let locationId = locationChoice || null;
+      if (locationChoice === "new") {
+        const location = await saveLocation(client, locationDraft);
+        if (!active.current) return;
+        setCreatedLocation(location);
+        setLocationChoice(location.location_id);
+        locationId = location.location_id;
+      }
+      const submitted = { ...draft, location_id: locationId };
+      setDraft(submitted);
+      await saveLink(client, submitted);
+      if (active.current) onSaved();
+    } catch (cause) {
+      // Preserve all inputs and the event/location identities for an explicit retry.
+      if (active.current) setError(cause instanceof Error ? cause.message : String(cause));
+    } finally {
+      pending.current = false;
+      if (active.current) setSaving(false);
+    }
+  }
+
+  const choices = [...locations, ...(createdLocation && !locations.some((l) => l.location_id === createdLocation.location_id) ? [createdLocation] : [])];
+  return (
+    <Card>
+      <form aria-label="Create trace instance" onSubmit={submit}>
+        <h2 className="text-xl font-bold">Create {traceType.name} instance</h2>
+        <Muted>Link registered items. The event time is captured when this form opens.</Muted>
+        <fieldset disabled={saving}>
+          <TraceItemPicker client={client} typeId={traceType.parent_type_id} typeName={traceType.parent_name}
+            label="Parent item" selected={draft.parent_item_id ? [draft.parent_item_id] : []}
+            onChange={([id]) => setDraft({ ...draft, parent_item_id: id })} />
+          {traceType.child_type_id && <TraceItemPicker key={traceType.child_type_id} client={client}
+            typeId={traceType.child_type_id} typeName={traceType.child_name ?? "Item"} label="Child items" multiple
+            selected={draft.child_item_ids} onChange={(ids) => setDraft({ ...draft, child_item_ids: ids })} />}
+          <Label htmlFor="trace-location">Location (optional)</Label>
+          <select id="trace-location" className="w-full rounded-lg border border-zinc-300 p-3" value={locationChoice}
+            onChange={(event) => setLocationChoice(event.target.value)}>
+            <option value="">No location</option>
+            {choices.map((location) => <option key={location.location_id} value={location.location_id}>{location.name}</option>)}
+            {!createdLocation && <option value="new">Create a location…</option>}
+          </select>
+          {locationChoice === "new" && <div className="mt-3 rounded-lg bg-zinc-50 p-3">
+            <Label htmlFor="trace-location-name">Location name</Label>
+            <Input id="trace-location-name" maxLength={128} value={locationDraft.name}
+              onChange={(event) => setLocationDraft({ ...locationDraft, name: event.target.value })} />
+            <Label htmlFor="trace-location-type">Location type (optional)</Label>
+            <Input id="trace-location-type" maxLength={32} value={locationDraft.location_type ?? ""}
+              onChange={(event) => setLocationDraft({ ...locationDraft, location_type: event.target.value || null })} />
+            <Label htmlFor="trace-location-address">Address (optional)</Label>
+            <Input id="trace-location-address" maxLength={255} value={locationDraft.address ?? ""}
+              onChange={(event) => setLocationDraft({ ...locationDraft, address: event.target.value || null })} />
+            <Muted>A saved location remains available if linking fails.</Muted>
+          </div>}
+          <Label htmlFor="trace-notes">Notes (optional)</Label>
+          <textarea id="trace-notes" className="w-full rounded-lg border border-zinc-300 p-3" rows={3}
+            value={String(draft.details.note ?? "")} onChange={(event) => setDraft({ ...draft, details: { note: event.target.value } })} />
+          <ErrorText>{error}</ErrorText>
+          <div className="mt-4 flex gap-3">
+            <Button type="submit">{saving ? "Saving…" : "Save instance"}</Button>
+            <Button variant="secondary" onClick={onCancel}>Cancel</Button>
+          </div>
+        </fieldset>
+      </form>
+    </Card>
+  );
+}

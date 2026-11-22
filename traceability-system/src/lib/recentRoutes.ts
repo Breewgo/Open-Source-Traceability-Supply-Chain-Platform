@@ -1,4 +1,5 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { newId } from "./uuid";
 
 export type RecentRoute = {
   id: string;
@@ -35,4 +36,18 @@ export async function fetchRecentFinalizedRoutes(
       createdByName: route.creator?.full_name ?? "Unknown",
     };
   });
+}
+
+export function subscribeToRoutes(
+  client: SupabaseClient,
+  onChange: () => void,
+  onStatus: (status: string) => void = () => {}
+): () => void {
+  const channel = client
+    .channel(`admin-recent-routes-${newId()}`)
+    .on("postgres_changes", { event: "*", schema: "public", table: "route_sessions" }, onChange)
+    .subscribe(onStatus);
+  return () => {
+    void client.removeChannel(channel);
+  };
 }

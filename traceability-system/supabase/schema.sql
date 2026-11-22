@@ -547,6 +547,8 @@ declare
   v_existing public.links%rowtype;
   v_saved_children uuid[];
   v_child_type uuid;
+  v_parent_type uuid;
+  v_conflict record;
 begin
   if auth.uid() is null or v_company is null then
     raise exception 'Sign in with an active company account.' using errcode = '42501';
@@ -591,7 +593,7 @@ begin
   -- Hold referenced items while checking their company and configured hierarchy.
   perform 1 from public.items where company_id = v_company and (id = p_parent_item_id or id = any(v_children))
   order by id for share;
-  select t.child_type_id into v_child_type
+  select t.child_type_id, t.id into v_child_type, v_parent_type
   from public.items i join public.item_types t on t.id = i.item_type_id
   where i.id = p_parent_item_id and i.company_id = v_company and t.company_id = v_company;
   if not found then
@@ -611,6 +613,26 @@ begin
     select 1 from public.locations where location_id = p_location_id and company_id = v_company
   ) then
     raise exception 'The location is not available to your company.' using errcode = '42501';
+  end if;
+  -- The company lock above makes this check see the previous submitter's save
+  -- before another assignment can be inserted. A Field and a Truck may both
+  -- contain a Bin; two different Trucks may not. Same-event retries return above.
+  select c.id as child_id, ct.name as child_type, p.id as parent_id, pt.name as parent_type
+  into v_conflict
+  from public.link_items li
+  join public.links l on l.link_id = li.link_id
+  join public.items p on p.id = l.parent_item_id
+  join public.item_types pt on pt.id = p.item_type_id
+  join public.items c on c.id = li.child_item_id
+  join public.item_types ct on ct.id = c.item_type_id
+  where li.child_item_id = any(v_children) and p.company_id = v_company
+    and p.item_type_id = v_parent_type and p.id <> p_parent_item_id
+  order by li.child_item_id, l.linked_at, l.link_id
+  limit 1;
+  if found then
+    raise exception '% % is already linked to % %.',
+      v_conflict.child_type, v_conflict.child_id, v_conflict.parent_type, v_conflict.parent_id
+      using errcode = '23505';
   end if;
   if exists (
     with recursive descendants(item_id) as (
@@ -643,6 +665,186 @@ grant execute on function public.create_location(uuid, text, text, text) to auth
 grant execute on function public.create_link(uuid, uuid, jsonb, uuid, jsonb, timestamptz) to authenticated;
 
 commit;
+
+-- ============================================================================
+-- Admin Trace Data. Run this entire section ONCE after Item linking on existing DBs.
+-- TraceType is a small extension to 3.1A: Link/LinkItem/Location retain their roles.
+-- ============================================================================
+
+begin;
+
+create table trace_types (
+  id uuid primary key,
+  company_id uuid not null references companies(id) on delete restrict,
+  name varchar(64) not null check (length(btrim(name)) > 0 and name = btrim(name)),
+  parent_type_id uuid not null references item_types(id) on delete restrict
+);
+create unique index trace_types_company_name on trace_types (company_id, lower(name));
+alter table links add column trace_type_id uuid references trace_types(id) on delete restrict;
+create index on links (trace_type_id);
+
+alter table trace_types enable row level security;
+create policy "read company trace types" on trace_types
+  for select to authenticated using (company_id = my_company_id());
+revoke all on trace_types from public, anon, authenticated;
+grant select on trace_types to authenticated;
+
+create or replace function public.create_trace_type(p_id uuid, p_name text, p_parent_type_id uuid)
+returns jsonb language plpgsql security definer set search_path = public, pg_temp as $$
+declare
+  v_company uuid := public.my_company_id();
+  v_type public.trace_types%rowtype;
+begin
+  if v_company is null or not public.is_admin() then
+    raise exception 'Only active company admins can manage trace types.' using errcode = '42501';
+  end if;
+  perform 1 from public.companies where id = v_company for update;
+  if p_name is null or length(btrim(p_name)) not between 1 and 64 then
+    raise exception 'Give the trace a name of 1 to 64 characters.' using errcode = '22023';
+  end if;
+  perform 1 from public.item_types t join public.item_types c on c.id = t.child_type_id
+  where t.id = p_parent_type_id and t.company_id = v_company and c.company_id = v_company
+  for share of t, c;
+  if not found then
+    raise exception 'Choose a company item type that accepts child items.' using errcode = '22023';
+  end if;
+  insert into public.trace_types (id, company_id, name, parent_type_id)
+  values (p_id, v_company, btrim(p_name), p_parent_type_id) on conflict (id) do nothing;
+  select * into strict v_type from public.trace_types where id = p_id;
+  if v_type.company_id <> v_company then
+    raise exception 'This trace type is not available to your company.' using errcode = '42501';
+  end if;
+  if v_type.name is distinct from btrim(p_name) or v_type.parent_type_id is distinct from p_parent_type_id then
+    raise exception 'This trace type id was already used for different data.' using errcode = '23505';
+  end if;
+  return to_jsonb(v_type) - 'company_id';
+end;
+$$;
+
+create or replace function public.remove_trace_type(p_id uuid)
+returns void language plpgsql security definer set search_path = public, pg_temp as $$
+declare v_company uuid := public.my_company_id();
+begin
+  if v_company is null or not public.is_admin() then
+    raise exception 'Only active company admins can manage trace types.' using errcode = '42501';
+  end if;
+  -- Same lock order as create_trace_link: removal cannot race the first instance.
+  perform 1 from public.companies where id = v_company for update;
+  perform 1 from public.trace_types where id = p_id and company_id = v_company for update;
+  if not found then
+    raise exception 'This trace type is not available to your company.' using errcode = '42501';
+  end if;
+  if exists (select 1 from public.links where trace_type_id = p_id) then
+    raise exception 'This trace has instances and cannot be removed.' using errcode = '23503';
+  end if;
+  delete from public.trace_types where id = p_id;
+end;
+$$;
+
+create or replace function public.create_trace_link(
+  p_trace_type_id uuid, p_link_id uuid, p_parent_item_id uuid, p_child_item_ids jsonb,
+  p_location_id uuid, p_details jsonb, p_linked_at timestamptz
+) returns jsonb language plpgsql security definer set search_path = public, pg_temp as $$
+declare
+  v_company uuid := public.my_company_id();
+  v_existing public.links%rowtype;
+  v_parent_type uuid;
+begin
+  if auth.uid() is null or v_company is null then
+    raise exception 'Sign in with an active company account.' using errcode = '42501';
+  end if;
+  perform 1 from public.companies where id = v_company for update;
+  select * into v_existing from public.links where link_id = p_link_id;
+  if found then
+    if v_existing.linked_by <> auth.uid() or not exists (
+      select 1 from public.items where id = v_existing.parent_item_id and company_id = v_company
+    ) then
+      raise exception 'This link is not available to your account.' using errcode = '42501';
+    end if;
+    if v_existing.trace_type_id is distinct from p_trace_type_id then
+      raise exception 'This link id was already used for a different trace type.' using errcode = '23505';
+    end if;
+  else
+    select parent_type_id into v_parent_type from public.trace_types
+    where id = p_trace_type_id and company_id = v_company for share;
+    if not found then
+      raise exception 'This trace type is not available to your company.' using errcode = '42501';
+    end if;
+    if not exists (select 1 from public.items where id = p_parent_item_id
+                   and company_id = v_company and item_type_id = v_parent_type) then
+      raise exception 'Choose a parent item of the trace configured type.' using errcode = '22023';
+    end if;
+  end if;
+  perform public.create_link(p_link_id, p_parent_item_id, p_child_item_ids, p_location_id, p_details, p_linked_at);
+  update public.links set trace_type_id = p_trace_type_id where link_id = p_link_id;
+  return public.get_link(p_link_id);
+end;
+$$;
+
+create or replace function public.list_trace_types()
+returns jsonb language sql stable security invoker set search_path = public, pg_temp as $$
+  select coalesce(jsonb_agg(row order by row->>'name', row->>'id'), '[]'::jsonb) from (
+    select jsonb_build_object('id', t.id, 'name', t.name, 'parent_type_id', t.parent_type_id,
+      'parent_name', p.name, 'child_type_id', p.child_type_id, 'child_name', c.name,
+      'instance_count', (select count(*) from public.links l where l.trace_type_id = t.id)) as row
+    from public.trace_types t join public.item_types p on p.id = t.parent_type_id
+    left join public.item_types c on c.id = p.child_type_id
+  ) types
+$$;
+
+-- UUID keyset pagination avoids silently dropping events at PostgREST's row cap.
+-- Each page includes all children; the client sorts the completed list by event time.
+create or replace function public.list_trace_data(p_after uuid default null, p_limit int default 200)
+returns jsonb language sql stable security invoker set search_path = public, pg_temp as $$
+  select coalesce(jsonb_agg(row order by row->>'link_id'), '[]'::jsonb) from (
+    select public.get_link(l.link_id) || jsonb_build_object(
+      'parent', jsonb_build_object('id', i.id, 'type_name', t.name),
+      'children', (select jsonb_agg(jsonb_build_object('id', c.id, 'type_name', ct.name) order by c.id)
+        from public.link_items li join public.items c on c.id = li.child_item_id
+        join public.item_types ct on ct.id = c.item_type_id where li.link_id = l.link_id),
+      'actor_name', coalesce(p.full_name, 'Former team member'), 'location_name', loc.name) as row
+    from public.links l join public.items i on i.id = l.parent_item_id
+    join public.item_types t on t.id = i.item_type_id
+    left join public.profiles p on p.id = l.linked_by
+    left join public.locations loc on loc.location_id = l.location_id
+    where p_after is null or l.link_id > p_after
+    order by l.link_id limit greatest(1, least(coalesce(p_limit, 200), 500))
+  ) events
+$$;
+
+revoke all on function public.create_trace_type(uuid, text, uuid), public.remove_trace_type(uuid),
+  public.create_trace_link(uuid, uuid, uuid, jsonb, uuid, jsonb, timestamptz),
+  public.list_trace_types(), public.list_trace_data(uuid, int) from public, anon;
+grant execute on function public.create_trace_type(uuid, text, uuid), public.remove_trace_type(uuid),
+  public.create_trace_link(uuid, uuid, uuid, jsonb, uuid, jsonb, timestamptz),
+  public.list_trace_types(), public.list_trace_data(uuid, int) to authenticated;
+
+alter publication supabase_realtime add table links, trace_types;
+
+commit;
+
+-- ============================================================================
+-- Offline link sync. Run this section after Admin Trace Data on existing DBs.
+-- The expected identity travels with the device queue; a session change must
+-- never upload the previous employee's inputs under a different actor.
+-- ============================================================================
+
+create or replace function public.sync_trace_link(
+  p_expected_user_id uuid, p_expected_company_id uuid, p_trace_type_id uuid,
+  p_link_id uuid, p_parent_item_id uuid, p_child_item_ids jsonb,
+  p_location_id uuid, p_details jsonb, p_linked_at timestamptz
+) returns jsonb language plpgsql security definer set search_path = public, pg_temp as $$
+begin
+  if auth.uid() is null or auth.uid() is distinct from p_expected_user_id
+     or public.my_company_id() is null or public.my_company_id() is distinct from p_expected_company_id then
+    raise exception 'Sign in with the company account that captured this batch.' using errcode = '42501';
+  end if;
+  return public.create_trace_link(p_trace_type_id, p_link_id, p_parent_item_id, p_child_item_ids,
+    p_location_id, p_details, p_linked_at);
+end;
+$$;
+revoke all on function public.sync_trace_link(uuid, uuid, uuid, uuid, uuid, jsonb, uuid, jsonb, timestamptz) from public, anon;
+grant execute on function public.sync_trace_link(uuid, uuid, uuid, uuid, uuid, jsonb, uuid, jsonb, timestamptz) to authenticated;
 
 -- ============================================================================
 -- Account invites (Sprint 2, #5). Safe to run again on an existing project.
@@ -681,22 +883,274 @@ revoke select, update on profiles from anon, authenticated;
 grant select (id, company_id, full_name, role, created_at) on profiles to authenticated;
 grant update (full_name, role) on profiles to authenticated;
 
--- The admin's team, with each person's email and whether they've accepted their
--- invite yet (signed in at least once). Admins only.
-create or replace function public.team_members()
-returns table (id uuid, full_name text, email text, role text, created_at timestamptz, pending boolean)
+-- The admin's team, with each person's email, whether they've accepted their
+-- invite yet (signed in at least once), and when they were removed, if they were
+-- (#10: the Users list can show removed people so admins can bring them back).
+-- Admins only. Dropped first because its columns changed; safe to run again.
+drop function if exists public.team_members();
+create function public.team_members()
+returns table (id uuid, full_name text, email text, role text, created_at timestamptz, pending boolean, removed_at timestamptz)
 language plpgsql stable security definer set search_path = public as $$
 begin
   if not is_admin() then
     raise exception 'Only admins can see the team.' using errcode = '42501';
   end if;
   return query
-    select p.id, p.full_name, p.email, p.role, p.created_at, (u.last_sign_in_at is null)
+    select p.id, p.full_name, p.email, p.role, p.created_at, (u.last_sign_in_at is null), p.removed_at
     from profiles p join auth.users u on u.id = p.id
-    where p.company_id = my_company_id() and p.removed_at is null
+    where p.company_id = my_company_id()
     order by p.full_name;
 end;
 $$;
 
 revoke all on function public.team_members() from public;
 grant execute on function public.team_members() to authenticated;
+
+-- ============================================================================
+-- Reports (#16 customer reports, #11 employee help). Safe to run again.
+-- ============================================================================
+
+-- One inbox for admins: problems consumers report from a product's trace page,
+-- and help requests employees send from the field app (e.g. "I scanned the wrong
+-- bin"). Nobody writes this table directly: the two submit functions below check
+-- and fill in every column, and set_report_status() handles resolving.
+create table if not exists reports (
+  id           uuid primary key default gen_random_uuid(),
+  company_id   uuid not null references companies(id) on delete cascade,
+  source       text not null check (source in ('customer', 'employee')),
+  item_id      uuid references items(id) on delete set null,
+  category     text not null,
+  message      text not null check (char_length(message) between 1 and 1000),
+  contact      text check (contact is null or char_length(contact) <= 254),
+  submitted_by uuid references profiles(id) on delete set null,
+  status       text not null default 'new' check (status in ('new', 'resolved')),
+  created_at   timestamptz not null default now(),
+  resolved_at  timestamptz,
+  resolved_by  uuid references profiles(id) on delete set null,
+  constraint reports_category check (
+    (source = 'customer' and category in ('quality', 'damaged', 'label', 'other'))
+    or (source = 'employee' and category in ('wrong_scan', 'wrong_item', 'app_problem', 'other'))
+  )
+);
+create index if not exists reports_company_created on reports (company_id, created_at desc);
+create index if not exists reports_item_created on reports (item_id, created_at desc);
+-- For the per-person help limit.
+create index if not exists reports_submitted_by_created on reports (submitted_by, created_at desc) where submitted_by is not null;
+
+alter table reports enable row level security;
+revoke all on reports from anon, authenticated;
+
+-- Anyone who scanned a product's QR code (no account needed) can report a problem
+-- with it. Limited to 5 reports per product per hour so the inbox can't be flooded.
+create or replace function public.submit_customer_report(p_item_id uuid, p_category text, p_message text, p_contact text default null)
+returns uuid language plpgsql volatile security definer set search_path = public as $$
+declare
+  v_company uuid;
+  v_message text := regexp_replace(coalesce(p_message, ''), '^\s+|\s+$', '', 'g'); -- all whitespace, not just spaces
+  v_contact text := nullif(regexp_replace(coalesce(p_contact, ''), '^\s+|\s+$', '', 'g'), '');
+  v_id uuid;
+begin
+  select company_id into v_company from items where id = p_item_id;
+  if v_company is null then
+    raise exception 'That product wasn''t found.' using errcode = 'P0002';
+  end if;
+  if p_category is null or p_category not in ('quality', 'damaged', 'label', 'other') then
+    raise exception 'Choose what went wrong.' using errcode = '22023';
+  end if;
+  if char_length(v_message) = 0 then
+    raise exception 'Tell us what happened.' using errcode = '22023';
+  end if;
+  if char_length(v_message) > 1000 then
+    raise exception 'Keep it under 1000 characters.' using errcode = '22023';
+  end if;
+  if v_contact is not null and (char_length(v_contact) > 254 or v_contact !~ '^[A-Za-z0-9._+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$') then
+    raise exception 'That email doesn''t look right.' using errcode = '22023';
+  end if;
+  -- One at a time per product, so a burst of calls can't all slip under the limit.
+  perform pg_advisory_xact_lock(hashtext('report:' || p_item_id::text));
+  if (select count(*) from reports where item_id = p_item_id and source = 'customer' and created_at > now() - interval '1 hour') >= 5 then
+    raise exception 'This product has had a lot of reports in the last hour. Please try again later.' using errcode = 'PT429';
+  end if;
+  insert into reports (company_id, source, item_id, category, message, contact)
+  values (v_company, 'customer', p_item_id, p_category, v_message, lower(v_contact))
+  returning id into v_id;
+  return v_id;
+end;
+$$;
+-- Server-only: /api/reports calls this with the service role after its own checks
+-- (hidden bot field, size limit), so nobody can skip them by calling the database
+-- directly with the public key. The per-product limit above still applies.
+revoke all on function public.submit_customer_report(uuid, text, text, text) from public, anon, authenticated;
+grant execute on function public.submit_customer_report(uuid, text, text, text) to service_role;
+
+-- A signed-in employee (or admin) asks their admins for help, optionally about one
+-- of their company's items. 20 requests an hour per person.
+create or replace function public.submit_help_request(p_category text, p_message text, p_item_id uuid default null)
+returns uuid language plpgsql volatile security definer set search_path = public as $$
+declare
+  v_company uuid := my_company_id();
+  v_message text := regexp_replace(coalesce(p_message, ''), '^\s+|\s+$', '', 'g'); -- all whitespace, not just spaces
+  v_id uuid;
+begin
+  if v_company is null then
+    raise exception 'Sign in again to send a request.' using errcode = '42501';
+  end if;
+  if p_category is null or p_category not in ('wrong_scan', 'wrong_item', 'app_problem', 'other') then
+    raise exception 'Choose what the problem is.' using errcode = '22023';
+  end if;
+  if char_length(v_message) = 0 then
+    raise exception 'Describe what happened.' using errcode = '22023';
+  end if;
+  if char_length(v_message) > 1000 then
+    raise exception 'Keep it under 1000 characters.' using errcode = '22023';
+  end if;
+  if p_item_id is not null and not exists (select 1 from items where id = p_item_id and company_id = v_company) then
+    raise exception 'That item wasn''t found.' using errcode = 'P0002';
+  end if;
+  perform pg_advisory_xact_lock(hashtext('help:' || auth.uid()::text));
+  if (select count(*) from reports where submitted_by = auth.uid() and created_at > now() - interval '1 hour') >= 20 then
+    raise exception 'You''ve sent a lot of requests in the last hour. Please try again later.' using errcode = 'PT429';
+  end if;
+  insert into reports (company_id, source, item_id, category, message, submitted_by)
+  values (v_company, 'employee', p_item_id, p_category, v_message, auth.uid())
+  returning id into v_id;
+  return v_id;
+end;
+$$;
+revoke all on function public.submit_help_request(text, text, uuid) from public, anon;
+grant execute on function public.submit_help_request(text, text, uuid) to authenticated;
+
+-- The admin's inbox: every report for their company, newest first, with the item's
+-- type and the names of who sent and who resolved it. Admins only.
+-- The admin inbox, one page at a time. Filters run here, before the page limit, so an
+-- older open report can't be hidden behind newer ones. Pages go newest first; pass the
+-- last row's created_at and id to get the next page.
+drop function if exists public.company_reports();
+drop function if exists public.company_reports(text, text, text, timestamptz, uuid, int);
+create function public.company_reports(
+  p_source text,
+  p_status text default null,          -- 'new', 'resolved', or null for all
+  p_query text default null,           -- every word must appear somewhere in the report
+  p_before_created timestamptz default null,
+  p_before_id uuid default null,
+  p_limit int default 50
+)
+returns table (
+  id uuid, source text, item_id uuid, item_type text, category text, message text, contact text,
+  submitted_by_name text, status text, created_at timestamptz, resolved_at timestamptz, resolved_by_name text
+)
+language plpgsql stable security definer set search_path = public as $$
+declare
+  v_words text[] := array(
+    select w from regexp_split_to_table(lower(coalesce(p_query, '')), '\s+') w where w <> ''
+  );
+begin
+  if not is_admin() then
+    raise exception 'Only admins can see reports.' using errcode = '42501';
+  end if;
+  return query
+    select r.id, r.source, r.item_id, t.name, r.category, r.message, r.contact,
+           sp.full_name, r.status, r.created_at, r.resolved_at, rp.full_name
+    from reports r
+    left join items i on i.id = r.item_id
+    left join item_types t on t.id = i.item_type_id
+    left join profiles sp on sp.id = r.submitted_by
+    left join profiles rp on rp.id = r.resolved_by
+    where r.company_id = my_company_id()
+      and r.source = p_source
+      and (p_status is null or r.status = p_status)
+      and (p_before_created is null or (r.created_at, r.id) < (p_before_created, p_before_id))
+      and not exists (
+        select 1 from unnest(v_words) w
+        where position(w in lower(concat_ws(' ', r.message, r.contact, sp.full_name, t.name, r.item_id::text, r.category,
+          -- the labels the app shows (keep in step with src/lib/reports.ts)
+          case r.category
+            when 'quality' then 'taste or quality' when 'damaged' then 'damaged or spoiled'
+            when 'label' then 'wrong or missing label' when 'wrong_scan' then 'i scanned the wrong item'
+            when 'wrong_item' then 'an item was registered wrong' when 'app_problem' then 'the app isn''t working'
+            else 'something else' end))) = 0
+      )
+    order by r.created_at desc, r.id desc
+    limit greatest(1, least(coalesce(p_limit, 50), 200));
+end;
+$$;
+revoke all on function public.company_reports(text, text, text, timestamptz, uuid, int) from public, anon;
+grant execute on function public.company_reports(text, text, text, timestamptz, uuid, int) to authenticated;
+
+-- Open reports per inbox, for the counts on the Customers / Employees buttons.
+create or replace function public.report_open_counts()
+returns table (customer bigint, employee bigint)
+language plpgsql stable security definer set search_path = public as $$
+begin
+  if not is_admin() then
+    raise exception 'Only admins can see reports.' using errcode = '42501';
+  end if;
+  return query
+    select count(*) filter (where r.source = 'customer'), count(*) filter (where r.source = 'employee')
+    from reports r
+    where r.company_id = my_company_id() and r.status = 'new';
+end;
+$$;
+revoke all on function public.report_open_counts() from public, anon;
+grant execute on function public.report_open_counts() to authenticated;
+
+-- What the field app shows under "Your requests": this person's own help requests.
+drop function if exists public.my_help_requests();
+create function public.my_help_requests()
+returns table (id uuid, category text, message text, status text, created_at timestamptz, resolved_at timestamptz)
+language sql stable security definer set search_path = public as $$
+  select r.id, r.category, r.message, r.status, r.created_at, r.resolved_at
+  from reports r
+  where r.submitted_by = auth.uid() and r.company_id = my_company_id()
+  order by r.created_at desc
+  limit 20
+$$;
+revoke all on function public.my_help_requests() from public, anon;
+grant execute on function public.my_help_requests() to authenticated;
+
+-- Admins mark a report resolved (or reopen it). Returns false if there's no such
+-- report in their company.
+create or replace function public.set_report_status(p_id uuid, p_status text)
+returns boolean language plpgsql volatile security definer set search_path = public as $$
+begin
+  if not is_admin() then
+    raise exception 'Only admins can update reports.' using errcode = '42501';
+  end if;
+  if p_status is null or p_status not in ('new', 'resolved') then
+    raise exception 'Unknown status.' using errcode = '22023';
+  end if;
+  update reports
+     set status = p_status,
+         resolved_at = case when p_status = 'resolved' then now() end,
+         resolved_by = case when p_status = 'resolved' then auth.uid() end
+   where id = p_id and company_id = my_company_id();
+  return found;
+end;
+$$;
+revoke all on function public.set_report_status(uuid, text) from public, anon;
+grant execute on function public.set_report_status(uuid, text) to authenticated;
+
+-- Help's "Which item?" list: items from the caller's own most recent batches (each
+-- batch's parent, then its children), newest first, each item once. Runs as the caller,
+-- so the links table's company rules apply; removed people get nothing.
+create or replace function public.my_recent_items(p_limit int default 10)
+returns table (item_id uuid, item_type text, linked_at timestamptz)
+language sql stable security invoker set search_path = public as $$
+  with mine as (
+    select l.link_id, l.linked_at, l.parent_item_id as item_id, 0 as pos
+    from links l where l.linked_by = auth.uid()
+    union all
+    select l.link_id, l.linked_at, li.child_item_id, 1
+    from links l join link_items li on li.link_id = l.link_id where l.linked_by = auth.uid()
+  ), latest as (
+    select distinct on (m.item_id) m.item_id, m.linked_at, m.link_id, m.pos
+    from mine m order by m.item_id, m.linked_at desc, m.link_id desc, m.pos
+  )
+  select x.item_id, t.name, x.linked_at
+  from latest x join items i on i.id = x.item_id join item_types t on t.id = i.item_type_id
+  order by x.linked_at desc, x.link_id desc, x.pos, x.item_id
+  limit greatest(1, least(coalesce(p_limit, 10), 50))
+$$;
+revoke all on function public.my_recent_items(int) from public, anon;
+grant execute on function public.my_recent_items(int) to authenticated;
+create index if not exists links_linked_by_time on links (linked_by, linked_at desc);

@@ -6,6 +6,7 @@ const nextConfig: NextConfig = {
   cacheComponents: true,
   partialPrefetching: true,
   reactCompiler: true,
+    experimental: { workerThreads: process.env.CI === "true", cpus: 2 },
     compiler: {
         define: {
             __DEV__: false,
@@ -19,7 +20,7 @@ const nextConfig: NextConfig = {
         "react-native",
         "react-native-web",
     ],
-  allowedDevOrigins: ["192.168.1.118", "localhost"],
+  allowedDevOrigins: ["192.168.1.118", "localhost", '10.34.55.227'],
     turbopack: {
         resolveAlias: {
             "react-native": "react-native-web",

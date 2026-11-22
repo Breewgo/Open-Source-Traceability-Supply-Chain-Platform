@@ -1,16 +1,22 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import RequireRole from "@/components/RequireRole";
+import { supabase } from "@/lib/supabase";
 import { signOut, type Profile } from "@/lib/session";
+import { linkQueueFor } from "@/lib/linkQueue";
 import { scanQueueFor } from "@/lib/scanQueue";
+import type { ScansClient } from "@/lib/syncScans";
+import { useLinkSync } from "@/lib/useLinkSync";
 import { useOnline, useScanSync } from "@/lib/useScanSync";
+import HelpView from "./HelpView";
 import HistoryView from "./HistoryView";
 import QRView from "./QRView";
 import SettingsView from "./SettingsView";
 
 type Tab = "history" | "qr" | "settings";
+type Screen = Tab | "help"; // Help opens from the header, not the tab bar
 
 const tabs: { id: Tab; label: string}[] = [
     { id: "history", label: "History" },
@@ -71,10 +77,26 @@ function initialsOf(name: string | null) {
 
 function EmployeeApp({ userId, profile }: { userId: string; profile: Profile }) {
     const router = useRouter();
-    const [tab, setTab] = useState<Tab>("qr");
+    const [tab, setTab] = useState<Screen>("qr");
+    const [beforeHelp, setBeforeHelp] = useState<Tab>("qr");
+    // Leaving Help removes the focused Back button; put focus back on the "?" button.
+    const helpButtonRef = useRef<HTMLButtonElement>(null);
+    const returnFocusToHelp = useRef(false);
+    useEffect(() => {
+        if (tab !== "help" && returnFocusToHelp.current) {
+            returnFocusToHelp.current = false;
+            helpButtonRef.current?.focus();
+        }
+    }, [tab]);
+    function leaveHelp() {
+        returnFocusToHelp.current = true;
+        setTab(beforeHelp);
+    }
     // One sync loop for the whole app; every tab reads the same queue state.
-    const queue = useMemo(() => scanQueueFor(userId), [userId]);
-    const sync = useScanSync({ queue });
+    const queue = useMemo(() => linkQueueFor(userId, profile.company_id), [userId, profile.company_id]);
+    const sync = useLinkSync({ queue, client: supabase });
+    const routeQueue = useMemo(() => scanQueueFor(userId), [userId]);
+    const routeSync = useScanSync({ queue: routeQueue, client: supabase as unknown as ScansClient | null });
     const online = useOnline();
     const initials = initialsOf(profile.full_name);
 
@@ -84,13 +106,34 @@ function EmployeeApp({ userId, profile }: { userId: string; profile: Profile }) 
     }
 
     return (
-        <div className ="flex h-dvh flex-col bg-gray-100 text-gray-900">
+        <div className ="flex h-dvh flex-col bg-[#d9d9d9] text-gray-900">
             <header className="flex shrink-0 items-center justify-between border-b border-gray-200 bg-tertiary px-5 py-3.5">
                 <span className="text-primary text-2xl font-bold">
                     Langers
                 </span>
 
                 <div className="flex items-center gap-2">
+                    <button
+                        ref={helpButtonRef}
+                        type="button"
+                        onClick={() => {
+                            if (tab !== "help") setBeforeHelp(tab);
+                            setTab("help");
+                        }}
+                        aria-label="Help"
+                        aria-pressed={tab === "help"}
+                        className={`
+                            flex size-9 items-center justify-center
+                            rounded-full border-2 border-primary
+                            text-base font-bold
+                            focus-visible:outline-2
+                            focus-visible:outline-offset-2
+                            focus-visible:outline-primary
+                            ${tab === "help" ? "bg-emerald-50 text-primary ring-2 ring-emerald-600/30" : "text-primary"}
+                        `}
+                    >
+                        ?
+                    </button>
                     {profile.role === "admin" && (
                         <button
                             type="button"
@@ -119,15 +162,32 @@ function EmployeeApp({ userId, profile }: { userId: string; profile: Profile }) 
             </header>
 
             <main className="min-h-0 flex-1 overflow-y-auto p-5">
-                {tab === "history" && <HistoryView pending={sync.pending} online={online} />}
+                {tab === "history" && <HistoryView pending={sync.pending} online={online} onRetry={async (id) => {
+                    await queue.retry(id);
+                    await sync.syncNow();
+                }} />}
+                {tab === "help" && (supabase ? (
+                    <HelpView client={supabase} online={online} onBack={leaveHelp} />
+                ) : (
+                    <section className="flex flex-col gap-3">
+                        <button type="button" onClick={leaveHelp} className="self-start text-sm font-semibold text-primary">
+                            <span aria-hidden="true">←</span> Back
+                        </button>
+                        <p className="text-gray-700">Help isn&apos;t available right now. Ask your admin in person.</p>
+                    </section>
+                ))}
                 {tab === "qr" && (
                     <QRView
-                        userId={userId}
-                        companyId={profile.company_id}
+                        client={supabase!}
                         pendingCount={sync.pending.length}
                         online={online}
                         onQueued={sync.syncNow}
                         queue={queue}
+                        syncError={sync.lastError}
+                        routeQueue={routeQueue}
+                        routePendingCount={routeSync.pending.length}
+                        routeSyncError={routeSync.lastResult?.error}
+                        onRouteQueued={routeSync.syncNow}
                     />
                 )}
                 {tab === "settings" && (
@@ -136,7 +196,7 @@ function EmployeeApp({ userId, profile }: { userId: string; profile: Profile }) 
                         online={online}
                         pendingCount={sync.pending.length}
                         syncing={sync.syncing}
-                        lastError={sync.lastResult?.error ?? sync.pending.find((s) => s.last_error)?.last_error ?? null}
+                        lastError={sync.lastError}
                         onSyncNow={sync.syncNow}
                         onSignOut={handleSignOut}
                     />
@@ -169,7 +229,7 @@ function EmployeeApp({ userId, profile }: { userId: string; profile: Profile }) 
                                     focus-visible:outline-2
                                     focus-visible:outline-white
                                     ${active
-                                    ? "bg-emerald-700 text-tertiary font-semibold"
+                                    ? "bg-[#286b50] text-tertiary font-semibold"
                                     : "text-stone-300 font-medium hover:bg-white/10"
                                 }
                                 `}

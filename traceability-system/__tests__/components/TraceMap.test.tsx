@@ -46,7 +46,7 @@ it("passes valid locations through and reports discarded invalid coordinates", (
     />
   );
 
-  expect(screen.getByText("Follow this item’s finalized route in stop order.")).toBeTruthy();
+  expect(screen.getByText("Follow this finalized route from stop to stop.")).toBeTruthy();
   expect(screen.getByRole("alert").textContent).toMatch(/1 recorded location could not be shown/);
   expect(screen.getByTestId("map-canvas").getAttribute("data-stop-count")).toBe("2");
 });
@@ -61,7 +61,7 @@ it("connects truck addresses from separate trips", () => {
     />
   );
 
-  expect(screen.getByText("Follow this item’s finalized route in stop order.")).toBeTruthy();
+  expect(screen.getByText("Follow this finalized route from stop to stop.")).toBeTruthy();
 });
 
 it("announces a location-loader error", () => {

@@ -30,6 +30,12 @@ it("shows the real item, its public details and where it came from", () => {
   expect(screen.getByText("2026-10-01")).toBeTruthy();
 });
 
+it("lets the customer report a problem with the product", () => {
+  render(<TraceView trace={trace} />);
+  expect(screen.getByRole("heading", { name: "Something wrong with this product?" })).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Report a problem" })).toBeTruthy();
+});
+
 it("lists the journey oldest first: registered, then each scan", () => {
   render(<TraceView trace={trace} />);
   const stops = screen.getAllByRole("listitem").map((li) => li.textContent);
