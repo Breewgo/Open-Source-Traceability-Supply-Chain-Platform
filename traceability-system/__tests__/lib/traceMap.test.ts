@@ -63,12 +63,15 @@ it("uses each scanned truck item's saved address in trip order, even for a repea
   global.fetch = fetchMock as typeof fetch;
   jest.mocked(createAdminClient).mockReturnValue({ rpc, from } as never);
 
-  await expect(getTraceMapStops(itemId)).resolves.toEqual([
+  await expect(getTraceMapStops(itemId)).resolves.toEqual({
+    unresolvedAddressCount: 0,
+    stops: [
     { id: "truck-trip-1", tripId: "trip-1", label: "Davis Hub", latitude: 38.4, longitude: -121.6, recordedAt: "2026-10-22T19:00:00Z" },
     { id: "truck-trip-2", tripId: "trip-2", label: "Davis Hub Annex", latitude: 38.4, longitude: -121.6, recordedAt: "2026-10-23T19:00:00Z" },
     { id: "truck-trip-3", tripId: "trip-3", label: "UCLA", latitude: 34.07, longitude: -118.44, recordedAt: "2026-10-24T19:00:00Z" },
     { id: "truck-trip-4", tripId: "trip-4", label: "UCSC", latitude: 36.99, longitude: -122.06, recordedAt: "2026-10-25T19:00:00Z" },
-  ]);
+    ],
+  });
   expect(rpc).toHaveBeenCalledWith("trace_stops", { p_item_id: itemId });
   expect(from).toHaveBeenCalledWith("items");
   expect(inFilter).toHaveBeenCalledWith("id", ["truck-1", "truck-2", "truck-3", "truck-4"]);
@@ -88,4 +91,48 @@ it("surfaces errors from the trace-stops RPC", async () => {
   jest.mocked(createAdminClient).mockReturnValue({ rpc } as never);
 
   await expect(getTraceMapStops(itemId)).rejects.toThrow("Database unavailable.");
+});
+
+it("keeps valid locations when one scanned truck item has no address", async () => {
+  const rpc = jest.fn().mockResolvedValue({
+    data: [
+      { trip_id: "trip-1", trip_started_at: "2026-10-22T19:00:00Z", truck_item_id: "truck-1",
+        id: "stop-1", label: "Missing address", latitude: 0, longitude: 0, recorded_at: "2026-10-22T20:00:00Z" },
+      { trip_id: "trip-2", trip_started_at: "2026-10-23T19:00:00Z", truck_item_id: "truck-2",
+        id: "stop-2", label: "Valid address", latitude: 0, longitude: 0, recorded_at: "2026-10-23T20:00:00Z" },
+    ],
+    error: null,
+  });
+  const inFilter = jest.fn().mockResolvedValue({
+    data: [
+      { id: "truck-1", data: { location: "No address" } },
+      { id: "truck-2", data: { location: "Davis Hub", street: "1 Main St", city: "Davis", state: "CA" } },
+    ],
+    error: null,
+  });
+  const from = jest.fn().mockReturnValue({ select: jest.fn().mockReturnValue({ in: inFilter }) });
+  global.fetch = jest.fn().mockResolvedValue({
+    ok: true,
+    json: async () => [{ lat: "38.4", lon: "-121.6" }],
+  }) as typeof fetch;
+  jest.mocked(createAdminClient).mockReturnValue({ rpc, from } as never);
+  const consoleError = jest.spyOn(console, "error").mockImplementation(() => {});
+
+  await expect(getTraceMapStops(itemId)).resolves.toEqual({
+    unresolvedAddressCount: 1,
+    stops: [
+      {
+        id: "truck-trip-2",
+        tripId: "trip-2",
+        label: "Davis Hub",
+        latitude: 38.4,
+        longitude: -121.6,
+        recordedAt: "2026-10-23T19:00:00Z",
+      },
+    ],
+  });
+  expect(consoleError).toHaveBeenCalledWith(
+    "Geocoding a scanned truck address failed.",
+    expect.objectContaining({ message: "A scanned truck item is missing its address." })
+  );
 });

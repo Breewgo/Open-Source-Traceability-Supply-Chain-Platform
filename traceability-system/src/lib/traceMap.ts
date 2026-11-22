@@ -10,6 +10,11 @@ export type TraceMapStop = {
   recordedAt?: string;
 };
 
+export type TraceMapResult = {
+  stops: TraceMapStop[];
+  unresolvedAddressCount: number;
+};
+
 type StopRow = {
   trip_id: string;
   trip_started_at: string;
@@ -103,7 +108,6 @@ async function geocodeAddress(address: AddressData): Promise<StopCoords> {
     return { latitude, longitude };
   }).catch((error: unknown) => {
     geocodeCache.delete(key);
-    console.error("Geocoding a scanned truck address failed.");
     throw error;
   });
 
@@ -111,7 +115,7 @@ async function geocodeAddress(address: AddressData): Promise<StopCoords> {
   return request;
 }
 
-export async function getTraceMapStops(itemID: string): Promise<TraceMapStop[]> {
+export async function getTraceMapStops(itemID: string): Promise<TraceMapResult> {
   const client = createAdminClient();
   if (!client) throw new Error("Truck route lookup requires SUPABASE_SERVICE_ROLE_KEY.");
 
@@ -120,7 +124,7 @@ export async function getTraceMapStops(itemID: string): Promise<TraceMapStop[]> 
 
   const rows = (data ?? []) as StopRow[];
   const truckIds = [...new Set(rows.map((stop) => stop.truck_item_id))];
-  if (truckIds.length === 0) return [];
+  if (truckIds.length === 0) return { stops: [], unresolvedAddressCount: 0 };
 
   const { data: truckData, error: truckError } = await client
     .from("items")
@@ -133,6 +137,7 @@ export async function getTraceMapStops(itemID: string): Promise<TraceMapStop[]> 
   );
   const stops: TraceMapStop[] = [];
   const seenTripIds = new Set<string>();
+  let unresolvedAddressCount = 0;
   for (const stop of rows) {
     if (seenTripIds.has(stop.trip_id)) continue;
     seenTripIds.add(stop.trip_id);
@@ -140,7 +145,14 @@ export async function getTraceMapStops(itemID: string): Promise<TraceMapStop[]> 
     const truckData = trucks.get(stop.truck_item_id);
     if (!truckData) throw new Error("A scanned trip's truck item could not be found.");
 
-    const coordinates = await geocodeAddress(truckData);
+    let coordinates: StopCoords;
+    try {
+      coordinates = await geocodeAddress(truckData);
+    } catch (error) {
+      unresolvedAddressCount += 1;
+      console.error("Geocoding a scanned truck address failed.", error);
+      continue;
+    }
 
     const addressLabel = [truckData.street, truckData.city, truckData.state]
       .filter(Boolean)
@@ -154,5 +166,5 @@ export async function getTraceMapStops(itemID: string): Promise<TraceMapStop[]> 
       recordedAt: stop.trip_started_at,
     });
   }
-  return stops;
+  return { stops, unresolvedAddressCount };
 }
