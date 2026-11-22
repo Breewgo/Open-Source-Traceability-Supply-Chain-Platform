@@ -248,9 +248,9 @@ describe("sections from the PR's features", () => {
   });
 });
 
-it("shows customer reports and employee requests under Customer Reports", () => {
+it("shows customer reports and employee requests under Reports", () => {
   render(<AdminHome />);
-  fireEvent.click(screen.getByRole("button", { name: "Customer Reports" }));
+  fireEvent.click(screen.getByRole("button", { name: "Reports" }));
   expect(screen.getByRole("heading", { name: "Reports inbox" })).toBeTruthy();
   expect(window.location.search).toBe("?section=reports");
 });

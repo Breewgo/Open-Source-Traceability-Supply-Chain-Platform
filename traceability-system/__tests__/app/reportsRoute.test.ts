@@ -25,7 +25,7 @@ it("saves a report through the public client", async () => {
 });
 
 it("quietly drops reports from bots that fill the hidden field", async () => {
-  const res = await post({ itemId: BIN, category: "quality", message: "Buy now", website: "spam.example" });
+  const res = await post({ itemId: BIN, category: "quality", message: "Buy now", leave_blank: "spam.example" });
   expect(res.status).toBe(201);
   expect(submit).not.toHaveBeenCalled();
 });
@@ -56,4 +56,17 @@ it("passes on the reason and status when a report is refused", async () => {
 it("says so when the site isn't connected to a database", async () => {
   createPublicClient.mockReturnValue(null);
   expect((await post({ itemId: BIN, category: "quality", message: "x" })).status).toBe(503);
+});
+
+it("never shows the public an unexpected error's own message", async () => {
+  submit.mockRejectedValue(new Error("connect ECONNREFUSED 10.0.0.5:5432"));
+  const res = await post({ itemId: BIN, category: "quality", message: "Sour" });
+  expect(res.status).toBe(500);
+  expect(await res.json()).toEqual({ message: "We couldn't send your report. Please try again." });
+});
+
+it("measures the size limit in bytes, not characters", async () => {
+  const res = await POST(new Request("https://a.example/api/reports", { method: "POST", body: JSON.stringify({ itemId: BIN, message: "é".repeat(5000) }) }));
+  expect(res.status).toBe(413); // 5,000 characters but 10,000 bytes
+  expect(submit).not.toHaveBeenCalled();
 });

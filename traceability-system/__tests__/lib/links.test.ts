@@ -64,6 +64,19 @@ it("reads a link and preserves the database's absent-link result", async () => {
   expect(await fetchLink(client, LINK)).toBeNull();
 });
 
+it("routes named trace instances through the checked wrapper while preserving their draft on retry", async () => {
+  const draft = newLinkDraft({ parentItemId: PARENT, childItemIds: [CHILD], traceTypeId: "trace-type" });
+  expect(draft.trace_type_id).toBe("trace-type");
+  const { client, rpc } = fake(saved);
+  await saveLink(client, draft);
+  await saveLink(client, draft);
+  expect(rpc.mock.calls[0]).toEqual(["create_trace_link", {
+    p_trace_type_id: "trace-type", p_link_id: draft.link_id, p_parent_item_id: PARENT,
+    p_child_item_ids: [CHILD], p_location_id: null, p_details: {}, p_linked_at: draft.linked_at,
+  }]);
+  expect(rpc.mock.calls[1]).toEqual(rpc.mock.calls[0]);
+});
+
 it("retrieves an item's events in the order supplied by the database", async () => {
   const { client, rpc } = fake([saved]);
   expect(await fetchItemLinks(client, CHILD)).toEqual([saved]);
@@ -109,4 +122,10 @@ it("propagates a rejected request and leaves the draft available for a retry", a
   await expect(saveLink(client, event)).rejects.toThrow("Connection lost");
   expect(await saveLink(client, event)).toEqual(saved);
   expect(rpc.mock.calls[0]).toEqual(rpc.mock.calls[1]);
+});
+
+it("preserves database error codes for blocked-versus-retryable batch handling", async () => {
+  const rpc = jest.fn().mockResolvedValue({ data: null, error: { code: "23505", message: "Already linked" } });
+  await expect(saveLink({ rpc } as never, event, { userId: "employee", companyId: "company" }))
+    .rejects.toMatchObject({ code: "23505", message: "Already linked" });
 });

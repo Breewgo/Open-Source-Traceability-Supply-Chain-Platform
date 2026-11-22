@@ -5,7 +5,17 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { Button, ErrorText, Input, Label, Muted } from "@/components/ui";
 import { validateInvite, type InviteInput } from "@/lib/invites";
 import type { Role } from "@/lib/session";
-import { InviteError, cancelInvite, fetchTeam, removeMember, sendInvite, type TeamMember } from "@/lib/team";
+import {
+  InviteError,
+  cancelInvite,
+  fetchTeam,
+  filterTeam,
+  removeMember,
+  sendInvite,
+  type RoleFilter,
+  type StatusFilter,
+  type TeamMember,
+} from "@/lib/team";
 
 type Props = { client: SupabaseClient; currentUserId: string };
 
@@ -16,6 +26,8 @@ const badge = "rounded-full px-2.5 py-1 text-xs font-semibold";
 
 // Admin dashboard → Users: the company's people, and a form to invite someone new (#5).
 // The invited person gets an email from Supabase and sets their own password from the link.
+// The list can be searched and filtered by role and status, including removed people,
+// who can be brought back (#10).
 export default function TeamScreen({ client, currentUserId }: Props) {
   const [team, setTeam] = useState<TeamMember[] | null>(null);
   const [loadError, setLoadError] = useState("");
@@ -26,6 +38,9 @@ export default function TeamScreen({ client, currentUserId }: Props) {
   const [busy, setBusy] = useState<string | null>(null); // member id with a Resend/Cancel/Remove in progress
   const [confirming, setConfirming] = useState<string | null>(null);
   const [rowError, setRowError] = useState<{ id: string; message: string } | null>(null);
+  const [query, setQuery] = useState("");
+  const [roleFilter, setRoleFilter] = useState<RoleFilter>("all");
+  const [statusFilter, setStatusFilter] = useState<StatusFilter>("current");
 
   const load = useCallback(async () => {
     try {
@@ -68,13 +83,14 @@ export default function TeamScreen({ client, currentUserId }: Props) {
     }
   }
 
-  async function act(member: TeamMember, action: "resend" | "cancel" | "remove") {
+  async function act(member: TeamMember, action: "resend" | "cancel" | "remove" | "restore") {
     setBusy(member.id);
     setRowError(null);
     setNotice("");
     try {
       const message =
-        action === "resend"
+        // Inviting a removed person's email again brings them back (see inviteEmployee).
+        action === "resend" || action === "restore"
           ? await sendInvite(client, { fullName: member.fullName, email: member.email ?? "", role: member.role })
           : action === "cancel"
             ? await cancelInvite(client, member.id)
@@ -88,6 +104,11 @@ export default function TeamScreen({ client, currentUserId }: Props) {
       setBusy(null);
     }
   }
+
+  const shown = team ? filterTeam(team, query, roleFilter, statusFilter) : [];
+  const current = team?.filter((m) => !m.removedAt) ?? [];
+  const pendingCount = current.filter((m) => m.pending).length;
+  const removedCount = (team?.length ?? 0) - current.length;
 
   return (
     <main className="flex min-w-0 flex-col gap-5 p-4 text-gray-900 md:p-6">
@@ -147,6 +168,38 @@ export default function TeamScreen({ client, currentUserId }: Props) {
       <ErrorText>{loadError}</ErrorText>
       {!team && !loadError && <Muted>Loading…</Muted>}
       {team && (
+        <div className="flex flex-wrap items-end gap-3">
+          <label className="w-full sm:w-80">
+            <span className="sr-only">Search users</span>
+            <Input
+              type="search"
+              placeholder="Search by name or email..."
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              className="w-full rounded-lg border border-gray-300 bg-white px-4 py-2.5 text-sm font-normal"
+            />
+          </label>
+          <label className="flex flex-col gap-1 text-xs font-semibold uppercase text-gray-500">
+            Role
+            <select aria-label="Filter by role" className={select} value={roleFilter} onChange={(e) => setRoleFilter(e.target.value as RoleFilter)}>
+              <option value="all">All roles</option>
+              <option value="admin">Admins</option>
+              <option value="employee">Employees</option>
+            </select>
+          </label>
+          <label className="flex flex-col gap-1 text-xs font-semibold uppercase text-gray-500">
+            Status
+            <select aria-label="Filter by status" className={select} value={statusFilter} onChange={(e) => setStatusFilter(e.target.value as StatusFilter)}>
+              <option value="current">Active and pending</option>
+              <option value="active">Active</option>
+              <option value="pending">Pending invites</option>
+              <option value="removed">Removed</option>
+              <option value="all">Everyone</option>
+            </select>
+          </label>
+        </div>
+      )}
+      {team && (
         <section aria-label="People" className="overflow-hidden rounded-xl border border-gray-200 bg-white">
           <div className="overflow-x-auto">
             <table aria-label="Team members" className="w-full min-w-[640px] text-left text-sm font-normal">
@@ -159,13 +212,15 @@ export default function TeamScreen({ client, currentUserId }: Props) {
                 </tr>
               </thead>
               <tbody className="divide-y divide-gray-200">
-                {team.map((m) => {
+                {shown.map((m) => {
                   const isMe = m.id === currentUserId;
-                  const canManage = m.pending && !isMe && Boolean(m.email);
-                  const canRemove = !m.pending && !isMe;
+                  const removed = Boolean(m.removedAt);
+                  const canManage = !removed && m.pending && !isMe && Boolean(m.email);
+                  const canRemove = !removed && !m.pending && !isMe;
+                  const canRestore = removed && Boolean(m.email);
                   const asking = confirming === m.id;
                   return (
-                    <tr key={m.id} className={asking ? "bg-red-50/40" : ""}>
+                    <tr key={m.id} className={asking ? "bg-red-50/40" : removed ? "text-gray-500" : ""}>
                       <td className={`${cell} font-medium`}>
                         {m.fullName}
                         {isMe && <span className="font-normal text-gray-500"> (you)</span>}
@@ -174,7 +229,8 @@ export default function TeamScreen({ client, currentUserId }: Props) {
                       <td className={cell}>
                         <span className="flex flex-wrap gap-1.5">
                           <span className={`${badge} bg-zinc-100`}>{m.role === "admin" ? "Admin" : "Employee"}</span>
-                          {m.pending && <span className={`${badge} bg-amber-100 text-amber-900`}>Pending</span>}
+                          {m.pending && !removed && <span className={`${badge} bg-amber-100 text-amber-900`}>Pending</span>}
+                          {removed && <span className={`${badge} bg-red-100 text-red-800`}>Removed</span>}
                         </span>
                       </td>
                       <td className={`${cell} text-right`}>
@@ -196,6 +252,11 @@ export default function TeamScreen({ client, currentUserId }: Props) {
                               Cancel invite
                             </Button>
                           </span>
+                        )}
+                        {canRestore && (
+                          <Button variant="secondary" disabled={busy === m.id} onClick={() => act(m, "restore")} aria-label={`Bring back ${m.fullName}`}>
+                            {busy === m.id ? "Bringing back…" : "Bring back"}
+                          </Button>
                         )}
                         {canRemove && !asking && (
                           <Button
@@ -249,10 +310,10 @@ export default function TeamScreen({ client, currentUserId }: Props) {
                     </tr>
                   );
                 })}
-                {team.length === 0 && (
+                {shown.length === 0 && (
                   <tr>
                     <td colSpan={4} className="px-6 py-12 text-center text-gray-500">
-                      No one on the team yet.
+                      {team.length === 0 ? "No one on the team yet." : "No one matches your search."}
                     </td>
                   </tr>
                 )}
@@ -260,8 +321,10 @@ export default function TeamScreen({ client, currentUserId }: Props) {
             </table>
           </div>
           <footer className="border-t border-gray-200 px-6 py-4 text-sm font-normal text-gray-500">
-            {team.length} {team.length === 1 ? "person" : "people"}
-            {team.some((m) => m.pending) && ` · ${team.filter((m) => m.pending).length} pending`}
+            {current.length} {current.length === 1 ? "person" : "people"}
+            {pendingCount > 0 && ` · ${pendingCount} pending`}
+            {removedCount > 0 && ` · ${removedCount} removed`}
+            {shown.length !== current.length && ` · showing ${shown.length}`}
           </footer>
         </section>
       )}

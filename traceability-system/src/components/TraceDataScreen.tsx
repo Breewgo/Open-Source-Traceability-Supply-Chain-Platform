@@ -1,54 +1,50 @@
 "use client";
 
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { Button, Input, Muted } from "@/components/ui";
-
-const traceTypes = ["Harvest", "Shipping", "Receiving", "Processing"] as const;
-export type TraceType = (typeof traceTypes)[number];
-export type TraceRecord = {
-  id: string;
-  traceType: TraceType;
-  lineId: string;
-  binId: string;
-  user: string;
-  timestamp: string;
-};
+import { traceItemLabel, type TraceEvent, type TraceType } from "@/lib/traceData";
 
 type Props = {
-  records?: TraceRecord[];
-  onAddTrace?: (type: TraceType) => void;
-  onDeleteTrace?: (type: TraceType) => void;
-  onCreateInstance?: (type: TraceType) => void;
-  onExport?: (records: TraceRecord[]) => void;
-  onPrintQr?: (records: TraceRecord[]) => void;
-  onRecordAction?: (record: TraceRecord) => void;
+  records: TraceEvent[];
+  types: TraceType[];
+  selectedTypeId: string;
+  onSelectType: (id: string) => void;
+  onAddTrace?: () => void;
+  onDeleteTrace?: () => void;
+  onCreateInstance?: () => void;
+  onExport?: (records: TraceEvent[]) => void;
+  renderPrintAction?: (records: TraceEvent[]) => ReactNode;
+  onRecordAction?: (record: TraceEvent) => void;
+  locked?: boolean;
 };
 
 const pageSize = 5;
 const cellClasses = "whitespace-nowrap px-4 py-4";
 
-// Pass records from a data adapter. Stage and line relationships are not yet
-// represented by the scans table, so this component makes no database writes.
+// Categories are persisted trace definitions; each row is a complete linking event.
 export default function TraceDataScreen({
-  records = [], onAddTrace, onDeleteTrace, onCreateInstance,
-  onExport, onPrintQr, onRecordAction,
+  records, types, selectedTypeId, onSelectType, onAddTrace, onDeleteTrace, onCreateInstance,
+  onExport, renderPrintAction, onRecordAction, locked = false,
 }: Props) {
-  const [traceType, setTraceType] = useState<TraceType>("Harvest");
+  const traceType = types.find((type) => type.id === selectedTypeId)?.name ?? "Uncategorized";
+  const categories = [...types, ...(records.some((record) => !record.trace_type_id) ? [{ id: "uncategorized", name: "Uncategorized" }] : [])];
   const [query, setQuery] = useState("");
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [page, setPage] = useState(1);
 
   const search = query.trim().toLowerCase();
-  const filtered = records.filter((record) => record.traceType === traceType &&
-    [record.id, record.lineId, record.binId, record.user, record.timestamp]
+  const filtered = records.filter((record) => (record.trace_type_id ?? "uncategorized") === selectedTypeId &&
+    [record.link_id, record.parent_item_id, traceItemLabel(record.parent), record.actor_name,
+      record.linked_by, record.linked_at, new Date(record.linked_at).toLocaleString(), record.location_name ?? "",
+      ...record.children.flatMap((child) => [child.id, traceItemLabel(child)])]
       .some((value) => value.toLowerCase().includes(search)));
   const pageCount = Math.max(1, Math.ceil(filtered.length / pageSize));
   const currentPage = Math.min(page, pageCount);
   const start = (currentPage - 1) * pageSize;
   const visible = filtered.slice(start, start + pageSize);
-  const selected = filtered.filter((record) => selectedIds.has(record.id));
-  const allSelected = visible.length > 0 && visible.every((record) => selectedIds.has(record.id));
-  const someSelected = visible.some((record) => selectedIds.has(record.id));
+  const selected = filtered.filter((record) => selectedIds.has(record.link_id));
+  const allSelected = visible.length > 0 && visible.every((record) => selectedIds.has(record.link_id));
+  const someSelected = visible.some((record) => selectedIds.has(record.link_id));
 
   function toggleRecord(id: string) {
     setSelectedIds((previous) => {
@@ -63,8 +59,8 @@ export default function TraceDataScreen({
     setSelectedIds((previous) => {
       const next = new Set(previous);
       for (const record of visible) {
-        if (allSelected) next.delete(record.id);
-        else next.add(record.id);
+        if (allSelected) next.delete(record.link_id);
+        else next.add(record.link_id);
       }
       return next;
     });
@@ -82,25 +78,25 @@ export default function TraceDataScreen({
       <div className="flex flex-col gap-3">
         <div className="flex flex-wrap items-center gap-3">
           <div role="group" aria-label="Trace type" className="flex flex-wrap gap-3">
-            {traceTypes.map((type) => (
-              <Button key={type} aria-pressed={traceType === type}
-                variant={traceType === type ? "primary" : "secondary"}
+            {categories.map((type) => (
+              <Button key={type.id} aria-pressed={selectedTypeId === type.id} disabled={locked}
+                variant={selectedTypeId === type.id ? "primary" : "secondary"}
                 onClick={() => {
-                  setTraceType(type);
+                  onSelectType(type.id);
                   setPage(1);
                   setSelectedIds(new Set());
                 }}>
-                {type}
+                {type.name}
               </Button>
             ))}
           </div>
           <Button variant="secondary" disabled={!onAddTrace}
-            onClick={() => onAddTrace?.(traceType)}>
+            onClick={onAddTrace}>
             <span aria-hidden="true">+</span> Add Trace
           </Button>
           <Button variant="secondary" disabled={!onDeleteTrace}
-            onClick={() => onDeleteTrace?.(traceType)}>
-            <span aria-hidden="true">−</span> Delete Trace
+            onClick={onDeleteTrace}>
+            <span aria-hidden="true">−</span> Remove Trace
           </Button>
         </div>
 
@@ -120,12 +116,9 @@ export default function TraceDataScreen({
               onClick={() => onExport?.(selected.length ? selected : filtered)}>
               Export
             </Button>
-            <Button variant="secondary" disabled={!onPrintQr || !selected.length}
-              onClick={() => onPrintQr?.(selected)}>
-              Print QR
-            </Button>
+            {renderPrintAction?.(selected)}
             <Button disabled={!onCreateInstance}
-              onClick={() => onCreateInstance?.(traceType)}>
+              onClick={onCreateInstance}>
               + Create instance
             </Button>
           </div>
@@ -144,34 +137,35 @@ export default function TraceDataScreen({
                     ref={(input) => { if (input) input.indeterminate = someSelected && !allSelected; }}
                     onChange={togglePage} />
                 </th>
-                {[`${traceType} ID`, "Line ID", "Bin ID", "User", "Timestamp", "Actions"].map((heading) => (
+                {["Trace ID", "Parent", "Children", "User", "Timestamp", "Location", "Actions"].map((heading) => (
                   <th key={heading} scope="col" className={cellClasses}>{heading}</th>
                 ))}
               </tr>
             </thead>
             <tbody className="divide-y divide-gray-200">
               {visible.map((record) => (
-                <tr key={record.id} className={selectedIds.has(record.id) ? "bg-green-50" : "bg-white"}>
+                <tr key={record.link_id} className={selectedIds.has(record.link_id) ? "bg-green-50" : "bg-white"}>
                   <td className={cellClasses}>
-                    <input type="checkbox" aria-label={`Select ${traceType} ${record.id}`}
-                      className="size-4 accent-primary" checked={selectedIds.has(record.id)}
-                      onChange={() => toggleRecord(record.id)} />
+                    <input type="checkbox" aria-label={`Select ${traceType} ${record.link_id}`}
+                      className="size-4 accent-primary" checked={selectedIds.has(record.link_id)}
+                      onChange={() => toggleRecord(record.link_id)} />
                   </td>
-                  <td className={`${cellClasses} font-medium`}>{record.id}</td>
-                  <td className={`${cellClasses} font-medium`}>{record.lineId}</td>
-                  <td className={cellClasses}>{record.binId}</td>
-                  <td className={cellClasses}>{record.user}</td>
-                  <td className={cellClasses}>{record.timestamp}</td>
+                  <td className={`${cellClasses} font-medium`} title={record.link_id}>{record.link_id.slice(-8)}</td>
+                  <td className={`${cellClasses} font-medium`} title={record.parent.id}>{traceItemLabel(record.parent)}</td>
+                  <td className={`${cellClasses} max-w-80 whitespace-normal`} title={record.child_item_ids.join(", ")}>{record.children.map(traceItemLabel).join(", ")}</td>
+                  <td className={cellClasses}>{record.actor_name}</td>
+                  <td className={cellClasses}>{new Date(record.linked_at).toLocaleString()}</td>
+                  <td className={cellClasses}>{record.location_name ?? "—"}</td>
                   <td className={cellClasses}>
-                    <Button variant="secondary" aria-label={`Actions for ${traceType} ${record.id}`}
+                    <Button variant="secondary" aria-label={`Details for ${traceType} ${record.link_id}`}
                       className="grid size-8 place-items-center text-lg" style={{ padding: 0 }}
                       disabled={!onRecordAction} onClick={() => onRecordAction?.(record)}>⋮</Button>
                   </td>
                 </tr>
               ))}
               {!visible.length && (
-                <tr><td colSpan={7} className="px-6 py-12 text-center text-gray-500">
-                  {search ? "No records match your search." : `No ${traceType.toLowerCase()} records yet.`}
+                <tr><td colSpan={8} className="px-6 py-12 text-center text-gray-500">
+                  {search ? "No records match your search." : !categories.length ? "No traces yet. Add a trace to get started." : `No ${traceType.toLowerCase()} records yet.`}
                 </td></tr>
               )}
             </tbody>

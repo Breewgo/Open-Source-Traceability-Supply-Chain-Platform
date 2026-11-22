@@ -6,6 +6,9 @@ import { newId } from "./uuid";
 // Database functions derive the actor, company, count and first sync time.
 // Errors propagate to the caller so it can retain the draft and offer a retry.
 type DbClient = Pick<SupabaseClient, "from" | "rpc">;
+export class LinkError extends Error {
+  constructor(message: string, readonly code?: string) { super(message); this.name = "LinkError"; }
+}
 export type JsonValue = null | boolean | number | string | JsonValue[] | { [key: string]: JsonValue };
 
 export type LocationDraft = {
@@ -16,6 +19,7 @@ export type LocationDraft = {
 };
 export type Location = LocationDraft;
 export type LinkDraft = {
+  trace_type_id?: string | null;
   link_id: string;
   parent_item_id: string;
   child_item_ids: string[];
@@ -31,23 +35,27 @@ export type ItemLink = LinkDraft & {
 
 /** Make a reusable draft before sending or queuing the event. No database write. */
 export function newLinkDraft({
-  parentItemId, childItemIds, locationId = null, details = {}, now = new Date(),
+  parentItemId, childItemIds, locationId = null, details = {}, now = new Date(), traceTypeId,
 }: {
   parentItemId: string;
   childItemIds: string[];
   locationId?: string | null;
   details?: Record<string, JsonValue>;
   now?: Date;
+  traceTypeId?: string;
 }): LinkDraft {
   return {
+    ...(traceTypeId ? { trace_type_id: traceTypeId } : {}),
     link_id: newId(), parent_item_id: parentItemId, child_item_ids: [...childItemIds],
     location_id: locationId, details: structuredClone(details), linked_at: now.toISOString(),
   };
 }
 
 /** Persist the event and every child atomically; an identical retry returns it. */
-export async function saveLink(client: DbClient, draft: LinkDraft): Promise<ItemLink> {
-  const { data, error } = await client.rpc("create_link", {
+export async function saveLink(client: DbClient, draft: LinkDraft, scope?: { userId: string; companyId: string }): Promise<ItemLink> {
+  const { data, error } = await client.rpc(scope ? "sync_trace_link" : draft.trace_type_id ? "create_trace_link" : "create_link", {
+    ...(scope ? { p_expected_user_id: scope.userId, p_expected_company_id: scope.companyId } : {}),
+    ...(draft.trace_type_id || scope ? { p_trace_type_id: draft.trace_type_id ?? null } : {}),
     p_link_id: draft.link_id,
     p_parent_item_id: draft.parent_item_id,
     p_child_item_ids: draft.child_item_ids,
@@ -55,7 +63,7 @@ export async function saveLink(client: DbClient, draft: LinkDraft): Promise<Item
     p_details: draft.details,
     p_linked_at: draft.linked_at,
   });
-  if (error) throw new Error(error.message);
+  if (error) throw new LinkError(error.message, error.code);
   return data as ItemLink;
 }
 

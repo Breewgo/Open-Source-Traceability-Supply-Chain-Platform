@@ -2,10 +2,10 @@ import { ReportError, submitCustomerReport } from "@/lib/reports";
 import { parseItemId } from "@/lib/qr";
 import { createPublicClient } from "@/lib/supabase";
 
-// POST /api/reports  { itemId, category, message, contact?, website? }
+// POST /api/reports  { itemId, category, message, contact?, leave_blank? }
 // A consumer reports a problem with a product from its trace page (#16). No login:
 // the submit_customer_report() database function checks everything and limits how
-// many reports one product can get. "website" is a hidden field people never fill
+// many reports one product can get. "leave_blank" is a hidden field people never fill
 // in; bots that do get a normal-looking reply and nothing is saved.
 const MAX_BODY = 8_000; // bytes; a full report is well under this
 
@@ -19,7 +19,7 @@ export async function POST(request: Request) {
   } catch {
     // Unreadable body: treated as an empty report below.
   }
-  if (raw.length > MAX_BODY) return Response.json({ message: "That report is too long." }, { status: 413 });
+  if (new TextEncoder().encode(raw).length > MAX_BODY) return Response.json({ message: "That report is too long." }, { status: 413 });
   let body: Record<string, unknown> = {};
   try {
     const parsed = JSON.parse(raw);
@@ -28,7 +28,7 @@ export async function POST(request: Request) {
     // Bad JSON: treated as an empty report below.
   }
   const text = (key: string) => (typeof body[key] === "string" ? (body[key] as string) : "");
-  if (text("website")) return Response.json({ message: "Thanks, we got your report." }, { status: 201 });
+  if (text("leave_blank")) return Response.json({ message: "Thanks, we got your report." }, { status: 201 });
 
   const itemId = parseItemId(text("itemId"));
   if (!itemId) return Response.json({ message: "That product wasn't found." }, { status: 404 });
@@ -39,7 +39,8 @@ export async function POST(request: Request) {
     return Response.json({ message: "Thanks, we got your report." }, { status: 201 });
   } catch (e) {
     const status = e instanceof ReportError ? e.status : 500;
-    const message = e instanceof Error ? e.message : "We couldn't send your report. Please try again.";
+    // Only our own messages reach the public; anything unexpected gets a generic one.
+    const message = e instanceof ReportError ? e.message : "We couldn't send your report. Please try again.";
     return Response.json({ message }, { status });
   }
 }

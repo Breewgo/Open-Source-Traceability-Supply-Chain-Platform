@@ -1,4 +1,5 @@
 import {
+  fetchMyRecentItems,
   ReportError,
   categoryLabel,
   fetchMyHelpRequests,
@@ -132,4 +133,31 @@ it("changes a report's status", async () => {
   expect(calls).toEqual([["set_report_status", { p_id: "r1", p_status: "resolved" }]]);
   await expect(setReportStatus(rpc({ data: false }).client, "r1", "new")).rejects.toThrow("doesn't exist anymore");
   await expect(setReportStatus(rpc({ error: { message: "x" } }).client, "r1", "new")).rejects.toThrow("Couldn't update the report.");
+});
+
+it("lists the items from your own recent batches, newest first, each once", async () => {
+  const item = (n: number, type = "Bin") => ({ id: `00000000-0000-0000-0000-${String(n).padStart(12, "0")}`, type_name: type });
+  const event = (link: string, by: string, at: string, parent: number, children: number[]) => ({
+    link_id: link, linked_by: by, linked_at: at, parent: item(parent, "Truck"), children: children.map((c) => item(c)),
+  });
+  const rpc = jest
+    .fn()
+    .mockResolvedValueOnce({
+      data: [
+        event("a1", "u1", "2026-11-13T18:00:00Z", 1, [2, 3]),
+        event("a2", "someone-else", "2026-11-13T19:00:00Z", 9, [8]),
+        event("a3", "u1", "2026-11-13T20:00:00Z", 4, [2, 5]),
+      ],
+      error: null,
+    })
+    .mockResolvedValueOnce({ data: [], error: null });
+  const items = await fetchMyRecentItems({ rpc } as never, "u1", 4);
+  expect(rpc).toHaveBeenCalledWith("list_trace_data", { p_after: null, p_limit: 200 });
+  // newest batch first (truck 4, then its bins), item 2 only once, other people's batches skipped, capped at 4
+  expect(items.map((i) => [i.itemType, i.itemId.slice(-2)])).toEqual([["Truck", "04"], ["Bin", "02"], ["Bin", "05"], ["Truck", "01"]]);
+});
+
+it("returns fewer items when you haven't linked many", async () => {
+  const rpc = jest.fn().mockResolvedValue({ data: [], error: null });
+  expect(await fetchMyRecentItems({ rpc } as never, "u1")).toEqual([]);
 });

@@ -1,8 +1,9 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { fetchTraceEvents } from "./traceData";
 
 // Reports: problems consumers report from a product's trace page (#16) and help
 // requests employees send from the field app (#11). Both land in the admin
-// dashboard's Customer Reports section. The database functions in schema.sql
+// dashboard's Reports section. The database functions in schema.sql
 // ("Reports") do the real checks; the ones here give quick feedback first.
 
 export const CUSTOMER_CATEGORIES = [
@@ -175,4 +176,24 @@ export async function setReportStatus(client: RpcClient, id: string, status: Rep
   const { data, error } = await client.rpc("set_report_status", { p_id: id, p_status: status });
   if (error) throw new Error(friendly(error, "Couldn't update the report. Try again."));
   if (data === false) throw new Error("That report doesn't exist anymore.");
+}
+
+export type RecentItem = { itemId: string; itemType: string; at: string };
+
+/** Items in this person's most recent synced links (each batch's parent, then its
+ * children), newest first, each item once. Used by Help's "Which item?" list. */
+export async function fetchMyRecentItems(client: SupabaseClient, userId: string, limit = 10): Promise<RecentItem[]> {
+  const events = await fetchTraceEvents(client); // newest first
+  const seen = new Set<string>();
+  const items: RecentItem[] = [];
+  for (const event of events) {
+    if (event.linked_by !== userId) continue;
+    for (const item of [event.parent, ...event.children]) {
+      if (seen.has(item.id)) continue;
+      seen.add(item.id);
+      items.push({ itemId: item.id, itemType: item.type_name, at: event.linked_at });
+      if (items.length === limit) return items;
+    }
+  }
+  return items;
 }

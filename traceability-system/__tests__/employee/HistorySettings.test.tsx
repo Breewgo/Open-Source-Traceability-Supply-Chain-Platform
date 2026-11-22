@@ -1,25 +1,39 @@
 /**
  * @jest-environment jsdom
  */
-import { fireEvent, render, screen } from "@testing-library/react";
+import "../helpers/jsdomGlobals";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import HistoryView from "@/app/employee/HistoryView";
 import SettingsView from "@/app/employee/SettingsView";
-import { newScan } from "@/lib/scanQueue";
+import { queued } from "../helpers/traceScanFixtures";
 
 const profile = { id: "u", company_id: "c", full_name: "Demo Employee", role: "employee" as const };
 
 describe("History", () => {
-  it("lists scans still on the device, with the last error", () => {
-    const scan = { ...newScan({ itemId: "00000000-0000-0000-0000-0000000b1001", userId: "u", companyId: "c" }), last_error: "Failed to fetch" };
-    render(<HistoryView pending={[scan]} online={false} />);
-    expect(screen.getByText("Bin 0b1001")).toBeTruthy();
-    expect(screen.getByText(/last try failed: Failed to fetch/)).toBeTruthy();
+  it("lists complete linking batches still on the device with their errors", () => {
+    const batch = queued({ status: "blocked", last_error: "Already linked to Truck A" });
+    render(<HistoryView pending={[batch]} online={false} onRetry={jest.fn()} />);
+    expect(screen.getByText("Harvest · Field 00000001")).toBeTruthy();
+    expect(screen.getByRole("alert").textContent).toBe("Already linked to Truck A");
+    expect(screen.getByText(/Needs attention/)).toBeTruthy();
     expect(screen.getByText(/You're offline/)).toBeTruthy();
+    expect((screen.getByRole("button", { name: "Retry batch" }) as HTMLButtonElement).disabled).toBe(true);
   });
 
   it("says when everything has synced", () => {
-    render(<HistoryView pending={[]} online />);
-    expect(screen.getByText(/All your scans have reached the server/)).toBeTruthy();
+    render(<HistoryView pending={[]} online onRetry={jest.fn()} />);
+    expect(screen.getByText(/All your submitted linking batches have reached the server/)).toBeTruthy();
+  });
+
+  it("retries a blocked batch, preserves retry failures, and permits recovery", async () => {
+    const batch = queued({ status: "blocked", last_error: "Already linked" });
+    const onRetry = jest.fn().mockRejectedValueOnce(new Error("Storage unavailable")).mockResolvedValue(undefined);
+    render(<HistoryView pending={[batch]} online onRetry={onRetry} />);
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Retry batch" })));
+    expect(screen.getByText("Storage unavailable")).toBeTruthy();
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Retry batch" })));
+    expect(onRetry).toHaveBeenLastCalledWith(batch.id);
+    expect(screen.queryByText("Storage unavailable")).toBeNull();
   });
 });
 
@@ -35,7 +49,7 @@ describe("Settings", () => {
     expect(onSignOut).toHaveBeenCalled();
   });
 
-  it("offers Sync now when scans are waiting, and shows the last problem", () => {
+  it("offers Sync now when linking batches are waiting, and shows the last problem", () => {
     const onSyncNow = jest.fn();
     render(<SettingsView {...base} pendingCount={2} lastError="Failed to fetch" onSyncNow={onSyncNow} />);
     expect(screen.getByRole("alert").textContent).toMatch(/Failed to fetch/);

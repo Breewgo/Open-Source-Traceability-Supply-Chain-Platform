@@ -2,7 +2,7 @@
 // `rows` (or `error`), plus a Realtime channel the test can fire inserts on.
 import type { SupabaseClient } from "@supabase/supabase-js";
 
-type Query = { table: string; select: string | null; order: unknown; limit: number | null; eq?: [string, unknown] };
+type Query = { table: string; select: string | null; order: unknown; limit: number | null };
 type Channel = {
   name: string;
   listeners: { type: string; filter: unknown; cb: (payload: unknown) => void }[];
@@ -22,7 +22,6 @@ export function fakeScansClient({ rows = [] as unknown[], error = null as null |
       fake.queries.push(q);
       const chain = {
         select: (cols: string) => ((q.select = cols), chain),
-        eq: (col: string, value: unknown) => ((q.eq = [col, value]), chain),
         order: (col: string, opts: unknown) => ((q.order = [col, opts]), chain),
         limit: (n: number) => {
           q.limit = n;

@@ -6,11 +6,11 @@ import { CUSTOMER_CATEGORIES, MAX_MESSAGE, validateCustomerReport } from "@/lib/
 
 // On a product's trace page: lets the consumer tell the farm something was wrong
 // with it (#16). Sent to /api/reports; admins see it in the dashboard under
-// Customer Reports. No account needed.
+// Reports. No account needed.
 
 type Props = { itemId: string; company: string; fetcher?: typeof fetch };
 type Field = "category" | "message" | "contact" | "form";
-const empty = { category: "", message: "", contact: "", website: "" };
+const empty = { category: "", message: "", contact: "", leave_blank: "" };
 
 export default function ReportProblem({ itemId, company, fetcher }: Props) {
   const id = useId();
@@ -49,9 +49,13 @@ export default function ReportProblem({ itemId, company, fetcher }: Props) {
     const problems = validateCustomerReport(form);
     if (Object.keys(problems).length) {
       setErrors(problems);
+      // Start at the first thing to fix, so the errors aren't all read out at once.
+      const first = problems.category ? "input[type=radio]" : problems.message ? "textarea" : "input[type=email]";
+      formRef.current?.querySelector<HTMLElement>(first)?.focus();
       return;
     }
     sendingRef.current = true;
+    setErrors({}); // a retry that works shouldn't still show the last failure
     setSending(true);
     try {
       const res = await (fetcher ?? fetch)("/api/reports", {
@@ -192,10 +196,20 @@ export default function ReportProblem({ itemId, company, fetcher }: Props) {
               </div>
             </div>
 
-            {/* Hidden from people; bots fill it in, and the server then ignores the report. */}
+            {/* Hidden from people; bots fill it in, and the server then ignores the report. Its name and
+                label match nothing browsers or password managers autofill, so real reports aren't lost. */}
             <div aria-hidden="true" className="absolute -left-[9999px] h-px w-px overflow-hidden">
-              <label htmlFor={`${id}-website`}>Website</label>
-              <input id={`${id}-website`} tabIndex={-1} autoComplete="off" value={form.website} onChange={(e) => set("website", e.target.value)} />
+              <label htmlFor={`${id}-leave-blank`}>Leave this empty</label>
+              <input
+                id={`${id}-leave-blank`}
+                name="leave_blank"
+                tabIndex={-1}
+                autoComplete="off"
+                data-1p-ignore
+                data-lpignore="true"
+                value={form.leave_blank}
+                onChange={(e) => set("leave_blank", e.target.value)}
+              />
             </div>
 
             <ErrorText>{errors.form}</ErrorText>

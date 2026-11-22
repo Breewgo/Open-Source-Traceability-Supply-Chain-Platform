@@ -224,7 +224,7 @@ function AdminDashboard() {
                   {!showSettings && section === "Object Data" && (
                       <ItemTypesScreen client={supabase!} onBack={() => router.push("/admin")} />
                   )}
-                  {!showSettings && section === "Customer Reports" && (
+                  {!showSettings && section === "Reports" && (
                       <ReportsScreen client={supabase!} />
                   )}
                   {!showSettings && section === "Users" && (

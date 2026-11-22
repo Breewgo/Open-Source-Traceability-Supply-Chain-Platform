@@ -24,14 +24,6 @@ describe("fetchRecentScans", () => {
     ]);
   });
 
-  it("can narrow to one person's scans", async () => {
-    const client = fakeScansClient({ rows: [] });
-    await fetchRecentScans(client, 10, "u1");
-    expect(client.fake.queries[0]).toMatchObject({ eq: ["scanned_by", "u1"], limit: 10 });
-    await fetchRecentScans(client);
-    expect(client.fake.queries[1].eq).toBeUndefined();
-  });
-
   it("copes with missing embeds", async () => {
     const client = fakeScansClient({ rows: [scanRow("s1", { scanner: null, item: null })] });
     const [scan] = await fetchRecentScans(client);

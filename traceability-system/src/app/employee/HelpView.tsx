@@ -3,35 +3,36 @@
 import { useCallback, useEffect, useId, useRef, useState, type FormEvent } from "react";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { ErrorText } from "@/components/ui";
-import { fetchRecentScans, type RecentScan } from "@/lib/recentScans";
 import {
   EMPLOYEE_CATEGORIES,
   MAX_MESSAGE,
   categoryLabel,
   fetchMyHelpRequests,
+  fetchMyRecentItems,
   submitHelpRequest,
   validateHelpRequest,
   shortItemId,
   shortWhen,
   type HelpRequest,
+  type RecentItem,
 } from "@/lib/reports";
 
 // Field app → Help (#11): quick answers, and a form to tell an admin about a
 // mistake (only admins can change data that's already been saved). Requests show
-// up for admins under Customer Reports → Employees.
+// up for admins under Reports → Employees.
 
 const QUESTIONS = [
   {
-    q: "How do I scan a bin?",
-    a: "On the QR tab, point the camera at the bin's QR code and hold still. Each new bin is added to the list; press Proceed to save them. If the camera won't work, use \"Enter bin ID manually\".",
+    q: "How do I scan a batch?",
+    a: "On the QR tab, choose a trace type, scan the parent (like a truck), then scan each item that goes in it. Check the summary and press Submit. If the camera won't work, use \"Enter ID manually\".",
   },
   {
     q: "What if I have no signal?",
-    a: "Keep scanning. Scans are saved on this phone and upload by themselves when you're back online. History shows anything still waiting, and Settings has Sync now.",
+    a: "Keep scanning. Your batch is saved on this phone, and submitted batches upload by themselves when you're back online. History shows anything still waiting, and Settings has Sync now.",
   },
   {
-    q: "I scanned the wrong bin. Can I undo it?",
-    a: "Saved scans can only be changed by an admin. Use the form below, pick the item, and say what went wrong.",
+    q: "I scanned the wrong item. Can I undo it?",
+    a: "Before you submit, remove it from the batch summary. Once a batch is submitted, only an admin can fix it: use the form below, pick the item, and say what went wrong.",
   },
   {
     q: "I forgot my password.",
@@ -58,16 +59,20 @@ export default function HelpView({
   const [errors, setErrors] = useState<Partial<Record<"category" | "message" | "form", string>>>({});
   const [sending, setSending] = useState(false);
   const [notice, setNotice] = useState("");
-  const [recent, setRecent] = useState<RecentScan[]>([]);
+  const [recent, setRecent] = useState<RecentItem[]>([]);
   const [requests, setRequests] = useState<HelpRequest[] | null>(null);
   const [loadError, setLoadError] = useState("");
   const sendingRef = useRef(false); // state updates a render late; this stops a fast double tap
+  const headingRef = useRef<HTMLHeadingElement>(null);
+  const formRef = useRef<HTMLFormElement>(null);
+
+  // Opening Help swaps the whole screen, so start keyboard and screen reader users at its title.
+  useEffect(() => headingRef.current?.focus(), []);
 
   const load = useCallback(async () => {
     try {
-      const [scans, mine] = await Promise.all([fetchRecentScans(client, 10, userId), fetchMyHelpRequests(client)]);
-      // One choice per item, from its latest scan.
-      setRecent(scans.filter((s, i) => scans.findIndex((o) => o.itemId === s.itemId) === i));
+      const [items, mine] = await Promise.all([fetchMyRecentItems(client, userId), fetchMyHelpRequests(client)]);
+      setRecent(items);
       setRequests(mine);
       setLoadError("");
     } catch (e) {
@@ -91,8 +96,15 @@ export default function HelpView({
     e.preventDefault();
     if (sendingRef.current) return;
     const problems = validateHelpRequest(form);
-    if (Object.keys(problems).length) return setErrors(problems);
+    if (Object.keys(problems).length) {
+      setErrors(problems);
+      // Start at the first thing to fix, so the errors aren't all read out at once.
+      formRef.current?.querySelector<HTMLElement>(problems.category ? "input[type=radio]" : "textarea")?.focus();
+      return;
+    }
     sendingRef.current = true;
+    setErrors({}); // a retry that works shouldn't still show the last failure
+    setNotice("");
     setSending(true);
     try {
       await submitHelpRequest(client, { category: form.category, message: form.message, itemId: form.itemId || null });
@@ -114,7 +126,9 @@ export default function HelpView({
           <span aria-hidden="true">←</span> Back
         </button>
         <p className="text-xs font-medium text-gray-600">Employee / Help</p>
-        <h1 className="text-2xl font-bold text-gray-900">Help</h1>
+        <h1 ref={headingRef} tabIndex={-1} className="text-2xl font-bold text-gray-900 outline-none">
+          Help
+        </h1>
       </div>
 
       <div className="flex flex-col gap-2">
@@ -132,13 +146,13 @@ export default function HelpView({
         ))}
       </div>
 
-      <form onSubmit={submit} noValidate className="flex flex-col gap-4 rounded-xl bg-tertiary p-4 outline-1 outline-gray-300">
+      <form ref={formRef} onSubmit={submit} noValidate className="flex flex-col gap-4 rounded-xl bg-tertiary p-4 outline-1 outline-gray-300">
         <div>
           <h2 className="text-lg font-semibold text-gray-900">Tell an admin</h2>
           <p className="text-sm font-normal text-gray-600">Made a mistake or something isn&apos;t working? Admins can fix saved data.</p>
         </div>
 
-        <fieldset>
+        <fieldset aria-describedby={errors.category ? `${id}-category-error` : undefined}>
           <legend className="mb-2 text-sm font-semibold text-gray-800">What&apos;s the problem?</legend>
           <div className="flex flex-col gap-2">
             {EMPLOYEE_CATEGORIES.map((c) => (
@@ -160,7 +174,9 @@ export default function HelpView({
               </label>
             ))}
           </div>
-          <ErrorText>{errors.category}</ErrorText>
+          <div id={`${id}-category-error`}>
+            <ErrorText>{errors.category}</ErrorText>
+          </div>
         </fieldset>
 
         <div>
@@ -170,12 +186,12 @@ export default function HelpView({
           <select id={`${id}-item`} className={field} value={form.itemId} onChange={(e) => set("itemId", e.target.value)}>
             <option value="">Not about a specific item</option>
             {recent.map((s) => (
-              <option key={s.id} value={s.itemId}>
-                {s.itemType} {shortItemId(s.itemId)} · scanned {shortWhen(s.scannedAt)}
+              <option key={s.itemId} value={s.itemId}>
+                {s.itemType} {shortItemId(s.itemId)} · {shortWhen(s.at)}
               </option>
             ))}
           </select>
-          <p className="mt-1 text-xs font-normal text-gray-500">Your 10 most recent synced scans.</p>
+          <p className="mt-1 text-xs font-normal text-gray-500">Items from your most recent submitted batches.</p>
         </div>
 
         <div>
@@ -190,9 +206,12 @@ export default function HelpView({
             onChange={(e) => set("message", e.target.value)}
             placeholder="e.g. I scanned bin 1001 but meant 1010."
             aria-invalid={Boolean(errors.message)}
+            aria-describedby={errors.message ? `${id}-message-error` : undefined}
             className={field}
           />
-          <ErrorText>{errors.message}</ErrorText>
+          <div id={`${id}-message-error`}>
+            <ErrorText>{errors.message}</ErrorText>
+          </div>
         </div>
 
         <ErrorText>{errors.form}</ErrorText>

@@ -1,12 +1,13 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import RequireRole from "@/components/RequireRole";
 import { supabase } from "@/lib/supabase";
 import { signOut, type Profile } from "@/lib/session";
-import { scanQueueFor } from "@/lib/scanQueue";
-import { useOnline, useScanSync } from "@/lib/useScanSync";
+import { linkQueueFor } from "@/lib/linkQueue";
+import { useLinkSync } from "@/lib/useLinkSync";
+import { useOnline } from "@/lib/useScanSync";
 import HelpView from "./HelpView";
 import HistoryView from "./HistoryView";
 import QRView from "./QRView";
@@ -76,9 +77,22 @@ function EmployeeApp({ userId, profile }: { userId: string; profile: Profile }) 
     const router = useRouter();
     const [tab, setTab] = useState<Screen>("qr");
     const [beforeHelp, setBeforeHelp] = useState<Tab>("qr");
+    // Leaving Help removes the focused Back button; put focus back on the "?" button.
+    const helpButtonRef = useRef<HTMLButtonElement>(null);
+    const returnFocusToHelp = useRef(false);
+    useEffect(() => {
+        if (tab !== "help" && returnFocusToHelp.current) {
+            returnFocusToHelp.current = false;
+            helpButtonRef.current?.focus();
+        }
+    }, [tab]);
+    function leaveHelp() {
+        returnFocusToHelp.current = true;
+        setTab(beforeHelp);
+    }
     // One sync loop for the whole app; every tab reads the same queue state.
-    const queue = useMemo(() => scanQueueFor(userId), [userId]);
-    const sync = useScanSync({ queue });
+    const queue = useMemo(() => linkQueueFor(userId, profile.company_id), [userId, profile.company_id]);
+    const sync = useLinkSync({ queue, client: supabase });
     const online = useOnline();
     const initials = initialsOf(profile.full_name);
 
@@ -88,7 +102,7 @@ function EmployeeApp({ userId, profile }: { userId: string; profile: Profile }) 
     }
 
     return (
-        <div className ="flex h-dvh flex-col bg-gray-100 text-gray-900">
+        <div className ="flex h-dvh flex-col bg-[#d9d9d9] text-gray-900">
             <header className="flex shrink-0 items-center justify-between border-b border-gray-200 bg-tertiary px-5 py-3.5">
                 <span className="text-primary text-2xl font-bold">
                     Langers
@@ -96,6 +110,7 @@ function EmployeeApp({ userId, profile }: { userId: string; profile: Profile }) 
 
                 <div className="flex items-center gap-2">
                     <button
+                        ref={helpButtonRef}
                         type="button"
                         onClick={() => {
                             if (tab !== "help") setBeforeHelp(tab);
@@ -143,12 +158,15 @@ function EmployeeApp({ userId, profile }: { userId: string; profile: Profile }) 
             </header>
 
             <main className="min-h-0 flex-1 overflow-y-auto p-5">
-                {tab === "history" && <HistoryView pending={sync.pending} online={online} />}
+                {tab === "history" && <HistoryView pending={sync.pending} online={online} onRetry={async (id) => {
+                    await queue.retry(id);
+                    await sync.syncNow();
+                }} />}
                 {tab === "help" && (supabase ? (
-                    <HelpView client={supabase} userId={userId} online={online} onBack={() => setTab(beforeHelp)} />
+                    <HelpView client={supabase} userId={userId} online={online} onBack={leaveHelp} />
                 ) : (
                     <section className="flex flex-col gap-3">
-                        <button type="button" onClick={() => setTab(beforeHelp)} className="self-start text-sm font-semibold text-primary">
+                        <button type="button" onClick={leaveHelp} className="self-start text-sm font-semibold text-primary">
                             <span aria-hidden="true">←</span> Back
                         </button>
                         <p className="text-gray-700">Help isn&apos;t available right now. Ask your admin in person.</p>
@@ -156,12 +174,12 @@ function EmployeeApp({ userId, profile }: { userId: string; profile: Profile }) 
                 ))}
                 {tab === "qr" && (
                     <QRView
-                        userId={userId}
-                        companyId={profile.company_id}
+                        client={supabase!}
                         pendingCount={sync.pending.length}
                         online={online}
                         onQueued={sync.syncNow}
                         queue={queue}
+                        syncError={sync.lastError}
                     />
                 )}
                 {tab === "settings" && (
@@ -170,7 +188,7 @@ function EmployeeApp({ userId, profile }: { userId: string; profile: Profile }) 
                         online={online}
                         pendingCount={sync.pending.length}
                         syncing={sync.syncing}
-                        lastError={sync.lastResult?.error ?? sync.pending.find((s) => s.last_error)?.last_error ?? null}
+                        lastError={sync.lastError}
                         onSyncNow={sync.syncNow}
                         onSignOut={handleSignOut}
                     />
@@ -203,7 +221,7 @@ function EmployeeApp({ userId, profile }: { userId: string; profile: Profile }) 
                                     focus-visible:outline-2
                                     focus-visible:outline-white
                                     ${active
-                                    ? "bg-emerald-700 text-tertiary font-semibold"
+                                    ? "bg-[#286b50] text-tertiary font-semibold"
                                     : "text-stone-300 font-medium hover:bg-white/10"
                                 }
                                 `}

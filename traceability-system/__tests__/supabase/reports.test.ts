@@ -51,6 +51,7 @@ describe("customer reports (#16)", () => {
     await expect(customer("00000000-0000-0000-0000-00000000dead")).rejects.toThrow("That product wasn't found.");
     await expect(customer(TEST_BIN_ID, "wrong_scan")).rejects.toThrow("Choose what went wrong.");
     await expect(customer(TEST_BIN_ID, "quality", "   ")).rejects.toThrow("Tell us what happened.");
+    await expect(customer(TEST_BIN_ID, "quality", "\n\t \r\n")).rejects.toThrow("Tell us what happened."); // any whitespace, not just spaces
     await expect(customer(TEST_BIN_ID, "quality", "x".repeat(1001))).rejects.toThrow("under 1000");
     await expect(customer(TEST_BIN_ID, "quality", "ok", "not an email")).rejects.toThrow("That email doesn't look right.");
     await expect(customer(TEST_BIN_ID, "quality", "ok", "x@y.co?bcc=z@evil.com")).rejects.toThrow("That email doesn't look right.");
@@ -94,6 +95,7 @@ describe("employee help requests (#11)", () => {
   it("checks the request, and refuses items from another company and visitors who aren't signed in", async () => {
     await expect(help(EMPLOYEE_ID, "quality")).rejects.toThrow("Choose what the problem is.");
     await expect(help(EMPLOYEE_ID, "other", "")).rejects.toThrow("Describe what happened.");
+    await expect(help(EMPLOYEE_ID, "other", "\n\t")).rejects.toThrow("Describe what happened.");
     await expect(help(EMPLOYEE_ID, "other", "x".repeat(1001))).rejects.toThrow("under 1000");
     await expect(help(EMPLOYEE_ID, "other", "hi", OTHER_BIN)).rejects.toThrow("That item wasn't found.");
     await expect(call(null, "select public.submit_help_request('other', 'hi')")).rejects.toThrow(/permission denied/);

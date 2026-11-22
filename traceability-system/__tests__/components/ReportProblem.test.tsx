@@ -33,7 +33,7 @@ it("starts closed, then sends a report and thanks the customer", async () => {
     category: "damaged",
     message: "Brown arils",
     contact: "pat@example.com",
-    website: "",
+    leave_blank: "",
   });
   expect(screen.getByRole("heading", { name: "Thanks for letting us know" })).toBeTruthy();
   expect(screen.getByRole("status").textContent).toMatch(/We'll reply by email/);
@@ -104,4 +104,28 @@ it("sends once even if Send is pressed twice quickly", async () => {
   fireEvent.submit(form);
   expect(fetcher).toHaveBeenCalledTimes(1);
   await act(async () => finish({ ok: true, status: 201, json: async () => ({}) }));
+});
+
+it("clears the last failure when a retry works, and points at what to fix", async () => {
+  const fetcher = jest
+    .fn()
+    .mockRejectedValueOnce(new TypeError("Failed to fetch"))
+    .mockResolvedValueOnce({ ok: true, status: 201, json: async () => ({}) });
+  open(fetcher as never);
+  fireEvent.click(screen.getByRole("button", { name: "Send report" }));
+  expect(document.activeElement).toBe(screen.getByLabelText("Taste or quality")); // first problem
+  fireEvent.click(screen.getByLabelText("Taste or quality"));
+  fireEvent.change(screen.getByLabelText("What happened?"), { target: { value: "Sour" } });
+  await act(async () => fireEvent.click(screen.getByRole("button", { name: "Send report" })));
+  expect(screen.getByText(/You seem to be offline/)).toBeTruthy();
+  await act(async () => fireEvent.click(screen.getByRole("button", { name: "Send report" })));
+  fireEvent.click(screen.getByRole("button", { name: "Report something else" }));
+  expect(screen.queryByText(/You seem to be offline/)).toBeNull(); // the fresh form has no old error
+});
+
+it("hides a field browsers won't autofill, so real reports aren't dropped", () => {
+  open(reply(201, {}) as never);
+  const trap = document.querySelector<HTMLInputElement>("input[name=leave_blank]")!;
+  expect(trap.getAttribute("autocomplete")).toBe("off");
+  expect(trap.closest("[aria-hidden=true]")).toBeTruthy();
 });

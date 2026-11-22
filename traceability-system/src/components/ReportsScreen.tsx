@@ -6,7 +6,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { Button, ErrorText, Input, Muted } from "@/components/ui";
 import { categoryLabel, fetchReports, setReportStatus, shortItemId, shortWhen as when, type Report, type ReportStatus } from "@/lib/reports";
 
-// Admin dashboard → Customer Reports: problems consumers reported from a product's
+// Admin dashboard → Reports: problems consumers reported from a product's
 // trace page (#16), and help requests from employees in the field app (#11).
 // Styled like the dashboard's Trace Data and Object Data screens.
 
@@ -35,6 +35,11 @@ export default function ReportsScreen({ client }: { client: SupabaseClient }) {
   const [busy, setBusy] = useState<ReadonlySet<string>>(new Set());
   const latest = useRef(0); // only the newest load may update the list
   const [rowError, setRowError] = useState<{ id: string; message: string } | null>(null);
+  // After Mark resolved / Reopen the row can leave the list, taking the focused button with
+  // it; say what happened and keep keyboard focus in the table.
+  const [announce, setAnnounce] = useState("");
+  const tableRef = useRef<HTMLElement>(null);
+  const refocus = useRef<string | null>(null);
 
   const load = useCallback(async () => {
     const ticket = ++latest.current;
@@ -59,6 +64,9 @@ export default function ReportsScreen({ client }: { client: SupabaseClient }) {
     setRowError(null);
     try {
       await setReportStatus(client, report.id, next);
+      refocus.current = report.id;
+      // Name the report, so resolving two in a row is announced both times.
+      setAnnounce(`${next === "resolved" ? "Marked resolved" : "Reopened"}: ${categoryLabel(report.source, report.category)} from ${when(report.createdAt)}.`);
       await load();
     } catch (e) {
       setRowError({ id: report.id, message: e instanceof Error ? e.message : String(e) });
@@ -70,6 +78,14 @@ export default function ReportsScreen({ client }: { client: SupabaseClient }) {
       });
     }
   }
+
+  useEffect(() => {
+    const id = refocus.current;
+    if (!id || busy.has(id)) return;
+    refocus.current = null;
+    const table = tableRef.current;
+    (table?.querySelector<HTMLElement>(`[data-report-action="${id}"]`) ?? table)?.focus();
+  }, [reports, busy]);
 
   const all = reports ?? [];
   const openCount = (s: Source) => all.filter((r) => r.source === s && r.status === "new").length;
@@ -87,7 +103,7 @@ export default function ReportsScreen({ client }: { client: SupabaseClient }) {
   return (
     <main className="flex min-w-0 flex-col gap-5 p-4 text-gray-900 md:p-6">
       <div>
-        <h1 className="text-3xl font-bold">Customer Reports</h1>
+        <h1 className="text-3xl font-bold">Reports</h1>
         <Muted className="mt-1 font-normal">
           Problems customers reported from a product&apos;s QR page, and help requests from employees.
         </Muted>
@@ -142,11 +158,19 @@ export default function ReportsScreen({ client }: { client: SupabaseClient }) {
         </div>
       </div>
 
+      <p role="status" className="sr-only">
+        {announce}
+      </p>
       <ErrorText>{loadError}</ErrorText>
       {!reports && !loadError && <Muted>Loading…</Muted>}
 
       {reports && (
-        <section aria-label={source === "customer" ? "Customer reports" : "Employee requests"} className="overflow-hidden rounded-xl border border-gray-200 bg-white">
+        <section
+          ref={tableRef}
+          tabIndex={-1}
+          aria-label={source === "customer" ? "Customer reports" : "Employee requests"}
+          className="overflow-hidden rounded-xl border border-gray-200 bg-white outline-none"
+        >
           <div className="overflow-x-auto">
             <table className="w-full min-w-[850px] text-left text-sm font-normal">
               <caption className="sr-only">{source === "customer" ? "Customer reports" : "Employee requests"}</caption>
@@ -195,6 +219,7 @@ export default function ReportsScreen({ client }: { client: SupabaseClient }) {
                           className="whitespace-nowrap px-3 py-1.5 text-sm"
                           disabled={busy.has(r.id)}
                           onClick={() => changeStatus(r, r.status === "new" ? "resolved" : "new")}
+                          data-report-action={r.id}
                           aria-label={`${r.status === "new" ? "Mark resolved" : "Reopen"}: ${categoryLabel(r.source, r.category)} from ${when(r.createdAt)}`}
                         >
                           {busy.has(r.id) ? "Saving…" : r.status === "new" ? "Mark resolved" : "Reopen"}

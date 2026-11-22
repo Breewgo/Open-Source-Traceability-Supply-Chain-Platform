@@ -38,7 +38,7 @@ beforeEach(() => {
 
 it("lists open customer reports first, with the item and how to reply", async () => {
   render(<ReportsScreen client={client} />);
-  expect(screen.getByRole("heading", { name: "Customer Reports" })).toBeTruthy();
+  expect(screen.getByRole("heading", { name: "Reports" })).toBeTruthy();
   const row = (await screen.findByText("Brown arils")).closest("tr")!;
   expect(within(row).getByText("Damaged or spoiled")).toBeTruthy();
   expect(within(row).getByRole("link", { name: "Bin 000b1001" }).getAttribute("href")).toBe("/trace/00000000-0000-0000-0000-0000000b1001");
@@ -116,4 +116,19 @@ it("keeps the newest list when two loads finish out of order", async () => {
   expect(screen.getByText("No open customer reports.")).toBeTruthy();
   await act(async () => slow([PAT]));
   expect(screen.queryByText("Brown arils")).toBeNull();
+});
+
+it("says what happened and keeps focus in the table when a row leaves the list", async () => {
+  render(<ReportsScreen client={client} />);
+  await screen.findByText("Brown arils");
+  fetchReports.mockResolvedValue([{ ...PAT, status: "resolved", resolvedBy: "Demo Admin" }, OLD, ELI]);
+  await act(async () => fireEvent.click(screen.getByRole("button", { name: /^Mark resolved: Damaged or spoiled/ })));
+  expect(screen.getByRole("status").textContent).toMatch(/^Marked resolved: Damaged or spoiled from /);
+  expect(document.activeElement).toBe(screen.getByRole("region", { name: "Customer reports" }));
+
+  fireEvent.click(screen.getByRole("button", { name: "All" }));
+  fetchReports.mockResolvedValue([PAT, OLD, ELI]);
+  await act(async () => fireEvent.click(screen.getAllByRole("button", { name: /^Reopen: Damaged/ })[0]));
+  expect(screen.getByRole("status").textContent).toMatch(/^Reopened: Damaged or spoiled from /);
+  expect(document.activeElement).toBe(screen.getByRole("button", { name: /^Mark resolved: Damaged or spoiled/ })); // still listed
 });

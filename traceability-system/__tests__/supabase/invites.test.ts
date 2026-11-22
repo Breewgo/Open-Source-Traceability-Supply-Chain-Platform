@@ -165,11 +165,12 @@ describe("removeMember", () => {
       asEmployee(`insert into scans (id, company_id, item_id, scanned_by, scanned_at) values (gen_random_uuid(), '${COMPANY_ID}', '${TEST_BIN_ID}', '${EMPLOYEE_ID}', now())`)
     ).rejects.toThrow(/row-level security/);
 
-    // Their scans and name are still there for the admin; they're off the team list.
+    // Their scans and name are still there for the admin; the team list marks them removed (#10).
     const scans = await as(db, ADMIN_ID, (tx) => tx.query("select s.id, p.full_name from scans s join profiles p on p.id = s.scanned_by"));
     expect(scans.rows).toEqual([expect.objectContaining({ full_name: "Demo Employee" })]);
-    const team = await as(db, ADMIN_ID, (tx) => tx.query<{ id: string }>("select id from team_members()"));
-    expect(team.rows.map((r) => r.id)).toEqual([ADMIN_ID]);
+    const team = await as(db, ADMIN_ID, (tx) => tx.query<{ id: string; removed_at: Date | null }>("select id, removed_at from team_members()"));
+    expect(team.rows.filter((r) => r.removed_at === null).map((r) => r.id)).toEqual([ADMIN_ID]);
+    expect(team.rows.find((r) => r.id === EMPLOYEE_ID)?.removed_at).toBeInstanceOf(Date);
   });
 
   it("refuses yourself, other companies, pending invites, people already removed, and non-admins", async () => {
