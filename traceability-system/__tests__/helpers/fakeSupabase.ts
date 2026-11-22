@@ -1,5 +1,5 @@
 // Stands in for the Supabase client in sync tests. Upserts with ignoreDuplicates
-// behave like INSERT ... ON CONFLICT (id) DO NOTHING.
+// behave like INSERT ... ON CONFLICT (id) DO NOTHING; other upserts replace rows.
 // respond(row, callNumber) can return an error or throw to simulate failures.
 import type { ScansClient } from "@/lib/syncScans";
 
@@ -32,7 +32,6 @@ export function fakeSupabase({
           }
           if (outcome) return { error: outcome };
           if (!(options.ignoreDuplicates && rows.has(row.id))) {
-            if (rows.has(row.id)) return { error: { code: "23505", message: "duplicate key" } };
             rows.set(row.id, row);
           }
           return { error: null };

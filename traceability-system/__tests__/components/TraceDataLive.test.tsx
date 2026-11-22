@@ -43,6 +43,40 @@ it("shows scans under Harvest only, and an error if they can't load", async () =
   expect(await screen.findByText("JWT expired")).toBeTruthy();
 });
 
+it("lists only finalized routes in Shipping and opens their route trace", async () => {
+  const routeId = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeee12345678";
+  const client = fakeScansClient({
+    rows: [scanRow("s1")],
+    routes: [
+      {
+        id: routeId,
+        finalized_at: "2026-10-22T21:00:00Z",
+        created_by: "employee-1",
+        creator: { full_name: "Ana" },
+      },
+      {
+        id: "bbbbbbbb-bbbb-cccc-dddd-eeeeeeee87654321",
+        finalized_at: null,
+        created_by: "employee-2",
+        creator: { full_name: "Ben" },
+      },
+    ],
+  });
+  render(<TraceDataLive client={client} />);
+  await screen.findByText("Bin 000b1001");
+  expect(client.fake.queries.find((query) => query.table === "route_sessions")).toMatchObject({
+    not: ["finalized_at", "is", null],
+    order: ["finalized_at", { ascending: false }],
+    limit: 200,
+  });
+
+  fireEvent.click(screen.getByRole("button", { name: "Shipping" }));
+  const row = (await screen.findByText("Route 12345678")).closest("tr")!;
+  expect(within(row).getByText("Ana")).toBeTruthy();
+  fireEvent.click(within(row).getByRole("button", { name: /^Actions for Shipping/ }));
+  expect(push).toHaveBeenCalledWith(`/trace/route/${routeId}`);
+});
+
 it("opens the bin's consumer page from a row's actions", async () => {
   render(<TraceDataLive client={fakeScansClient({ rows: [scanRow("s1")] })} />);
   await screen.findByText("Bin 000b1001");

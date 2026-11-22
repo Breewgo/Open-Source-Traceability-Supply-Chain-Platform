@@ -36,6 +36,7 @@ export async function createDb(): Promise<PGlite> {
   const db = await PGlite.create({ extensions: { pgcrypto } });
   await db.exec(SUPABASE_SHIM);
   await db.exec(read("supabase/schema.sql"));
+  await db.exec(read("supabase/migrations/20261122000100_trace_route_sessions.sql"));
   // Both test accounts have signed in before (so they aren't "pending" invites).
   await db.query("insert into auth.users (id, email, email_confirmed_at, last_sign_in_at) values ($1, 'admin@test.com', now(), now()), ($2, 'employee@test.com', now(), now())", [
     ADMIN_ID,

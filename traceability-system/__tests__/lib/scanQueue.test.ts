@@ -21,6 +21,7 @@ describe("newScan", () => {
       scanned_at: "2026-10-22T20:00:00.000Z",
       attempts: 0,
       last_error: null,
+      trip_stop_id: null,
     });
   });
 });

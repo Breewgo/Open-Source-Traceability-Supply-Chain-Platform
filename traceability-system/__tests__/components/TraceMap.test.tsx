@@ -25,7 +25,7 @@ const stops: TraceMapStop[] = [
 it("shows the empty state when no recorded locations are available", () => {
   render(<TraceMap stops={[]} />);
 
-  expect(screen.getByText(/No truck addresses are linked to this item’s trips yet/)).toBeTruthy();
+  expect(screen.getByText(/No finalized shipping route is available/)).toBeTruthy();
   expect(screen.getByTestId("map-canvas").getAttribute("data-stop-count")).toBe("0");
 });
 
@@ -46,7 +46,7 @@ it("passes valid locations through and reports discarded invalid coordinates", (
     />
   );
 
-  expect(screen.getByText(/each scanned truck item’s saved address in trip order/)).toBeTruthy();
+  expect(screen.getByText("Follow this item’s finalized route in stop order.")).toBeTruthy();
   expect(screen.getByRole("alert").textContent).toMatch(/1 recorded location could not be shown/);
   expect(screen.getByTestId("map-canvas").getAttribute("data-stop-count")).toBe("2");
 });
@@ -61,7 +61,7 @@ it("connects truck addresses from separate trips", () => {
     />
   );
 
-  expect(screen.getByText(/each scanned truck item’s saved address in trip order/)).toBeTruthy();
+  expect(screen.getByText("Follow this item’s finalized route in stop order.")).toBeTruthy();
 });
 
 it("announces a location-loader error", () => {

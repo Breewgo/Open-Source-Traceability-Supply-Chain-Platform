@@ -66,10 +66,10 @@ it("uses each scanned truck item's saved address in trip order, even for a repea
   await expect(getTraceMapStops(itemId)).resolves.toEqual({
     unresolvedAddressCount: 0,
     stops: [
-    { id: "truck-trip-1", tripId: "trip-1", label: "Davis Hub", latitude: 38.4, longitude: -121.6, recordedAt: "2026-10-22T19:00:00Z" },
-    { id: "truck-trip-2", tripId: "trip-2", label: "Davis Hub Annex", latitude: 38.4, longitude: -121.6, recordedAt: "2026-10-23T19:00:00Z" },
-    { id: "truck-trip-3", tripId: "trip-3", label: "UCLA", latitude: 34.07, longitude: -118.44, recordedAt: "2026-10-24T19:00:00Z" },
-    { id: "truck-trip-4", tripId: "trip-4", label: "UCSC", latitude: 36.99, longitude: -122.06, recordedAt: "2026-10-25T19:00:00Z" },
+    { id: "truck-trip-1", tripId: "trip-1", label: "Davis Hub", latitude: 38.4, longitude: -121.6, recordedAt: "2026-10-22T20:00:00Z" },
+    { id: "truck-trip-2", tripId: "trip-2", label: "Davis Hub Annex", latitude: 38.4, longitude: -121.6, recordedAt: "2026-10-23T21:00:00Z" },
+    { id: "truck-trip-3", tripId: "trip-3", label: "UCLA", latitude: 34.07, longitude: -118.44, recordedAt: "2026-10-24T21:00:00Z" },
+    { id: "truck-trip-4", tripId: "trip-4", label: "UCSC", latitude: 36.99, longitude: -122.06, recordedAt: "2026-10-25T21:00:00Z" },
     ],
   });
   expect(rpc).toHaveBeenCalledWith("trace_stops", { p_item_id: itemId });
@@ -81,6 +81,55 @@ it("uses each scanned truck item's saved address in trip order, even for a repea
   expect(fetchMock.mock.calls[0][1]).toEqual(
     expect.objectContaining({ headers: { "User-Agent": expect.any(String) } })
   );
+});
+
+it("uses the truck field definition's Location Name key for map and journey labels", async () => {
+  const rpc = jest.fn().mockResolvedValue({
+    data: [
+      {
+        trip_id: "trip-1",
+        trip_started_at: "2026-10-22T19:00:00Z",
+        truck_item_id: "truck-1",
+        id: "stop-1",
+        label: "Old address label",
+        latitude: 38.5,
+        longitude: -121.5,
+        recorded_at: "2026-10-22T20:00:00Z",
+      },
+    ],
+    error: null,
+  });
+  const from = jest.fn((table: string) => ({
+    select: () => ({
+      in: async () => table === "items"
+        ? {
+            data: [{
+              id: "truck-1",
+              item_type_id: "truck-type",
+              data: { site_name: "UC Merced", street: "5200 N Lake Rd", city: "Merced" },
+            }],
+            error: null,
+          }
+        : {
+            data: [{ item_type_id: "truck-type", key: "site_name", label: "Location Name" }],
+            error: null,
+          },
+    }),
+  }));
+  global.fetch = jest.fn().mockResolvedValue({
+    ok: true,
+    json: async () => [{ lat: "37.36", lon: "-120.42" }],
+  }) as typeof fetch;
+  jest.mocked(createAdminClient).mockReturnValue({ rpc, from } as never);
+
+  const result = await getTraceMapStops(itemId);
+
+  expect(result.stops[0]).toMatchObject({
+    label: "UC Merced",
+    latitude: 37.36,
+    longitude: -120.42,
+  });
+  expect(from).toHaveBeenCalledWith("field_definitions");
 });
 
 it("surfaces errors from the trace-stops RPC", async () => {
@@ -127,7 +176,7 @@ it("keeps valid locations when one scanned truck item has no address", async () 
         label: "Davis Hub",
         latitude: 38.4,
         longitude: -121.6,
-        recordedAt: "2026-10-23T19:00:00Z",
+        recordedAt: "2026-10-23T20:00:00Z",
       },
     ],
   });
