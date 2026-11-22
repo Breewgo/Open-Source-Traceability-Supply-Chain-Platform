@@ -53,6 +53,8 @@ const config = {
       "./src/components/ItemFields.tsx",
       "./src/lib/itemTypes.ts",
       "./src/components/ItemTypeBuilder.tsx",
+      "./src/components/ItemTypeFieldEditor.tsx",
+      "./src/components/AdminFormDialog.tsx",
       "./src/components/ItemTypesScreen.tsx",
       "./src/components/ObjectRecordsTable.tsx",
       "./src/components/ObjectQrPrint.tsx",
