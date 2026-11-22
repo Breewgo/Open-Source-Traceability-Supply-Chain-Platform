@@ -2,7 +2,8 @@
 
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { Button, Card, ErrorText, Input, Label, Muted } from "@/components/ui";
+import AdminFormDialog from "@/components/AdminFormDialog";
+import { Button, ErrorText, Input, Label, Muted } from "@/components/ui";
 import type { ItemTypeSummary } from "@/lib/itemTypes";
 import { newTraceTypeDraft, saveTraceType } from "@/lib/traceData";
 
@@ -44,9 +45,8 @@ export default function TraceTypeForm({ client, itemTypes, onSaved, onCancel }: 
   }
 
   return (
-    <Card>
+    <AdminFormDialog title="Add Trace" busy={saving} onClose={onCancel}>
       <form aria-label="Add trace" onSubmit={submit}>
-        <h2 className="text-xl font-bold">Add Trace</h2>
         <Muted>Name a linking workflow, such as Harvest: Field → Bin.</Muted>
         <fieldset disabled={saving}>
           <Label htmlFor="trace-name">Trace name</Label>
@@ -68,6 +68,6 @@ export default function TraceTypeForm({ client, itemTypes, onSaved, onCancel }: 
           </div>
         </fieldset>
       </form>
-    </Card>
+    </AdminFormDialog>
   );
 }

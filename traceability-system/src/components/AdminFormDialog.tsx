@@ -6,13 +6,15 @@ type Props = {
   title: string;
   onClose: () => void;
   children: ReactNode;
+  description?: ReactNode;
   busy?: boolean;
   wide?: boolean;
   confirmation?: boolean;
 };
 
-export default function AdminFormDialog({ title, onClose, children, busy, wide, confirmation }: Props) {
+export default function AdminFormDialog({ title, onClose, children, description, busy, wide, confirmation }: Props) {
   const titleId = useId();
+  const descriptionId = `${titleId}-description`;
   const dialog = useRef<HTMLDialogElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
 
@@ -29,6 +31,7 @@ export default function AdminFormDialog({ title, onClose, children, busy, wide, 
 
   return (
     <dialog ref={dialog} aria-labelledby={titleId} aria-modal="true" role={confirmation ? "alertdialog" : undefined}
+      aria-describedby={description ? descriptionId : undefined}
       className={`m-auto max-h-[calc(100dvh_-_2rem)] w-[calc(100%_-_2rem)] overflow-auto overscroll-contain rounded-xl
         bg-white p-0 text-gray-900 shadow-xl backdrop:bg-black/50 print:hidden ${wide ? "max-w-5xl" : "max-w-2xl"}`}
       onCancel={(event) => { event.preventDefault(); if (!busy) onClose(); }}>
@@ -41,7 +44,10 @@ export default function AdminFormDialog({ title, onClose, children, busy, wide, 
           ×
         </button>
       </header>
-      <div className="p-4 sm:p-6">{children}</div>
+      <div className="p-4 sm:p-6">
+        {description && <div id={descriptionId}>{description}</div>}
+        {children}
+      </div>
     </dialog>
   );
 }

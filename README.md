@@ -108,7 +108,7 @@ without Docker or a Supabase project.
 | `/employee` | signed-in users | Pick a trace type, scan one parent and many children, then review and submit the batch. History shows pending batches and errors; Settings has sync status and logout |
 | `/items/new` | signed-in users | Register an item (pick a type, fill in its fields) and print its QR code |
 | `/admin` | admin | Manager dashboard. Sidebar sections: **Trace Data** (trace types and linking events, live updates, CSV export and child QR labels), **Object Data** (item types and their registered items), **Customer Reports**, **Users** (the team). `?section=trace\|objects\|reports\|users` opens a section; the account menu has Settings and Log out, and the sidebar opens the field app |
-| `/admin/scans` | admin | Redirects to **Trace Data** on the dashboard |
+| `/admin/scans` | admin | Redirects to **Trace Data** on the dashboard. **Add Trace**, **Create Instance**, **Remove Trace**, and record details open centered dialogs. |
 | `/admin/item-types` | admin | Redirects to **Object Records** on the dashboard. **Add Object**, **Edit Object**, **Delete Object**, and **Create Instance** open centered dialogs. The form builder includes a live registration preview, and newly registered objects display a printable QR label in the dialog. |
 | `/admin/team` | admin | Redirects to **Users** on the dashboard: the team list and **Invite someone** (name, email, role). Supabase emails them a link to set their password. People who haven't accepted show **Pending**, with **Resend** and **Cancel invite**; others can be **Removed** (after a confirm) |
 | `/set-password` | invited / resetting | Where invite and reset emails land: choose a password, then open the app (only works from a fresh email link) |

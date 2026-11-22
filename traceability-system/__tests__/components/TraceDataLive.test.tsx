@@ -1,4 +1,5 @@
-﻿/** @jest-environment jsdom */
+/** @jest-environment jsdom */
+import "../helpers/modalDialog";
 import "../helpers/jsdomGlobals";
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import type { SupabaseClient } from "@supabase/supabase-js";
@@ -41,17 +42,27 @@ it("renders actual linking events and opens complete details", () => {
   expect(screen.getByText("Bin 00000001")).toBeTruthy();
   expect(screen.getByText("Ana")).toBeTruthy();
   expect(screen.getByText("Live: trace changes appear automatically.")).toBeTruthy();
-  fireEvent.click(screen.getByRole("button", { name: /Details for Harvest/ }));
-  const details = screen.getByRole("region", { name: "Trace details" });
+  const search = screen.getByRole("searchbox");
+  fireEvent.change(search, { target: { value: "Ana" } });
+  const opener = screen.getByRole("button", { name: /Details for Harvest/ });
+  const url = window.location.href;
+  opener.focus();
+  fireEvent.click(opener);
+  const popup = screen.getByRole("dialog", { name: "Harvest instance" });
+  const details = within(popup).getByRole("region", { name: "Trace details" });
   expect(within(details).getByText(traceEvent().link_id)).toBeTruthy();
   expect(within(details).getByRole("link", { name: `Bin ${CHILD_ID}` }).getAttribute("href")).toBe(`/trace/${CHILD_ID}`);
   fireEvent.click(screen.getByRole("button", { name: "Close details" }));
-  expect(screen.queryByRole("region", { name: "Trace details" })).toBeNull();
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(document.activeElement).toBe(opener);
+  expect(search).toHaveProperty("value", "Ana");
+  expect(window.location.href).toBe(url);
 });
 
 it("adds a named trace through the real data helper then refreshes", async () => {
   const { rpc, reload } = setup([], []);
   fireEvent.click(screen.getByRole("button", { name: /Add Trace/ }));
+  expect(screen.getByRole("dialog", { name: "Add Trace" })).toBeTruthy();
   fireEvent.change(screen.getByLabelText("Trace name"), { target: { value: "Harvest" } });
   fireEvent.change(screen.getByLabelText("Parent item type"), { target: { value: PARENT_TYPE } });
   await act(async () => fireEvent.click(screen.getByRole("button", { name: "Save trace" })));
@@ -59,6 +70,7 @@ it("adds a named trace through the real data helper then refreshes", async () =>
     p_id: expect.any(String), p_name: "Harvest", p_parent_type_id: PARENT_TYPE,
   });
   expect(screen.getByRole("status").textContent).toBe("Trace added.");
+  expect(screen.queryByRole("dialog")).toBeNull();
   expect(reload).toHaveBeenCalledTimes(1);
 });
 
@@ -80,7 +92,10 @@ it("confirms removal, retains server errors, and allows retry", async () => {
 it("protects traces with instances and cancels unused-type removal without a write", () => {
   const { rpc, state, client, rerender } = setup();
   fireEvent.click(screen.getByRole("button", { name: /Remove Trace/ }));
-  expect(screen.getByRole("alert").textContent).toBe("This trace has instances and cannot be removed.");
+  const popup = within(screen.getByRole("alertdialog", { name: "Remove Harvest?" }));
+  expect(popup.getByRole("alert").textContent).toBe("This trace has instances and cannot be removed.");
+  expect(popup.queryByRole("button", { name: "Confirm removal" })).toBeNull();
+  fireEvent.click(popup.getByRole("button", { name: "OK" }));
   expect(rpc).not.toHaveBeenCalled();
   useData.mockReturnValue({ ...state, data: { ...state.data, types: [harvest], events: [] } });
   rerender(<TraceDataLive client={client} />);
@@ -94,6 +109,7 @@ it("creates an instance through the transactional typed-link helper", async () =
   const { rpc, reload } = setup([]);
   rpc.mockResolvedValue({ data: traceEvent(), error: null });
   fireEvent.click(screen.getByRole("button", { name: /Create instance/ }));
+  expect(screen.getByRole("dialog", { name: "Create Harvest instance" })).toBeTruthy();
   fireEvent.click(await screen.findByRole("radio", { name: `Field ${PARENT_ID}` }));
   fireEvent.click(await screen.findByRole("checkbox", { name: `Bin ${CHILD_ID}` }));
   fireEvent.change(screen.getByLabelText("Notes (optional)"), { target: { value: "Admin input" } });
@@ -103,6 +119,7 @@ it("creates an instance through the transactional typed-link helper", async () =
     p_child_item_ids: [CHILD_ID], p_location_id: null, p_details: { note: "Admin input" }, p_linked_at: expect.any(String),
   });
   expect(screen.getByRole("status").textContent).toBe("Trace instance created.");
+  expect(screen.queryByRole("dialog")).toBeNull();
   expect(reload).toHaveBeenCalledTimes(1);
 });
 

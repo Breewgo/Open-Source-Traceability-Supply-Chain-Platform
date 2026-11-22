@@ -163,12 +163,13 @@ export default function ItemTypesScreen({ client, companyId, userId, onBack }: {
           dialog={{ types, onCancel: () => open(null), onSaved: saved }} />
       )}
       {target && (
-        <AdminFormDialog title={`Delete ${target.name}?`} confirmation busy={deleting} onClose={() => open(null)}>
+        <AdminFormDialog title={`Delete ${target.name}?`} confirmation busy={deleting} onClose={() => open(null)} description={(
           <p className="text-sm text-red-900">
             {target.itemCount > 0
               ? `${target.itemCount} item${target.itemCount === 1 ? " was" : "s were"} registered as ${target.name}, so it can't be deleted. Remove those items first.`
               : `Delete ${target.name} and its ${target.fields.length} field${target.fields.length === 1 ? "" : "s"}? This can't be undone.`}
           </p>
+        )}>
           <ErrorText>{error}</ErrorText>
           <div className="mt-4 flex gap-2">
             <Button variant="secondary" onClick={() => open(null)} disabled={deleting}>
