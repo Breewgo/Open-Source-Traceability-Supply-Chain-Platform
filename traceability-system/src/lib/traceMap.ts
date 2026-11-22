@@ -163,7 +163,7 @@ export async function getTraceMapStops(itemID: string): Promise<TraceMapResult> 
       label: truckData.location || truckData.label || addressLabel || "Truck",
       latitude: coordinates.latitude,
       longitude: coordinates.longitude,
-      recordedAt: stop.trip_started_at,
+      recordedAt: stop.recorded_at,
     });
   }
   return { stops, unresolvedAddressCount };

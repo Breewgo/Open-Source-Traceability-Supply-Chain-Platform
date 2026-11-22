@@ -25,8 +25,15 @@ export function toRow({ id, company_id, item_id, scanned_by, scanned_at, trip_st
   return { id, company_id, item_id, scanned_by, scanned_at, trip_stop_id: trip_stop_id ?? null };
 }
 
-export function toTripRow({ id, company_id, truck_item_id, created_by, started_at }: QueuedTrip) {
-  return { id, company_id, truck_item_id, created_by, started_at };
+export function toTripRow({
+  id,
+  route_session_id,
+  company_id,
+  truck_item_id,
+  created_by,
+  started_at,
+}: QueuedTrip) {
+  return { id, route_session_id, company_id, truck_item_id, created_by, started_at };
 }
 
 export function toStopRow({ id, trip_id, stop_order, label, recorded_at, created_by, }: QueuedTripStop) {

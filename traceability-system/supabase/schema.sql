@@ -59,12 +59,18 @@ create table items (
 -- A trip groups one Truck's journey; ordered stops are shared by all bins scanned there.
 create table trips (
   id uuid primary key,
+  route_session_id uuid not null default gen_random_uuid(),
   company_id uuid not null references companies(id) on delete cascade,
   truck_item_id uuid not null references items(id) on delete restrict,
   created_by uuid not null references profiles(id),
   started_at timestamptz not null,
   ended_at timestamptz
 );
+
+alter table trips add column if not exists route_session_id uuid;
+update trips set route_session_id = id where route_session_id is null;
+alter table trips alter column route_session_id set default gen_random_uuid();
+alter table trips alter column route_session_id set not null;
 
 create table trip_stops (
   id uuid primary key,
@@ -86,6 +92,7 @@ create index on item_types (company_id);
 create index on field_definitions (item_type_id, sort_order);
 create index on items (company_id, item_type_id);
 create index on trips (company_id, started_at desc);
+create index if not exists trips_route_session_id_idx on trips (route_session_id);
 create index on trip_stops (trip_id, stop_order);
 
 -- ---------- Helper functions (used by RLS) ----------
@@ -270,16 +277,30 @@ returns table (trip_id uuid, trip_started_at timestamptz, truck_item_id uuid,
                id uuid, label text, latitude double precision,
                longitude double precision, recorded_at timestamptz)
 language sql stable security definer set search_path = public as $$
-  select t.id, t.started_at, t.truck_item_id,
-         s.id, s.label, s.latitude, s.longitude, s.recorded_at
-  from trip_stops s
-  join trips t on t.id = s.trip_id
-  where s.trip_id in (
-    select st.trip_id
-    from scans sc join trip_stops st on st.id = sc.trip_stop_id
+  with latest_route as (
+    select t.route_session_id
+    from scans sc
+    join trip_stops s on s.id = sc.trip_stop_id
+    join trips t on t.id = s.trip_id
     where sc.item_id = p_item_id
+    order by sc.scanned_at desc, sc.id desc
+    limit 1
+  ),
+  scanned_trips as (
+    select distinct on (t.id)
+           t.id as trip_id, t.started_at as trip_started_at, t.truck_item_id,
+           s.id, s.label, s.latitude, s.longitude, sc.scanned_at as recorded_at
+    from scans sc
+    join trip_stops s on s.id = sc.trip_stop_id
+    join trips t on t.id = s.trip_id
+    where sc.item_id = p_item_id
+      and t.route_session_id = (select route_session_id from latest_route)
+    order by t.id, sc.scanned_at, s.stop_order
   )
-  order by t.started_at, t.id, s.stop_order
+  select trip_id, trip_started_at, truck_item_id, id, label,
+         latitude, longitude, recorded_at
+  from scanned_trips
+  order by recorded_at, trip_id
 $$;
 
 revoke all on function public.trace_stops(uuid) from public, anon, authenticated;

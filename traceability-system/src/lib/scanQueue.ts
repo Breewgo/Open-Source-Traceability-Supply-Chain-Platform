@@ -18,6 +18,7 @@ export type QueuedScan = {
 
 export type QueuedTrip = {
   id: string;
+  route_session_id: string;
   company_id: string;
   truck_item_id: string;
   created_by: string;
@@ -78,15 +79,19 @@ export function newTrip({
   truckItemId,
   userId,
   companyId,
+  routeSessionId,
   now = new Date(),
 }: {
   truckItemId: string;
   userId: string;
   companyId: string;
+  routeSessionId?: string;
   now?: Date;
 }): QueuedTrip {
+  const id = newId();
   return {
-    id: newId(),
+    id,
+    route_session_id: routeSessionId ?? id,
     company_id: companyId,
     truck_item_id: truckItemId,
     created_by: userId,

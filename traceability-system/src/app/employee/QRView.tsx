@@ -35,6 +35,7 @@ export default function QRViewPage({ userId, companyId, pendingCount, online, on
 
     // Every scan belongs to the latest recorded stop.
     const [trip, setTrip] = useState<QueuedTrip | null>(null);
+    const [routeSessionId, setRouteSessionId] = useState<string | null>(null);
     const [activeStop, setActiveStop] = useState<QueuedTripStop | null>(null);
     const [nextStopOrder, setNextStopOrder] = useState(1);
     const [stopLabel, setStopLabel] = useState("");
@@ -42,6 +43,7 @@ export default function QRViewPage({ userId, companyId, pendingCount, online, on
     const [pickingTruck, setPickingTruck] = useState(false);
     // Refs so the camera callback (addBin) always reads the latest values.
     const tripRef = useRef<QueuedTrip | null>(null);
+    const routeSessionIdRef = useRef<string | null>(null);
     const activeStopRef = useRef<QueuedTripStop | null>(null);
     const pickingTruckRef = useRef(false);
 
@@ -52,7 +54,15 @@ export default function QRViewPage({ userId, companyId, pendingCount, online, on
     }
 
     const startTrip = useCallback((truckId: string) => {
-        const next = newTrip({ truckItemId: truckId, userId, companyId });
+        const isNewRoute = routeSessionIdRef.current === null;
+        const next = newTrip({
+            truckItemId: truckId,
+            userId,
+            companyId,
+            routeSessionId: routeSessionIdRef.current ?? undefined,
+        });
+        routeSessionIdRef.current = next.route_session_id;
+        setRouteSessionId(next.route_session_id);
         tripRef.current = next; // set now, so a second camera frame can't start another trip
         activeStopRef.current = null;
         setTrip(next);
@@ -61,6 +71,10 @@ export default function QRViewPage({ userId, companyId, pendingCount, online, on
         queue.enqueueTrip(next).catch((e: unknown) => {
             tripRef.current = null;
             setTrip(null);
+            if (isNewRoute) {
+                routeSessionIdRef.current = null;
+                setRouteSessionId(null);
+            }
             setScanError(`Couldn't save the trip on this device: ${e instanceof Error ? e.message : String(e)}`);
         });
     }, [userId, companyId, queue]);
@@ -70,6 +84,18 @@ export default function QRViewPage({ userId, companyId, pendingCount, online, on
         activeStopRef.current = null;
         setTrip(null);
         setActiveStop(null);
+        setNextStopOrder(1);
+    }
+
+    function finishRoute() {
+        tripRef.current = null;
+        routeSessionIdRef.current = null;
+        activeStopRef.current = null;
+        pickingTruckRef.current = false;
+        setTrip(null);
+        setRouteSessionId(null);
+        setActiveStop(null);
+        setPickingTruck(false);
         setNextStopOrder(1);
     }
 
@@ -203,9 +229,25 @@ export default function QRViewPage({ userId, companyId, pendingCount, online, on
 
             <div className="flex flex-col gap-2">
                 {!trip ? (
-                    <Button variant="secondary" onClick={beginPickingTruck} disabled={pickingTruck}>
-                        {pickingTruck ? "Scan the truck's QR code…" : "Start a trip"}
-                    </Button>
+                    <>
+                        <Button variant="secondary" onClick={beginPickingTruck} disabled={pickingTruck}>
+                            {pickingTruck
+                                ? "Scan the truck's QR code…"
+                                : routeSessionId
+                                  ? "Start another trip"
+                                  : "Start a trip"}
+                        </Button>
+                        {routeSessionId && (
+                            <>
+                                <p className="text-center text-xs text-gray-600">
+                                    Route in progress. Trips started before you finish the route are grouped together.
+                                </p>
+                                <Button variant="secondary" onClick={finishRoute}>
+                                    Finish route
+                                </Button>
+                            </>
+                        )}
+                    </>
                 ) : (
                     <>
                         <p className="text-sm font-medium text-gray-900">
@@ -230,6 +272,12 @@ export default function QRViewPage({ userId, companyId, pendingCount, online, on
                         </p>
                         <Button variant="secondary" onClick={endTrip}>
                             End trip
+                        </Button>
+                        <p className="text-center text-xs text-gray-600">
+                            End this trip to add another truck to the same route, or finish the route to close it.
+                        </p>
+                        <Button variant="secondary" onClick={finishRoute}>
+                            Finish route
                         </Button>
                     </>
                 )}

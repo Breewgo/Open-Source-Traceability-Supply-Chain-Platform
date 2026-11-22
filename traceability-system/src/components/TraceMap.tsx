@@ -45,8 +45,8 @@ export default function TraceMap({
           <p>A driving route will appear when this item has trips with at least two truck addresses.</p>
         ) : (
           <p>
-            Showing each scanned truck item’s saved address in trip order, connected by an OSRM
-            driving route. Stop names are labels; truck addresses determine map locations.
+            Showing truck addresses for this route in scan order, connected by an OSRM driving
+            route. Stop names are labels; truck addresses determine map locations.
           </p>
         )}
         {invalidLocationCount > 0 && (
