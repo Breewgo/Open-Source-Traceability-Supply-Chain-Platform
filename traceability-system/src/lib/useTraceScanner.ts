@@ -13,6 +13,22 @@ type State = { catalog: ScanCatalog | null; batch: TraceScanDraft | null; phase:
   loading: boolean; saving: boolean; checking: number; storageError: boolean; error: string; notice: string };
 const message = (cause: unknown) => cause instanceof Error ? cause.message : String(cause);
 
+// The trace type this person was last working on, so leaving the scanner (Help, History,
+// Settings) and coming back reopens it with its draft. A per-device convenience: storage
+// can be unavailable, and then the scanner just starts on the first type.
+const lastTypeKey = (scope: LinkQueue["scope"]) => `traceability.scanType.${scope.userId}.${scope.companyId}`;
+function rememberType(scope: LinkQueue["scope"], typeId: string) {
+  try { localStorage.setItem(lastTypeKey(scope), typeId); } catch { /* not saved; fine */ }
+}
+function rememberedType(scope: LinkQueue["scope"], types: TraceType[]): TraceType | undefined {
+  try {
+    const id = localStorage.getItem(lastTypeKey(scope));
+    return types.find((type) => type.id === id) ?? types[0];
+  } catch {
+    return types[0];
+  }
+}
+
 // One controller per authenticated queue. Async callbacks retain this identity,
 // so an old account/scan phase cannot write into the next one's screen.
 class TraceScanner {
@@ -64,14 +80,14 @@ class TraceScanner {
       if (!this.active || request !== this.configRequest) return;
       if (!catalog) throw new Error("Connect once to load your company's trace types before scanning offline.");
       this.emit({ catalog, loading: false });
-      if (!this.state.batch && catalog.types.length) await this.choose(catalog.types[0]);
+      if (!this.state.batch && catalog.types.length) await this.choose(rememberedType(this.queue.scope, catalog.types)!);
       else if (this.state.batch && !this.valid()) this.setPhase(null);
     } catch (cause) {
       if (!this.active || request !== this.configRequest) return;
       // Cached definitions provide the explicit offline recovery path. Every
       // submitted item is still checked by the server before a link is committed.
       this.emit({ catalog: cached ?? this.state.catalog, loading: false, error: message(cause) });
-      if (cached && !this.state.batch && cached.types.length) await this.choose(cached.types[0]);
+      if (cached && !this.state.batch && cached.types.length) await this.choose(rememberedType(this.queue.scope, cached.types)!);
       this.emit({ error: message(cause) });
     }
   };
@@ -86,6 +102,7 @@ class TraceScanner {
       const saved = await readTraceScanDraft(this.queue.scope, type.id);
       if (!this.active || epoch !== this.epoch) return;
       const batch = saved ?? newTraceScanDraft(this.queue.scope, type);
+      rememberType(this.queue.scope, type.id);
       this.emit({ batch });
       if (!saved) await this.persist(batch);
       if (this.active && epoch === this.epoch) this.emit({ loading: false, phase: this.valid() ? batch.parent ? "children" : "parent" : null });
