@@ -7,6 +7,7 @@ import { signOut } from "@/lib/session";
 import { Suspense, useEffect, useRef, useState } from "react";
 import TraceDataLive from "@/components/TraceDataLive";
 import ItemTypesScreen from "@/components/ItemTypesScreen";
+import ProductionPipelineScreen from "@/components/ProductionPipelineScreen";
 import TeamScreen from "@/components/TeamScreen";
 import { supabase } from "@/lib/supabase";
 import { ADMIN_SECTIONS, adminSectionPath, sectionFromSearch, type AdminSection } from "@/lib/adminSections";
@@ -222,6 +223,9 @@ function AdminDashboard() {
                   )}
                   {!showSettings && section === "Object Data" && (
                       <ItemTypesScreen client={supabase!} onBack={() => router.push("/admin")} />
+                  )}
+                  {!showSettings && section == "Production Pipeline" && (
+                      <ProductionPipelineScreen client={supabase!} onBack={() => router.push("/admin")} />
                   )}
                   {!showSettings && section === "Users" && (
                       <TeamScreen client={supabase!} currentUserId={profile.id} />

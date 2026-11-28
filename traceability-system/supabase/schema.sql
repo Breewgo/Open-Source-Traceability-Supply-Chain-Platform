@@ -56,7 +56,8 @@ create table items (
   created_at timestamptz not null default now()
 );
 
--- Tracks production stage that is in process; an expected time can be set to check tardiness.
+-- Tracks production stage that is in process
+-- An expected time can be set to check tardiness
 create table production_stages (
   id uuid primary key default gen_random_uuid(),
   company_id uuid not null references companies(id),
@@ -73,8 +74,7 @@ create table item_stage_history (
   item_id uuid not null references items(id),
   stage_id uuid not null references production_stages(id),
   entered_at timestamptz not null default now(),
-  changed_by uuid references profiles(id),
-  source_link_id uuid references links(link_id)
+  changed_by uuid references profiles(id)
 );
 
 create index on item_types (company_id);
@@ -104,6 +104,8 @@ alter table profiles          enable row level security;
 alter table item_types        enable row level security;
 alter table field_definitions enable row level security;
 alter table items             enable row level security;
+alter table production_stages enable row level security;
+alter table item_stage_history enable row level security;
 
 -- companies: see your own
 create policy "read own company" on companies
@@ -149,6 +151,20 @@ create policy "edit own items or admin" on items
 create policy "admins delete items" on items
   for delete to authenticated
   using (company_id = my_company_id() and is_admin());
+
+-- production stages: admins can read production stages
+create policy "admins read production stages"
+on production_stages
+for select
+to authenticated
+using (company_id = my_company_id() and is_admin());
+
+-- stage history: admins can read stage history
+create policy "admins read item stage history"
+on item_stage_history
+for select
+to authenticated
+using (company_id = my_company_id() and is_admin());
 
 -- =====================================================================
 -- Lab 4.1 walking skeleton: scans + public trace
@@ -302,6 +318,12 @@ create table link_items (
   child_item_id uuid not null references items(id) on delete restrict,
   primary key (link_id, child_item_id)
 );
+
+alter table item_stage_history
+add constraint item_stage_history_source_link_fk
+foreign key (source_link_id)
+references links(link_id)
+on delete set null;
 
 create index on locations (company_id, name);
 create index on links (parent_item_id, linked_at desc, link_id);
