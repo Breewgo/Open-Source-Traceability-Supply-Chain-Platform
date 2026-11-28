@@ -26,6 +26,7 @@ beforeEach(async () => {
   jest.clearAllMocks();
   jest.mocked(drafts.saveTraceScanDraft).mockReset().mockImplementation(jest.requireActual<typeof drafts>("@/lib/traceScanDrafts").saveTraceScanDraft);
   await clearTraces();
+  localStorage.clear(); // the last trace type used is remembered per person
   readCatalog.mockResolvedValue(catalog);
   refreshCatalog.mockResolvedValue(catalog);
   lookup.mockImplementation(async (_client, _scope, id, expected, online, now) => {
@@ -75,6 +76,35 @@ it("preserves independent workflow drafts and restores them after switching", as
   await waitFor(() => expect(result.current.batch!.traceType.id).toBe(harvest.id));
   expect(result.current.batch!.link.link_id).toBe(id);
   expect(result.current.batch!.children.map((item) => item.id)).toEqual([CHILD_ID]);
+});
+
+it("reopens the trace type you were last using, with its draft, when the scanner comes back", async () => {
+  const first = await setup();
+  act(() => first.result.current.selectType(shipping.id));
+  await waitFor(() => expect(first.result.current.batch!.traceType.id).toBe(shipping.id));
+  await waitFor(() => expect(first.result.current.loading).toBe(false));
+  await scan(first.result, TRUCK);
+  first.unmount(); // e.g. opening Help
+
+  const again = await setup();
+  await waitFor(() => expect(again.result.current.batch!.traceType.id).toBe(shipping.id));
+  expect(again.result.current.batch!.parent!.id).toBe(TRUCK);
+
+  // another person on the same phone starts on the first type, not this one's choice
+  again.unmount();
+  const otherQueue = linkQueueFor("user-2", scope.companyId);
+  const onQueued = jest.fn();
+  const other = renderHook(() => useTraceScanner({ client, queue: otherQueue, online: true, onQueued }));
+  await waitFor(() => expect(other.result.current.batch?.traceType.id).toBe(harvest.id));
+});
+
+it("starts on the first type when the device can't remember", async () => {
+  jest.spyOn(Storage.prototype, "getItem").mockImplementation(() => { throw new Error("blocked"); });
+  jest.spyOn(Storage.prototype, "setItem").mockImplementation(() => { throw new Error("blocked"); });
+  const { result } = await setup();
+  await waitFor(() => expect(result.current.batch!.traceType.id).toBe(harvest.id));
+  act(() => result.current.selectType(shipping.id)); // can't save the choice, but switching still works
+  await waitFor(() => expect(result.current.batch!.traceType.id).toBe(shipping.id));
 });
 
 it("rejects malformed codes, prevents a different parent replacing a populated batch, and removes children", async () => {

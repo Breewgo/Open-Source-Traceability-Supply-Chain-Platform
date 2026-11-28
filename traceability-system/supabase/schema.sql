@@ -762,3 +762,252 @@ $$;
 
 revoke all on function public.team_members() from public;
 grant execute on function public.team_members() to authenticated;
+
+-- ============================================================================
+-- Reports (#16 customer reports, #11 employee help). Safe to run again.
+-- ============================================================================
+
+-- One inbox for admins: problems consumers report from a product's trace page,
+-- and help requests employees send from the field app (e.g. "I scanned the wrong
+-- bin"). Nobody writes this table directly: the two submit functions below check
+-- and fill in every column, and set_report_status() handles resolving.
+create table if not exists reports (
+  id           uuid primary key default gen_random_uuid(),
+  company_id   uuid not null references companies(id) on delete cascade,
+  source       text not null check (source in ('customer', 'employee')),
+  item_id      uuid references items(id) on delete set null,
+  category     text not null,
+  message      text not null check (char_length(message) between 1 and 1000),
+  contact      text check (contact is null or char_length(contact) <= 254),
+  submitted_by uuid references profiles(id) on delete set null,
+  status       text not null default 'new' check (status in ('new', 'resolved')),
+  created_at   timestamptz not null default now(),
+  resolved_at  timestamptz,
+  resolved_by  uuid references profiles(id) on delete set null,
+  constraint reports_category check (
+    (source = 'customer' and category in ('quality', 'damaged', 'label', 'other'))
+    or (source = 'employee' and category in ('wrong_scan', 'wrong_item', 'app_problem', 'other'))
+  )
+);
+create index if not exists reports_company_created on reports (company_id, created_at desc);
+create index if not exists reports_item_created on reports (item_id, created_at desc);
+-- For the per-person help limit.
+create index if not exists reports_submitted_by_created on reports (submitted_by, created_at desc) where submitted_by is not null;
+
+alter table reports enable row level security;
+revoke all on reports from anon, authenticated;
+
+-- Anyone who scanned a product's QR code (no account needed) can report a problem
+-- with it. Limited to 5 reports per product per hour so the inbox can't be flooded.
+create or replace function public.submit_customer_report(p_item_id uuid, p_category text, p_message text, p_contact text default null)
+returns uuid language plpgsql volatile security definer set search_path = public as $$
+declare
+  v_company uuid;
+  v_message text := regexp_replace(coalesce(p_message, ''), '^\s+|\s+$', '', 'g'); -- all whitespace, not just spaces
+  v_contact text := nullif(regexp_replace(coalesce(p_contact, ''), '^\s+|\s+$', '', 'g'), '');
+  v_id uuid;
+begin
+  select company_id into v_company from items where id = p_item_id;
+  if v_company is null then
+    raise exception 'That product wasn''t found.' using errcode = 'P0002';
+  end if;
+  if p_category is null or p_category not in ('quality', 'damaged', 'label', 'other') then
+    raise exception 'Choose what went wrong.' using errcode = '22023';
+  end if;
+  if char_length(v_message) = 0 then
+    raise exception 'Tell us what happened.' using errcode = '22023';
+  end if;
+  if char_length(v_message) > 1000 then
+    raise exception 'Keep it under 1000 characters.' using errcode = '22023';
+  end if;
+  if v_contact is not null and (char_length(v_contact) > 254 or v_contact !~ '^[A-Za-z0-9._+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$') then
+    raise exception 'That email doesn''t look right.' using errcode = '22023';
+  end if;
+  -- One at a time per product, so a burst of calls can't all slip under the limit.
+  perform pg_advisory_xact_lock(hashtext('report:' || p_item_id::text));
+  if (select count(*) from reports where item_id = p_item_id and source = 'customer' and created_at > now() - interval '1 hour') >= 5 then
+    raise exception 'This product has had a lot of reports in the last hour. Please try again later.' using errcode = 'PT429';
+  end if;
+  insert into reports (company_id, source, item_id, category, message, contact)
+  values (v_company, 'customer', p_item_id, p_category, v_message, lower(v_contact))
+  returning id into v_id;
+  return v_id;
+end;
+$$;
+-- Server-only: /api/reports calls this with the service role after its own checks
+-- (hidden bot field, size limit), so nobody can skip them by calling the database
+-- directly with the public key. The per-product limit above still applies.
+revoke all on function public.submit_customer_report(uuid, text, text, text) from public, anon, authenticated;
+grant execute on function public.submit_customer_report(uuid, text, text, text) to service_role;
+
+-- A signed-in employee (or admin) asks their admins for help, optionally about one
+-- of their company's items. 20 requests an hour per person.
+create or replace function public.submit_help_request(p_category text, p_message text, p_item_id uuid default null)
+returns uuid language plpgsql volatile security definer set search_path = public as $$
+declare
+  v_company uuid := my_company_id();
+  v_message text := regexp_replace(coalesce(p_message, ''), '^\s+|\s+$', '', 'g'); -- all whitespace, not just spaces
+  v_id uuid;
+begin
+  if v_company is null then
+    raise exception 'Sign in again to send a request.' using errcode = '42501';
+  end if;
+  if p_category is null or p_category not in ('wrong_scan', 'wrong_item', 'app_problem', 'other') then
+    raise exception 'Choose what the problem is.' using errcode = '22023';
+  end if;
+  if char_length(v_message) = 0 then
+    raise exception 'Describe what happened.' using errcode = '22023';
+  end if;
+  if char_length(v_message) > 1000 then
+    raise exception 'Keep it under 1000 characters.' using errcode = '22023';
+  end if;
+  if p_item_id is not null and not exists (select 1 from items where id = p_item_id and company_id = v_company) then
+    raise exception 'That item wasn''t found.' using errcode = 'P0002';
+  end if;
+  perform pg_advisory_xact_lock(hashtext('help:' || auth.uid()::text));
+  if (select count(*) from reports where submitted_by = auth.uid() and created_at > now() - interval '1 hour') >= 20 then
+    raise exception 'You''ve sent a lot of requests in the last hour. Please try again later.' using errcode = 'PT429';
+  end if;
+  insert into reports (company_id, source, item_id, category, message, submitted_by)
+  values (v_company, 'employee', p_item_id, p_category, v_message, auth.uid())
+  returning id into v_id;
+  return v_id;
+end;
+$$;
+revoke all on function public.submit_help_request(text, text, uuid) from public, anon;
+grant execute on function public.submit_help_request(text, text, uuid) to authenticated;
+
+-- The admin's inbox: every report for their company, newest first, with the item's
+-- type and the names of who sent and who resolved it. Admins only.
+-- The admin inbox, one page at a time. Filters run here, before the page limit, so an
+-- older open report can't be hidden behind newer ones. Pages go newest first; pass the
+-- last row's created_at and id to get the next page.
+drop function if exists public.company_reports();
+drop function if exists public.company_reports(text, text, text, timestamptz, uuid, int);
+create function public.company_reports(
+  p_source text,
+  p_status text default null,          -- 'new', 'resolved', or null for all
+  p_query text default null,           -- every word must appear somewhere in the report
+  p_before_created timestamptz default null,
+  p_before_id uuid default null,
+  p_limit int default 50
+)
+returns table (
+  id uuid, source text, item_id uuid, item_type text, category text, message text, contact text,
+  submitted_by_name text, status text, created_at timestamptz, resolved_at timestamptz, resolved_by_name text
+)
+language plpgsql stable security definer set search_path = public as $$
+declare
+  v_words text[] := array(
+    select w from regexp_split_to_table(lower(coalesce(p_query, '')), '\s+') w where w <> ''
+  );
+begin
+  if not is_admin() then
+    raise exception 'Only admins can see reports.' using errcode = '42501';
+  end if;
+  return query
+    select r.id, r.source, r.item_id, t.name, r.category, r.message, r.contact,
+           sp.full_name, r.status, r.created_at, r.resolved_at, rp.full_name
+    from reports r
+    left join items i on i.id = r.item_id
+    left join item_types t on t.id = i.item_type_id
+    left join profiles sp on sp.id = r.submitted_by
+    left join profiles rp on rp.id = r.resolved_by
+    where r.company_id = my_company_id()
+      and r.source = p_source
+      and (p_status is null or r.status = p_status)
+      and (p_before_created is null or (r.created_at, r.id) < (p_before_created, p_before_id))
+      and not exists (
+        select 1 from unnest(v_words) w
+        where position(w in lower(concat_ws(' ', r.message, r.contact, sp.full_name, t.name, r.item_id::text, r.category,
+          -- the labels the app shows (keep in step with src/lib/reports.ts)
+          case r.category
+            when 'quality' then 'taste or quality' when 'damaged' then 'damaged or spoiled'
+            when 'label' then 'wrong or missing label' when 'wrong_scan' then 'i scanned the wrong item'
+            when 'wrong_item' then 'an item was registered wrong' when 'app_problem' then 'the app isn''t working'
+            else 'something else' end))) = 0
+      )
+    order by r.created_at desc, r.id desc
+    limit greatest(1, least(coalesce(p_limit, 50), 200));
+end;
+$$;
+revoke all on function public.company_reports(text, text, text, timestamptz, uuid, int) from public, anon;
+grant execute on function public.company_reports(text, text, text, timestamptz, uuid, int) to authenticated;
+
+-- Open reports per inbox, for the counts on the Customers / Employees buttons.
+create or replace function public.report_open_counts()
+returns table (customer bigint, employee bigint)
+language plpgsql stable security definer set search_path = public as $$
+begin
+  if not is_admin() then
+    raise exception 'Only admins can see reports.' using errcode = '42501';
+  end if;
+  return query
+    select count(*) filter (where r.source = 'customer'), count(*) filter (where r.source = 'employee')
+    from reports r
+    where r.company_id = my_company_id() and r.status = 'new';
+end;
+$$;
+revoke all on function public.report_open_counts() from public, anon;
+grant execute on function public.report_open_counts() to authenticated;
+
+-- What the field app shows under "Your requests": this person's own help requests.
+drop function if exists public.my_help_requests();
+create function public.my_help_requests()
+returns table (id uuid, category text, message text, status text, created_at timestamptz, resolved_at timestamptz)
+language sql stable security definer set search_path = public as $$
+  select r.id, r.category, r.message, r.status, r.created_at, r.resolved_at
+  from reports r
+  where r.submitted_by = auth.uid() and r.company_id = my_company_id()
+  order by r.created_at desc
+  limit 20
+$$;
+revoke all on function public.my_help_requests() from public, anon;
+grant execute on function public.my_help_requests() to authenticated;
+
+-- Admins mark a report resolved (or reopen it). Returns false if there's no such
+-- report in their company.
+create or replace function public.set_report_status(p_id uuid, p_status text)
+returns boolean language plpgsql volatile security definer set search_path = public as $$
+begin
+  if not is_admin() then
+    raise exception 'Only admins can update reports.' using errcode = '42501';
+  end if;
+  if p_status is null or p_status not in ('new', 'resolved') then
+    raise exception 'Unknown status.' using errcode = '22023';
+  end if;
+  update reports
+     set status = p_status,
+         resolved_at = case when p_status = 'resolved' then now() end,
+         resolved_by = case when p_status = 'resolved' then auth.uid() end
+   where id = p_id and company_id = my_company_id();
+  return found;
+end;
+$$;
+revoke all on function public.set_report_status(uuid, text) from public, anon;
+grant execute on function public.set_report_status(uuid, text) to authenticated;
+
+-- Help's "Which item?" list: items from the caller's own most recent batches (each
+-- batch's parent, then its children), newest first, each item once. Runs as the caller,
+-- so the links table's company rules apply; removed people get nothing.
+create or replace function public.my_recent_items(p_limit int default 10)
+returns table (item_id uuid, item_type text, linked_at timestamptz)
+language sql stable security invoker set search_path = public as $$
+  with mine as (
+    select l.link_id, l.linked_at, l.parent_item_id as item_id, 0 as pos
+    from links l where l.linked_by = auth.uid()
+    union all
+    select l.link_id, l.linked_at, li.child_item_id, 1
+    from links l join link_items li on li.link_id = l.link_id where l.linked_by = auth.uid()
+  ), latest as (
+    select distinct on (m.item_id) m.item_id, m.linked_at, m.link_id, m.pos
+    from mine m order by m.item_id, m.linked_at desc, m.link_id desc, m.pos
+  )
+  select x.item_id, t.name, x.linked_at
+  from latest x join items i on i.id = x.item_id join item_types t on t.id = i.item_type_id
+  order by x.linked_at desc, x.link_id desc, x.pos, x.item_id
+  limit greatest(1, least(coalesce(p_limit, 10), 50))
+$$;
+revoke all on function public.my_recent_items(int) from public, anon;
+grant execute on function public.my_recent_items(int) to authenticated;
+create index if not exists links_linked_by_time on links (linked_by, linked_at desc);

@@ -9,6 +9,7 @@ import TraceDataLive from "@/components/TraceDataLive";
 import ItemTypesScreen from "@/components/ItemTypesScreen";
 import ProductionPipelineScreen from "@/components/ProductionPipelineScreen";
 import TeamScreen from "@/components/TeamScreen";
+import ReportsScreen from "@/components/ReportsScreen";
 import { supabase } from "@/lib/supabase";
 import { ADMIN_SECTIONS, adminSectionPath, sectionFromSearch, type AdminSection } from "@/lib/adminSections";
 
@@ -226,6 +227,9 @@ function AdminDashboard() {
                   )}
                   {!showSettings && section == "Production Pipeline" && (
                       <ProductionPipelineScreen client={supabase!} onBack={() => router.push("/admin")} />
+                  )}
+                  {!showSettings && section === "Reports" && (
+                      <ReportsScreen client={supabase!} />
                   )}
                   {!showSettings && section === "Users" && (
                       <TeamScreen client={supabase!} currentUserId={profile.id} />
