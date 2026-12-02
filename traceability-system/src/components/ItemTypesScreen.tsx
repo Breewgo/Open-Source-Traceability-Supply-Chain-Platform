@@ -160,7 +160,11 @@ export default function ItemTypesScreen({ client, companyId, userId, onBack }: {
         </details>
       )}
       {selected && <ObjectRecordsTable key={selected.id} client={client} typeId={selected.id} name={selected.name}
-        refreshVersion={recordsRevision} onCreate={() => open({ kind: "register", typeId: selected.id })} />}
+        refreshVersion={recordsRevision} onCreate={() => open({ kind: "register", typeId: selected.id })}
+        onRecordChanged={(kind) => {
+          setRecordsRevision((value) => value + 1);
+          if (kind === "delete") setRevision((value) => value + 1);
+        }} />}
       {types && (panel?.kind === "add" || panel?.kind === "edit") && (
         <ItemTypeBuilder key={panel.kind === "edit" ? `editor:${panel.typeId}` : "editor:new"} client={client} companyId={companyId}
           typeId={panel.kind === "edit" ? panel.typeId : undefined}

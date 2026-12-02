@@ -1,15 +1,18 @@
 /** @jest-environment jsdom */
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import ObjectRecordsTable from "@/components/ObjectRecordsTable";
-import { fetchObjectRecords, type ObjectRecord } from "@/lib/objectRecords";
+import { fetchFieldDefinitions } from "@/lib/items";
+import { deleteObjectRecord, fetchObjectRecordDetails, type ObjectRecordDetails } from "@/lib/objectRecords";
+import "../helpers/modalDialog";
 
 jest.mock("@/lib/objectRecords", () => ({
-  ...jest.requireActual("@/lib/objectRecords"), fetchObjectRecords: jest.fn(),
+  ...jest.requireActual("@/lib/objectRecords"), fetchObjectRecordDetails: jest.fn(), deleteObjectRecord: jest.fn(),
 }));
-const fetchRecords = jest.mocked(fetchObjectRecords);
+jest.mock("@/lib/items", () => ({ ...jest.requireActual("@/lib/items"), fetchFieldDefinitions: jest.fn() }));
+const fetchRecords = jest.mocked(fetchObjectRecordDetails);
 const client = {} as never;
 const id = (number: number) => `00000000-0000-0000-0000-${String(number).padStart(12, "0")}`;
-const record = (number: number): ObjectRecord => ({ id: id(number), created_at: "2026-11-06T18:00:00+00:00" });
+const record = (number: number): ObjectRecordDetails => ({ id: id(number), created_at: "2026-11-06T18:00:00+00:00", data: {} });
 const rows = (count: number) => Array.from({ length: count }, (_, index) => record(index + 1));
 const originalCreateUrl = Object.getOwnPropertyDescriptor(URL, "createObjectURL");
 const originalRevokeUrl = Object.getOwnPropertyDescriptor(URL, "revokeObjectURL");
@@ -23,6 +26,7 @@ function deferred<T>() {
 beforeEach(() => {
   jest.resetAllMocks();
   fetchRecords.mockResolvedValue(rows(7));
+  jest.mocked(fetchFieldDefinitions).mockResolvedValue([]);
   Object.defineProperty(URL, "createObjectURL", { configurable: true, value: jest.fn(() => "blob:object-export") });
   Object.defineProperty(URL, "revokeObjectURL", { configurable: true, value: jest.fn() });
   jest.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
@@ -87,8 +91,8 @@ it("selects only the current page, preserves other pages and reports mixed selec
 
 it("displays each record's creation time in the Created column", async () => {
   fetchRecords.mockResolvedValue([
-    { id: id(1), created_at: "2026-11-06T18:00:00+00:00" },
-    { id: id(2), created_at: "2026-11-07T21:30:00+00:00" },
+    { ...record(1), created_at: "2026-11-06T18:00:00+00:00" },
+    { ...record(2), created_at: "2026-11-07T21:30:00+00:00" },
   ]);
   render(<ObjectRecordsTable onCreate={jest.fn()} client={client} typeId="bins" name="Bin" />);
   const table = await screen.findByRole("table", { name: "Registered Bin records" });
@@ -157,7 +161,7 @@ it("clears selection and pagination on refresh even when the server returns the 
 });
 
 it("hides old rows on a category change and ignores a late response from the old category", async () => {
-  const old = deferred<ObjectRecord[]>();
+  const old = deferred<ObjectRecordDetails[]>();
   fetchRecords.mockReturnValueOnce(old.promise).mockResolvedValueOnce([record(50)]);
   const { rerender } = render(<ObjectRecordsTable onCreate={jest.fn()} client={client} typeId="bins" name="Bin" />);
   const oldSignal = fetchRecords.mock.calls[0][2]!;
@@ -171,7 +175,7 @@ it("hides old rows on a category change and ignores a late response from the old
 
 it("clears visible data on a client change and never shows a rejected stale load", async () => {
   const otherClient = {} as never;
-  const pending = deferred<ObjectRecord[]>();
+  const pending = deferred<ObjectRecordDetails[]>();
   fetchRecords.mockResolvedValueOnce(rows(1)).mockReturnValueOnce(pending.promise);
   const { rerender, unmount } = render(<ObjectRecordsTable onCreate={jest.fn()} client={client} typeId="bins" name="Bin" />);
   await screen.findByText(id(1));
@@ -205,9 +209,33 @@ it("provides an honest empty state, opens registration and links to the consumer
   fireEvent.click(screen.getByRole("button", { name: "Refresh records" }));
   await screen.findByText(id(1));
   const action = screen.getByRole("button", { name: `Actions for ${id(1)}` });
+  action.focus();
   fireEvent.click(action);
   expect(action.getAttribute("aria-expanded")).toBe("true");
-  expect(screen.getByRole("link", { name: "Consumer view" }).getAttribute("href")).toBe(`/trace/${id(1)}`);
+  expect(screen.getByRole("button", { name: "Delete" })).toBeTruthy();
+  fireEvent.keyDown(action, { key: "Escape" });
+  expect(action.getAttribute("aria-expanded")).toBe("false");
   fireEvent.click(action);
-  expect(screen.queryByRole("link", { name: "Consumer view" })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+  const dialog = screen.getByRole("dialog", { name: "Edit Bin instance" });
+  expect(within(dialog).getByRole("link", { name: "Consumer view" }).getAttribute("href")).toBe(`/trace/${id(1)}`);
+  expect(await within(dialog).findByText("This object type has no fields to edit.")).toBeTruthy();
+  fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+  expect(document.activeElement).toBe(action);
+});
+
+it("deletes an instance after confirmation and removes it from both the table and print selection", async () => {
+  fetchRecords.mockResolvedValue(rows(1));
+  const changed = jest.fn();
+  render(<ObjectRecordsTable onCreate={jest.fn()} onRecordChanged={changed} client={client} typeId="bins" name="Bin" />);
+  fireEvent.click(await screen.findByRole("checkbox", { name: `Select ${id(1)}` }));
+  fireEvent.click(screen.getByRole("button", { name: `Actions for ${id(1)}` }));
+  fireEvent.click(screen.getByRole("button", { name: "Delete" }));
+  const dialog = within(screen.getByRole("alertdialog", { name: "Delete Bin instance?" }));
+  expect(deleteObjectRecord).not.toHaveBeenCalled();
+  fireEvent.click(dialog.getByRole("button", { name: "Yes, delete" }));
+  expect(await screen.findByText("No Bin instances yet.")).toBeTruthy();
+  expect(deleteObjectRecord).toHaveBeenCalledWith(client, "bins", id(1));
+  expect(screen.getByRole("button", { name: "Print QR" })).toHaveProperty("disabled", true);
+  expect(changed).toHaveBeenCalledWith("delete");
 });

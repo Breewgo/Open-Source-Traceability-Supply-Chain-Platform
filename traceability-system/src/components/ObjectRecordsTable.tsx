@@ -1,29 +1,35 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import Link from "next/link";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { Button, ErrorText, Input, Muted } from "@/components/ui";
 import ObjectQrPrint from "@/components/ObjectQrPrint";
-import { fetchObjectRecords, objectRecordsCsv, shortObjectId, type ObjectRecord } from "@/lib/objectRecords";
+import ObjectRecordDialog, { type ObjectRecordAction } from "@/components/ObjectRecordDialog";
+import { fetchObjectRecordDetails, objectRecordsCsv, shortObjectId, type ObjectRecordDetails } from "@/lib/objectRecords";
 
-type Props = { client: SupabaseClient; typeId: string; name: string; onCreate: () => void; refreshVersion?: number };
-type Load = { client: SupabaseClient; typeId: string; revision: number; records: ObjectRecord[] | null; error: string };
-type View = { source: Load | null; query: string; page: number; selected: Set<string>; expanded: string | null };
-const freshView = (source: Load | null): View => ({ source, query: "", page: 1, selected: new Set(), expanded: null });
+type Props = {
+  client: SupabaseClient; typeId: string; name: string; onCreate: () => void; refreshVersion?: number;
+  onRecordChanged?: (kind: ObjectRecordAction["kind"]) => void;
+};
+type Load = { client: SupabaseClient; typeId: string; revision: number; records: ObjectRecordDetails[] | null; error: string };
+type View = {
+  source: Load | null; query: string; page: number; selected: Set<string>;
+  expanded: string | null; action: ObjectRecordAction | null;
+};
+const freshView = (source: Load | null): View => ({ source, query: "", page: 1, selected: new Set(), expanded: null, action: null });
 const sameViewScope = (source: Load | null, current: Load | null) =>
   source?.client === current?.client && source?.typeId === current?.typeId && source?.revision === current?.revision;
 const pageSize = 5;
 const cell = "whitespace-nowrap px-6 py-4";
 
-export default function ObjectRecordsTable({ client, typeId, name, onCreate, refreshVersion }: Props) {
+export default function ObjectRecordsTable({ client, typeId, name, onCreate, refreshVersion, onRecordChanged }: Props) {
   const [revision, setRevision] = useState(0);
   const [load, setLoad] = useState<Load | null>(null);
   const [view, setView] = useState<View>(() => freshView(null));
 
   useEffect(() => {
     const controller = new AbortController();
-    fetchObjectRecords(client, typeId, controller.signal).then(
+    fetchObjectRecordDetails(client, typeId, controller.signal).then(
       (records) => {
         if (!controller.signal.aborted) setLoad({ client, typeId, revision, records, error: "" });
       },
@@ -66,6 +72,21 @@ export default function ObjectRecordsTable({ client, typeId, name, onCreate, ref
       }
       return { ...previous, selected: next };
     });
+  }
+
+  function finishRecordChange(updated: ObjectRecordDetails | null) {
+    if (!state.action) return;
+    const { kind, record } = state.action;
+    setLoad((previous) => previous?.records && sameViewScope(previous, current) ? {
+      ...previous,
+      records: previous.records.flatMap((row) => row.id !== record.id ? [row] : updated ? [updated] : []),
+    } : previous);
+    updateView((previous) => {
+      const selected = new Set(previous.selected);
+      if (!updated) selected.delete(record.id);
+      return { ...previous, selected, action: null };
+    });
+    onRecordChanged?.(kind);
   }
 
   function exportRecords() {
@@ -119,7 +140,6 @@ export default function ObjectRecordsTable({ client, typeId, name, onCreate, ref
                       ref={(input) => { if (input) input.indeterminate = some && !all; }}
                       onChange={() => toggle(visible.map((record) => record.id), all)} />
                   </th>
-                    {/* The table header for the object records table. If you want to display more, add more <th> elements here. */}
                   <th scope="col" className={`${cell} w-2/5`}>{name} ID</th>
                   <th scope="col" className={cell}>UUID</th>
                   <th scope="col" className={cell}>Created</th>
@@ -141,14 +161,35 @@ export default function ObjectRecordsTable({ client, typeId, name, onCreate, ref
                         {new Date(record.created_at).toLocaleString()}
                       </time>
                     </td>
-                    <td className={`${cell} text-right`}>
-                      <Button variant="secondary" aria-label={`Actions for ${record.id}`}
-                        aria-expanded={state.expanded === record.id} className="size-8" style={{ padding: 0 }}
-                        onClick={() => updateView((previous) => ({ ...previous,
-                          expanded: previous.expanded === record.id ? null : record.id }))}>⋮</Button>
-                      {state.expanded === record.id && (
-                        <Link href={`/trace/${record.id}`} className="ml-3 text-green-700 underline">Consumer view</Link>
-                      )}
+                    <td className={`${cell} text-right align-top`}>
+                      <div className="inline-flex min-w-20 flex-col items-end"
+                        onBlur={(event) => {
+                          if (state.expanded === record.id && !event.currentTarget.contains(event.relatedTarget)) {
+                            updateView((previous) => ({ ...previous, expanded: null }));
+                          }
+                        }}
+                        onKeyDown={(event) => {
+                          if (event.key !== "Escape" || state.expanded !== record.id) return;
+                          event.currentTarget.querySelector("button")?.focus();
+                          updateView((previous) => ({ ...previous, expanded: null }));
+                        }}>
+                        <Button variant="secondary" aria-label={`Actions for ${record.id}`}
+                          aria-expanded={state.expanded === record.id} className="size-8" style={{ padding: 0 }}
+                          onClick={() => updateView((previous) => ({ ...previous,
+                            expanded: previous.expanded === record.id ? null : record.id }))}>⋮</Button>
+                        {state.expanded === record.id && (
+                          <div className="mt-1 grid min-w-20 rounded-lg border border-gray-200 bg-white p-1 shadow-sm">
+                            {(["edit", "delete"] as const).map((kind) => (
+                              <button key={kind} type="button"
+                                className={`rounded px-2 py-1.5 text-left hover:bg-gray-100 ${kind === "delete" ? "text-red-700" : ""}`}
+                                onClick={(event) => {
+                                  event.currentTarget.closest("td")?.querySelector("button")?.focus();
+                                  updateView((previous) => ({ ...previous, expanded: null, action: { kind, record } }));
+                                }}>{kind === "edit" ? "Edit" : "Delete"}</button>
+                            ))}
+                          </div>
+                        )}
+                      </div>
                     </td>
                   </tr>
                 ))}
@@ -171,6 +212,8 @@ export default function ObjectRecordsTable({ client, typeId, name, onCreate, ref
           </footer>
         </section>
       )}
+      {state.action && <ObjectRecordDialog client={client} typeId={typeId} name={name} action={state.action}
+        onClose={() => updateView((previous) => ({ ...previous, action: null }))} onSaved={finishRecordChange} />}
     </div>
   );
 }

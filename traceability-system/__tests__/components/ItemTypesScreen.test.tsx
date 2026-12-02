@@ -43,10 +43,11 @@ const TRUCK: itemTypes.ItemTypeSummary = { id: "truck", name: "Truck", childType
 
 beforeEach(() => {
   jest.resetAllMocks();
-  jest.mocked(ObjectRecordsTable).mockImplementation(({ typeId, name, onCreate }) => (
+  jest.mocked(ObjectRecordsTable).mockImplementation(({ typeId, name, onCreate, onRecordChanged }) => (
     <>
       <div data-testid="records">{name}:{typeId}</div>
       <button type="button" onClick={onCreate}>Create instance</button>
+      <button type="button" onClick={() => onRecordChanged?.("delete")}>Delete instance</button>
     </>
   ));
   lib.listItemTypes.mockResolvedValue([
@@ -266,4 +267,14 @@ it("refreshes the selected object's record list and count after registration", a
   expect(await screen.findByText("0 fields · 1 registered · contains Bin")).toBeTruthy();
   expect(screen.getByTestId("records")).toBe(records);
   expect(jest.mocked(ObjectRecordsTable).mock.lastCall?.[0]).toMatchObject({ typeId: "truck", refreshVersion: 1 });
+});
+
+it("opens type removal after deleting its last instance and refreshing the count", async () => {
+  lib.listItemTypes.mockResolvedValueOnce([{ ...BIN, itemCount: 1 }]).mockResolvedValueOnce([{ ...BIN, itemCount: 0 }]);
+  render(<ItemTypesScreen companyId="co-1" userId="u1" client={client} />);
+  fireEvent.click(await screen.findByRole("button", { name: "Delete instance" }));
+  await screen.findByText("2 fields · 0 registered");
+  fireEvent.click(screen.getByRole("button", { name: /Delete Object/ }));
+  expect(screen.getByRole("button", { name: "Yes, delete" })).toBeTruthy();
+  expect(jest.mocked(ObjectRecordsTable).mock.lastCall?.[0]).toMatchObject({ typeId: "bin", refreshVersion: 1 });
 });

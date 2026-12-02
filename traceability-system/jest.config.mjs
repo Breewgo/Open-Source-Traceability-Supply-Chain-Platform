@@ -57,6 +57,7 @@ const config = {
       "./src/components/AdminFormDialog.tsx",
       "./src/components/ItemTypesScreen.tsx",
       "./src/components/ObjectRecordsTable.tsx",
+      "./src/components/ObjectRecordDialog.tsx",
       "./src/components/ObjectQrPrint.tsx",
       "./src/lib/objectRecords.ts",
       "./src/lib/invites.ts",
