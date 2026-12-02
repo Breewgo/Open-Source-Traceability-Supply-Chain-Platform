@@ -115,6 +115,21 @@ without Docker or a Supabase project.
 | `/forgot-password` | anyone | Sends a password reset link (same answer whether or not the email has an account) |
 | `/trace/[itemId]` | anyone, no login | Consumer page the QR code opens: the item, its public details and every scan |
 
+## Configure Object Records columns
+
+In Admin → Object Records, choose any object type and open **Columns**. The table starts
+with the type's name field or its first configured fields, plus the creation time. You can
+show the short ID, UUID, or any other configured field. Column choices are saved in the
+browser for each account and object type.
+
+The three-dot menu on each row lets you edit the instance or confirm deletion.
+Instances used by a trace record are protected from deletion.
+
+To add names to an existing Bin type, use **Edit Object** to add a text field called
+**Bin Name**. Use **Edit** in each instance's three-dot menu to enter its name. The same
+workflow works for other object types with a **Name** or type-specific name field. The
+demo Bin already has a sample name.
+
 ## Try batch linking
 
 1. In Admin → Trace Data, create a trace type such as Harvesting (Field → Bin).

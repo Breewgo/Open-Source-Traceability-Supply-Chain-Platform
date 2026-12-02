@@ -92,8 +92,8 @@ it("lists types with their fields in order and item counts", async () => {
       name: "Bin",
       child_type_id: null,
       field_definitions: [
-        { id: "f2", label: "Weight", field_type: "number", required: false, is_public: false, sort_order: 1 },
-        { id: "f1", label: "Harvest Date", field_type: "date", required: true, is_public: true, sort_order: 0 },
+        { id: "f2", key: "weight_lbs", label: "Weight", field_type: "number", required: false, is_public: false, sort_order: 1 },
+        { id: "f1", key: "harvest_date", label: "Harvest Date", field_type: "date", required: true, is_public: true, sort_order: 0 },
       ],
       items: [{ count: 3 }],
     },
@@ -106,9 +106,9 @@ it("lists types with their fields in order and item counts", async () => {
     }),
   };
   const types = await listItemTypes(client as never);
-  expect(selected).toMatch(/field_definitions\(.*\), items\(count\)/);
+  expect(selected).toMatch(/field_definitions\(id, key, .*\), items\(count\)/);
   expect(types[0]).toMatchObject({ id: "t1", itemCount: 3, childTypeId: null });
-  expect(types[0].fields.map((f) => f.label)).toEqual(["Harvest Date", "Weight"]);
+  expect(types[0].fields.map(({ key, label }) => [key, label])).toEqual([["harvest_date", "Harvest Date"], ["weight_lbs", "Weight"]]);
   expect(types[1]).toMatchObject({ fields: [], itemCount: 0, childTypeId: "t1" });
 
   const failing = { from: () => ({ select: () => ({ order: async () => ({ data: null, error: { message: "JWT expired" } }) }) }) };

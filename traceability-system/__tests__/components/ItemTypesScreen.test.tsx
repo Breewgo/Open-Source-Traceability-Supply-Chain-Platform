@@ -34,8 +34,8 @@ const BIN: itemTypes.ItemTypeSummary = {
   name: "Bin",
   childTypeId: null,
   fields: [
-    { id: "f1", label: "Harvest Date", field_type: "date", required: true, is_public: true },
-    { id: "f2", label: "Weight (lbs)", field_type: "number", required: false, is_public: false },
+    { id: "f1", key: "harvest_date", label: "Harvest Date", field_type: "date", required: true, is_public: true },
+    { id: "f2", key: "weight_lbs", label: "Weight (lbs)", field_type: "number", required: false, is_public: false },
   ],
   itemCount: 4,
 };
@@ -78,6 +78,7 @@ it("preserves field metadata, counts, containment, form actions and Back", async
   expect(screen.getByRole("button", { name: /Delete Object/ }).nextElementSibling).toBe(edit);
   expect((screen.getByRole("button", { name: "+ Add object" }) as HTMLButtonElement).disabled).toBe(false);
   expect(screen.getByTestId("records").textContent).toBe("Bin:bin");
+  expect(jest.mocked(ObjectRecordsTable).mock.lastCall?.[0]).toMatchObject({ userId: "u1", fields: BIN.fields });
   await selectTruck();
   expect(screen.getByText("0 fields · 0 registered · contains Bin")).toBeTruthy();
   expect((screen.getByRole("button", { name: "Edit Object" }) as HTMLButtonElement).disabled).toBe(false);

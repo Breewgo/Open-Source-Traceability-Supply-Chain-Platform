@@ -159,7 +159,8 @@ export default function ItemTypesScreen({ client, companyId, userId, onBack }: {
 
         </details>
       )}
-      {selected && <ObjectRecordsTable key={selected.id} client={client} typeId={selected.id} name={selected.name}
+      {selected && <ObjectRecordsTable key={`${userId}:${selected.id}`} client={client} typeId={selected.id}
+        name={selected.name} userId={userId} fields={selected.fields}
         refreshVersion={recordsRevision} onCreate={() => open({ kind: "register", typeId: selected.id })}
         onRecordChanged={(kind) => {
           setRecordsRevision((value) => value + 1);

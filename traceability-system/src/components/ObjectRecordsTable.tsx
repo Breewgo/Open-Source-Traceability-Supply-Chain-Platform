@@ -4,11 +4,13 @@ import { useEffect, useState } from "react";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { Button, ErrorText, Input, Muted } from "@/components/ui";
 import ObjectQrPrint from "@/components/ObjectQrPrint";
+import ObjectRecordColumns, { useObjectRecordColumns, type ObjectColumnField } from "@/components/ObjectRecordColumns";
 import ObjectRecordDialog, { type ObjectRecordAction } from "@/components/ObjectRecordDialog";
-import { fetchObjectRecordDetails, objectRecordsCsv, shortObjectId, type ObjectRecordDetails } from "@/lib/objectRecords";
+import { fetchObjectRecordDetails, objectRecordsCsv, type ObjectRecordDetails } from "@/lib/objectRecords";
 
 type Props = {
   client: SupabaseClient; typeId: string; name: string; onCreate: () => void; refreshVersion?: number;
+  userId: string; fields: ObjectColumnField[];
   onRecordChanged?: (kind: ObjectRecordAction["kind"]) => void;
 };
 type Load = { client: SupabaseClient; typeId: string; revision: number; records: ObjectRecordDetails[] | null; error: string };
@@ -20,12 +22,13 @@ const freshView = (source: Load | null): View => ({ source, query: "", page: 1, 
 const sameViewScope = (source: Load | null, current: Load | null) =>
   source?.client === current?.client && source?.typeId === current?.typeId && source?.revision === current?.revision;
 const pageSize = 5;
-const cell = "whitespace-nowrap px-6 py-4";
+const cell = "px-3 py-4 sm:px-6";
 
-export default function ObjectRecordsTable({ client, typeId, name, onCreate, refreshVersion, onRecordChanged }: Props) {
+export default function ObjectRecordsTable({ client, typeId, name, fields, userId, onCreate, refreshVersion, onRecordChanged }: Props) {
   const [revision, setRevision] = useState(0);
   const [load, setLoad] = useState<Load | null>(null);
   const [view, setView] = useState<View>(() => freshView(null));
+  const columns = useObjectRecordColumns(typeId, name, userId, fields);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -50,7 +53,7 @@ export default function ObjectRecordsTable({ client, typeId, name, onCreate, ref
   // Registration refreshes rows in the same view. Manual refresh and scope changes start over.
   const state = sameViewScope(view.source, current) ? view : freshView(current);
   const search = state.query.trim().toLowerCase();
-  const filtered = (records ?? []).filter((record) => record.id.toLowerCase().includes(search));
+  const filtered = (records ?? []).filter((record) => columns.matches(record, search));
   const pages = Math.max(1, Math.ceil(filtered.length / pageSize));
   const page = Math.min(state.page, pages);
   const start = (page - 1) * pageSize;
@@ -115,6 +118,7 @@ export default function ObjectRecordsTable({ client, typeId, name, onCreate, ref
               page: 1, selected: new Set(), expanded: null }))} />
         </label>
         <div className="flex flex-wrap items-start gap-3">
+          <ObjectRecordColumns choices={columns.choices} onToggle={columns.toggleColumn} sessionOnly={columns.sessionOnly} />
           <Button variant="secondary" disabled={!filtered.length} onClick={exportRecords}>Export</Button>
           <ObjectQrPrint key={`${typeId}:${revision}:${Boolean(records)}`} records={selected} name={name} />
           <Button onClick={onCreate}>+ Create instance</Button>
@@ -130,7 +134,7 @@ export default function ObjectRecordsTable({ client, typeId, name, onCreate, ref
       {!records ? !current?.error && <Muted>Loading records…</Muted> : (
         <section aria-label={`${name} records`} className="overflow-hidden rounded-xl border border-gray-200 bg-white">
           <div className="overflow-x-auto">
-            <table className="w-full min-w-[640px] text-left text-sm font-normal">
+            <table className="w-full text-left text-sm font-normal">
               <caption className="sr-only">Registered {name} records</caption>
               <thead className="border-b border-gray-200 bg-gray-100 text-xs font-semibold uppercase text-gray-500">
                 <tr>
@@ -140,9 +144,9 @@ export default function ObjectRecordsTable({ client, typeId, name, onCreate, ref
                       ref={(input) => { if (input) input.indeterminate = some && !all; }}
                       onChange={() => toggle(visible.map((record) => record.id), all)} />
                   </th>
-                  <th scope="col" className={`${cell} w-2/5`}>{name} ID</th>
-                  <th scope="col" className={cell}>UUID</th>
-                  <th scope="col" className={cell}>Created</th>
+                  {columns.visible.map((column) => (
+                    <th key={column.id} scope="col" className={`${cell} wrap-anywhere`}>{column.label}</th>
+                  ))}
                   <th scope="col" className={`${cell} text-right`}>Actions</th>
                 </tr>
               </thead>
@@ -150,17 +154,13 @@ export default function ObjectRecordsTable({ client, typeId, name, onCreate, ref
                 {visible.map((record) => (
                   <tr key={record.id} className={state.selected.has(record.id) ? "bg-green-50" : ""}>
                     <td className={cell}>
-                      <input type="checkbox" aria-label={`Select ${record.id}`} className="size-4 accent-primary"
+                      <input type="checkbox" aria-label={`Select ${columns.recordLabel(record)}`} className="size-4 accent-primary"
                         checked={state.selected.has(record.id)}
                         onChange={() => toggle([record.id], state.selected.has(record.id))} />
                     </td>
-                    <td className={`${cell} font-medium`}><abbr title={record.id} className="no-underline">{shortObjectId(record)}</abbr></td>
-                    <td className={`${cell} font-mono text-xs`}>{record.id}</td>
-                    <td className={`${cell} font-mono text-right`}>
-                      <time dateTime={record.created_at}>
-                        {new Date(record.created_at).toLocaleString()}
-                      </time>
-                    </td>
+                    {columns.visible.map((column) => (
+                      <td key={column.id} className={`${cell} ${column.className}`}>{column.render(record)}</td>
+                    ))}
                     <td className={`${cell} text-right align-top`}>
                       <div className="inline-flex min-w-20 flex-col items-end"
                         onBlur={(event) => {
@@ -173,7 +173,7 @@ export default function ObjectRecordsTable({ client, typeId, name, onCreate, ref
                           event.currentTarget.querySelector("button")?.focus();
                           updateView((previous) => ({ ...previous, expanded: null }));
                         }}>
-                        <Button variant="secondary" aria-label={`Actions for ${record.id}`}
+                        <Button variant="secondary" aria-label={`Actions for ${columns.recordLabel(record)}`}
                           aria-expanded={state.expanded === record.id} className="size-8" style={{ padding: 0 }}
                           onClick={() => updateView((previous) => ({ ...previous,
                             expanded: previous.expanded === record.id ? null : record.id }))}>⋮</Button>
@@ -193,7 +193,7 @@ export default function ObjectRecordsTable({ client, typeId, name, onCreate, ref
                     </td>
                   </tr>
                 ))}
-                {!visible.length && <tr><td colSpan={5} className="px-6 py-12 text-center text-gray-500">
+                {!visible.length && <tr><td colSpan={columns.visible.length + 2} className="px-6 py-12 text-center text-gray-500">
                   {search ? "No records match your search." : `No ${name} instances yet.`}
                 </td></tr>}
               </tbody>
