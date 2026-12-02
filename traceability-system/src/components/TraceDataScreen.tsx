@@ -156,7 +156,10 @@ export default function TraceDataScreen({
                   </td>
                   <td className={`${cellClasses} font-medium`} title={record.link_id}>{record.link_id.slice(-8)}</td>
                   <td className={`${cellClasses} font-medium`} title={record.parent.id}>{traceItemLabel(record.parent)}</td>
-                  <td className={`${cellClasses} max-w-80 whitespace-normal`} title={record.child_item_ids.join(", ")}>{record.children.map(traceItemLabel).join(", ")}</td>
+                  <td className="min-w-40 max-w-80 wrap-anywhere whitespace-normal px-4 py-4"
+                    title={record.child_item_ids.join(", ")}>
+                    {record.children.map(traceItemLabel).join(", ")}
+                  </td>
                   <td className={cellClasses}>{record.actor_name}</td>
                   <td className={cellClasses}>{new Date(record.linked_at).toLocaleString()}</td>
                   <td className={cellClasses}>{record.location_name ?? "—"}</td>
