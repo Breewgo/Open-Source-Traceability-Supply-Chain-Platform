@@ -108,7 +108,7 @@ without Docker or a Supabase project.
 | `/employee` | signed-in users | Pick a trace type, scan one parent and many children, then review and submit the batch. History shows pending batches and errors; Settings has sync status and logout |
 | `/items/new` | signed-in users | Register an item by picking a type and filling in its fields. Admins can also print QR labels |
 | `/admin` | admin | Manager dashboard. Sidebar sections: **Trace Data** (trace types and linking events, live updates, CSV export and child QR labels), **Object Data** (item types and their registered items), **Customer Reports**, **Users** (the team). `?section=trace\|objects\|reports\|users` opens a section; the account menu has Settings and Log out, and the sidebar opens the field app |
-| `/admin/scans` | admin | Redirects to **Trace Data** on the dashboard. **Add Trace**, **Create Instance**, **Remove Trace**, and record details open centered dialogs. |
+| `/admin/scans` | admin | Redirects to **Trace Data** on the dashboard. Use a record's three-dot menu to view details or confirm deletion. |
 | `/admin/item-types` | admin | Redirects to **Object Records** on the dashboard. **Add Object**, **Edit Object**, **Delete Object**, and **Create Instance** open centered dialogs. The form builder includes a live registration preview, and newly registered objects display a printable QR label in the dialog. |
 | `/admin/team` | admin | Redirects to **Users** on the dashboard: the team list and **Invite someone** (name, email, role). Supabase emails them a link to set their password. People who haven't accepted show **Pending**, with **Resend** and **Cancel invite**; others can be **Removed** (after a confirm) |
 | `/set-password` | invited / resetting | Where invite and reset emails land: choose a password, then open the app (only works from a fresh email link) |
@@ -152,8 +152,13 @@ item link history through `src/lib/links.ts`. Admin Dashboard → Trace Data let
 add/remove named traces and create instances from registered parent and child items,
 with optional locations and notes. Search, export CSV, view details, and print child QR labels there.
 
+To delete an instance, open its three-dot menu, choose **Delete**, and confirm. This
+permanently removes that trace and the relationships it recorded. After the last
+instance is deleted, use **Remove Trace** to remove the trace type.
+
 A child can have a Field and a Truck, but two different Trucks return an
-"already linked" error identifying the existing truck. Transfers/unlinking are not implemented yet.
+"already linked" error identifying the existing truck. Assignment checks use the
+remaining trace records after a deletion.
 
 For an existing database, run the complete **Item linking (System Design 3.1A)**
 section in `supabase/schema.sql` once, including `begin` and `commit`. Fresh database
@@ -166,6 +171,10 @@ uncategorized, and traces with instances cannot be removed.
 
 Device linking batches also need the **Offline link sync** section. It checks
 the user and company that captured a queued batch before saving it.
+
+For instance deletion on an existing database, run the complete **Trace Instance
+Deletion** section once after Offline link sync, including `begin` and `commit`.
+The database reserves deleted instance IDs so delayed uploads cannot recreate them.
 
 ## Progressive Web App (PWA)
 

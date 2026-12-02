@@ -9,11 +9,12 @@ import TraceInstanceForm from "@/components/TraceInstanceForm";
 import TraceInstanceDetails from "@/components/TraceInstanceDetails";
 import ObjectQrPrint from "@/components/ObjectQrPrint";
 import { Button, ErrorText, Muted } from "@/components/ui";
-import { removeTraceType, traceEventsCsv, type TraceEvent, type TraceType } from "@/lib/traceData";
+import { deleteTraceInstance, removeTraceType, traceEventsCsv, traceItemLabel, type TraceEvent, type TraceType } from "@/lib/traceData";
 import { useTraceData } from "@/lib/useTraceData";
 
 type Panel = { kind: "add" } | { kind: "create"; type: TraceType } |
-  { kind: "remove"; type: TraceType } | { kind: "details"; record: TraceEvent } | null;
+  { kind: "remove"; type: TraceType } | { kind: "details"; record: TraceEvent } |
+  { kind: "delete"; record: TraceEvent } | null;
 
 export default function TraceDataLive({ client, origin }: { client: SupabaseClient; origin?: string }) {
   const { data, error, loading, live, reload } = useTraceData(client);
@@ -22,16 +23,20 @@ export default function TraceDataLive({ client, origin }: { client: SupabaseClie
   const [notice, setNotice] = useState("");
   const [actionError, setActionError] = useState("");
   const [removing, setRemoving] = useState(false);
+  const [deletedIds, setDeletedIds] = useState<Set<string>>(() => new Set());
   const pending = useRef(false);
   const active = useRef(true);
   useEffect(() => { active.current = true; return () => { active.current = false; }; }, []);
   const types = data?.types ?? [];
-  const records = data?.events ?? [];
+  const records = data?.events.filter((record) => !deletedIds.has(record.link_id)) ?? [];
   const selectedTypeId = types.some((type) => type.id === selectedId) ||
     (selectedId === "uncategorized" && records.some((record) => !record.trace_type_id))
     ? selectedId : types[0]?.id ?? "uncategorized";
   const selectedType = types.find((type) => type.id === selectedTypeId);
   const available = Boolean(data) && !loading;
+  const instanceName = panel?.kind === "details" || panel?.kind === "delete"
+    ? types.find((type) => type.id === panel.record.trace_type_id)?.name ?? "Uncategorized"
+    : "";
 
   function open(next: Panel) {
     setNotice("");
@@ -40,24 +45,32 @@ export default function TraceDataLive({ client, origin }: { client: SupabaseClie
   }
 
   async function remove() {
-    if (panel?.kind !== "remove" || panel.type.instance_count || pending.current) return;
+    if (pending.current || (panel?.kind !== "remove" && panel?.kind !== "delete")) return;
+    if (panel.kind === "remove" && panel.type.instance_count) return;
     pending.current = true;
     setRemoving(true);
     setActionError("");
     try {
-      await removeTraceType(client, panel.type.id);
-      if (!active.current) return;
-      setPanel(null);
-      setSelectedId("");
-      setNotice("Trace removed.");
-      await reload();
+      if (panel.kind === "delete") await deleteTraceInstance(client, panel.record.link_id);
+      else await removeTraceType(client, panel.type.id);
     } catch (cause) {
-      // Retain the confirmation and unlock it for retry; no rows are removed locally.
+      // Keep the confirmation open and unlock it for retry.
       if (active.current) setActionError(cause instanceof Error ? cause.message : String(cause));
+      return;
     } finally {
       pending.current = false;
       if (active.current) setRemoving(false);
     }
+    if (!active.current) return;
+    if (panel.kind === "delete") {
+      setDeletedIds((ids) => new Set(ids).add(panel.record.link_id));
+      setNotice("Trace instance deleted.");
+    } else {
+      setSelectedId("");
+      setNotice("Trace removed.");
+    }
+    setPanel(null);
+    void reload();
   }
 
   function exportCsv(picked: TraceEvent[]) {
@@ -88,7 +101,8 @@ export default function TraceDataLive({ client, origin }: { client: SupabaseClie
         onDeleteTrace={available && selectedType ? () => open({ kind: "remove", type: selectedType }) : undefined}
         onCreateInstance={available && selectedType?.child_type_id ? () => open({ kind: "create", type: selectedType }) : undefined}
         onExport={exportCsv} renderPrintAction={printedItems}
-        onRecordAction={(record) => open({ kind: "details", record })} />
+        onRecordAction={(record) => open({ kind: "details", record })}
+        onDeleteRecord={(record) => open({ kind: "delete", record })} />
       {selectedType && !selectedType.child_type_id && <div className="px-4 md:px-6">
         <Muted>Configure a child type for {selectedType.parent_name} in Object Data before creating instances.</Muted>
       </div>}
@@ -122,8 +136,22 @@ export default function TraceDataLive({ client, origin }: { client: SupabaseClie
           </div>
         </AdminFormDialog>
       )}
-      {panel?.kind === "details" && <TraceInstanceDetails record={panel.record}
-        name={types.find((type) => type.id === panel.record.trace_type_id)?.name ?? "Uncategorized"} onClose={() => open(null)} />}
+      {panel?.kind === "details" && <TraceInstanceDetails record={panel.record} name={instanceName} onClose={() => open(null)} />}
+      {panel?.kind === "delete" && (
+        <AdminFormDialog title={`Delete ${instanceName} instance?`} confirmation busy={removing} onClose={() => open(null)}
+          description={<p className="text-sm">
+            Permanently remove the trace linking {traceItemLabel(panel.record.parent)} to {panel.record.child_count} child {panel.record.child_count === 1 ? "item" : "items"}.
+          </p>}>
+          <p className="wrap-anywhere font-mono text-xs text-gray-600">{panel.record.link_id}</p>
+          <ErrorText>{actionError}</ErrorText>
+          <div className="mt-4 flex gap-3">
+            <Button variant="secondary" disabled={removing} onClick={() => open(null)}>Cancel</Button>
+            <Button className="bg-red-700 hover:bg-red-800" disabled={removing} onClick={remove}>
+              {removing ? "Deleting…" : "Yes, delete"}
+            </Button>
+          </div>
+        </AdminFormDialog>
+      )}
     </>
   );
 }

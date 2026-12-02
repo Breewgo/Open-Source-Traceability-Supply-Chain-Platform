@@ -15,6 +15,7 @@ type Props = {
   onExport?: (records: TraceEvent[]) => void;
   renderPrintAction?: (records: TraceEvent[]) => ReactNode;
   onRecordAction?: (record: TraceEvent) => void;
+  onDeleteRecord?: (record: TraceEvent) => void;
   locked?: boolean;
 };
 
@@ -24,13 +25,14 @@ const cellClasses = "whitespace-nowrap px-4 py-4";
 // Categories are persisted trace definitions; each row is a complete linking event.
 export default function TraceDataScreen({
   records, types, selectedTypeId, onSelectType, onAddTrace, onDeleteTrace, onCreateInstance,
-  onExport, renderPrintAction, onRecordAction, locked = false,
+  onExport, renderPrintAction, onRecordAction, onDeleteRecord, locked = false,
 }: Props) {
   const traceType = types.find((type) => type.id === selectedTypeId)?.name ?? "Uncategorized";
   const categories = [...types, ...(records.some((record) => !record.trace_type_id) ? [{ id: "uncategorized", name: "Uncategorized" }] : [])];
   const [query, setQuery] = useState("");
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [page, setPage] = useState(1);
+  const [expandedId, setExpandedId] = useState<string | null>(null);
 
   const search = query.trim().toLowerCase();
   const filtered = records.filter((record) => (record.trace_type_id ?? "uncategorized") === selectedTypeId &&
@@ -66,6 +68,17 @@ export default function TraceDataScreen({
     });
   }
 
+  function changePage(next: number) {
+    setExpandedId(null);
+    setPage(next);
+  }
+
+  function chooseAction(button: HTMLButtonElement, run: () => void) {
+    button.closest("td")?.querySelector("button")?.focus();
+    setExpandedId(null);
+    run();
+  }
+
   return (
     <main className="flex min-w-0 flex-col gap-5 p-4 text-gray-900 md:p-6">
       <div>
@@ -84,7 +97,7 @@ export default function TraceDataScreen({
                 variant={selectedTypeId === type.id ? "primary" : "secondary"}
                 onClick={() => {
                   onSelectType(type.id);
-                  setPage(1);
+                  changePage(1);
                   setSelectedIds(new Set());
                 }}>
                 {type.name}
@@ -111,7 +124,7 @@ export default function TraceDataScreen({
               className="w-full rounded-lg border border-gray-300 bg-white px-4 py-2.5 text-sm font-normal placeholder:text-gray-400"
               onChange={(event) => {
                 setQuery(event.target.value);
-                setPage(1);
+                changePage(1);
                 setSelectedIds(new Set());
               }} />
           </label>
@@ -163,10 +176,30 @@ export default function TraceDataScreen({
                   <td className={cellClasses}>{record.actor_name}</td>
                   <td className={cellClasses}>{new Date(record.linked_at).toLocaleString()}</td>
                   <td className={cellClasses}>{record.location_name ?? "—"}</td>
-                  <td className={cellClasses}>
-                    <Button variant="secondary" aria-label={`Details for ${traceType} ${record.link_id}`}
-                      className="grid size-8 place-items-center text-lg" style={{ padding: 0 }}
-                      disabled={!onRecordAction} onClick={() => onRecordAction?.(record)}>⋮</Button>
+                  <td className={`${cellClasses} align-top`}>
+                    <div className="inline-flex min-w-20 flex-col items-start"
+                      onBlur={(event) => {
+                        if (expandedId === record.link_id && !event.currentTarget.contains(event.relatedTarget)) setExpandedId(null);
+                      }}
+                      onKeyDown={(event) => {
+                        if (event.key !== "Escape" || expandedId !== record.link_id) return;
+                        event.currentTarget.querySelector("button")?.focus();
+                        setExpandedId(null);
+                      }}>
+                      <Button variant="secondary" aria-label={`Actions for ${traceType} ${record.link_id}`}
+                        aria-expanded={expandedId === record.link_id}
+                        className="grid size-8 place-items-center text-lg" style={{ padding: 0 }}
+                        disabled={!onRecordAction && !onDeleteRecord}
+                        onClick={() => setExpandedId(expandedId === record.link_id ? null : record.link_id)}>⋮</Button>
+                      {expandedId === record.link_id && (
+                        <div className="mt-1 grid min-w-20 rounded-lg border border-gray-200 bg-white p-1 shadow-sm">
+                          {onRecordAction && <button type="button" className="rounded px-2 py-1.5 text-left hover:bg-gray-100"
+                            onClick={(event) => chooseAction(event.currentTarget, () => onRecordAction(record))}>Details</button>}
+                          {onDeleteRecord && <button type="button" className="rounded px-2 py-1.5 text-left text-red-700 hover:bg-gray-100"
+                            onClick={(event) => chooseAction(event.currentTarget, () => onDeleteRecord(record))}>Delete</button>}
+                        </div>
+                      )}
+                    </div>
                   </td>
                 </tr>
               ))}
@@ -186,13 +219,13 @@ export default function TraceDataScreen({
           <nav aria-label="Records pagination" className="flex items-center gap-2">
             <Button variant="secondary" aria-label="Previous page" disabled={currentPage === 1}
               className="size-8" style={{ padding: 0 }}
-              onClick={() => setPage(currentPage - 1)}>‹</Button>
+              onClick={() => changePage(currentPage - 1)}>‹</Button>
             <span aria-current="page" className="grid size-8 place-items-center rounded-md bg-primary font-medium text-white">
               {currentPage}
             </span>
             <Button variant="secondary" aria-label="Next page" disabled={currentPage === pageCount}
               className="size-8" style={{ padding: 0 }}
-              onClick={() => setPage(currentPage + 1)}>›</Button>
+              onClick={() => changePage(currentPage + 1)}>›</Button>
           </nav>
         </footer>
       </section>
