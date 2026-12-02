@@ -24,14 +24,13 @@ type Props = {
   client: SupabaseClient;
   userId: string;
   companyId: string;
+  canPrintLabels?: boolean;
   origin?: string; // where the app is served; the QR code links back to it
   dialog?: { type: ItemType; onClose: () => void; onRegistered: () => void };
 };
 
-// Item Registration and QR Generation (#21): pick a type, fill in its fields, save,
-// then print the QR code. The code opens the item's consumer page and is what
-// employees scan in the field.
-export default function RegisterItem({ client, userId, companyId, origin, dialog }: Props) {
+// Signed-in users register items. Admins can print a label for the item's consumer page.
+export default function RegisterItem({ client, userId, companyId, canPrintLabels = false, origin, dialog }: Props) {
   const uid = useId();
   const [types, setTypes] = useState<ItemType[] | null>(null);
   const [typeId, setTypeId] = useState(dialog?.type.id ?? "");
@@ -118,7 +117,7 @@ export default function RegisterItem({ client, userId, companyId, origin, dialog
     const url = traceUrl(origin ?? window.location.origin, id);
     setCreated({ id, type, url });
     dialog?.onRegistered();
-    await generateQr(url);
+    if (canPrintLabels) await generateQr(url);
   }
 
   function startOver() {
@@ -144,19 +143,25 @@ export default function RegisterItem({ client, userId, companyId, origin, dialog
       <Card>
         <div className="flex flex-col items-center gap-3 text-center">
           <h2 className="text-xl font-bold text-gray-900">{created.type} registered</h2>
-          {/* eslint-disable-next-line @next/next/no-img-element -- generated data URL, nothing to optimize */}
-          {qr && <img src={qr} alt={`QR code for ${created.type} ${created.id}`} className="size-56 max-w-full bg-white object-contain" />}
-          {generating && <p role="status" className="text-sm">Creating QR code…</p>}
-          {qrError && <p role="alert" className="text-sm text-red-700">Item saved. QR code failed to generate. {qrError}</p>}
+          {canPrintLabels && (
+            <>
+              {/* eslint-disable-next-line @next/next/no-img-element -- generated data URL, nothing to optimize */}
+              {qr && <img src={qr} alt={`QR code for ${created.type} ${created.id}`} className="size-56 max-w-full bg-white object-contain" />}
+              {generating && <p role="status" className="text-sm">Creating QR code…</p>}
+              {qrError && <p role="alert" className="text-sm text-red-700">Item saved. QR code failed to generate. {qrError}</p>}
+            </>
+          )}
           <p className="break-all font-mono text-sm text-gray-900">{created.id}</p>
           <p className="text-xs font-normal text-gray-600">
-            Print this label and stick it on the {created.type.toLowerCase()}. Scanning it opens{" "}
-            <a href={created.url} className="underline">its consumer page</a>.
+            {canPrintLabels ? (
+              <>Print this label and stick it on the {created.type.toLowerCase()}. Scanning it opens{" "}
+                <a href={created.url} className="underline">its consumer page</a>.</>
+            ) : <a href={created.url} className="underline">View consumer page</a>}
           </p>
         </div>
         <div className="flex flex-col gap-2 print:hidden">
-          {qrError && <Button onClick={() => generateQr(created.url)}>Retry QR code</Button>}
-          {qr && (dialog ? (
+          {canPrintLabels && qrError && <Button onClick={() => generateQr(created.url)}>Retry QR code</Button>}
+          {canPrintLabels && qr && (dialog ? (
             <ObjectQrPrint records={[{ id: created.id }]} name={created.type} origin={origin} buttonLabel="Print label" />
           ) : <Button onClick={() => window.print()}>Print label</Button>)}
           <Button variant="secondary" disabled={generating} onClick={startOver}>
@@ -210,7 +215,7 @@ export default function RegisterItem({ client, userId, companyId, origin, dialog
         </Button>}
 
         <Button type="submit" disabled={!fields || saving}>
-          {saving ? "Saving…" : "Register and create QR code"}
+          {saving ? "Saving…" : canPrintLabels ? "Register and create QR code" : "Register item"}
         </Button>
         {!dialog && <p className="text-center text-xs font-normal text-gray-600">
           Needs a connection. <Link href="/employee" className="underline">Back to scanning</Link>

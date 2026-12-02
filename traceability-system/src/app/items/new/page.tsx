@@ -8,7 +8,7 @@ import { adminSectionPath } from "@/lib/adminSections";
 import { homePathFor } from "@/lib/session";
 import { supabase } from "@/lib/supabase";
 
-// Register an item (bin, truck, juice batch...) and print its QR code. Signed-in users only.
+// Signed-in users can register items. The admin role can print labels.
 export default function RegisterItemPage() {
   const router = useRouter();
   return (
@@ -25,7 +25,8 @@ export default function RegisterItemPage() {
             <p className="text-xs font-medium text-gray-600">Items / New</p>
             <h1 className="text-2xl font-bold text-gray-900">Register an item</h1>
           </div>
-          <RegisterItem client={supabase!} userId={session.user.id} companyId={profile.company_id} />
+          <RegisterItem client={supabase!} userId={session.user.id} companyId={profile.company_id}
+            canPrintLabels={profile.role === "admin"} />
         </main>
       )}
     </RequireRole>

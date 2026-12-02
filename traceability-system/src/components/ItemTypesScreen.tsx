@@ -193,7 +193,7 @@ export default function ItemTypesScreen({ client, companyId, userId, onBack }: {
         </AdminFormDialog>
       )}
       {registering && (
-        <RegisterItem client={client} companyId={companyId} userId={userId}
+        <RegisterItem client={client} companyId={companyId} userId={userId} canPrintLabels
           dialog={{ type: registering, onClose: () => open(null), onRegistered: () => {
             setSelectedId(registering.id);
             setRecordsRevision((value) => value + 1);

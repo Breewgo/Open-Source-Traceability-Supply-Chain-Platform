@@ -106,7 +106,7 @@ without Docker or a Supabase project.
 | `/` | everyone | Sends you to login or your role's home |
 | `/login` | everyone | Email/password login; admins go to `/admin`, employees to `/employee` |
 | `/employee` | signed-in users | Pick a trace type, scan one parent and many children, then review and submit the batch. History shows pending batches and errors; Settings has sync status and logout |
-| `/items/new` | signed-in users | Register an item (pick a type, fill in its fields) and print its QR code |
+| `/items/new` | signed-in users | Register an item by picking a type and filling in its fields. Admins can also print QR labels |
 | `/admin` | admin | Manager dashboard. Sidebar sections: **Trace Data** (trace types and linking events, live updates, CSV export and child QR labels), **Object Data** (item types and their registered items), **Customer Reports**, **Users** (the team). `?section=trace\|objects\|reports\|users` opens a section; the account menu has Settings and Log out, and the sidebar opens the field app |
 | `/admin/scans` | admin | Redirects to **Trace Data** on the dashboard. **Add Trace**, **Create Instance**, **Remove Trace**, and record details open centered dialogs. |
 | `/admin/item-types` | admin | Redirects to **Object Records** on the dashboard. **Add Object**, **Edit Object**, **Delete Object**, and **Create Instance** open centered dialogs. The form builder includes a live registration preview, and newly registered objects display a printable QR label in the dialog. |
@@ -133,7 +133,7 @@ demo Bin already has a sample name.
 ## Try batch linking
 
 1. In Admin → Trace Data, create a trace type such as Harvesting (Field → Bin).
-2. Register a Field and several Bins and print their QR labels.
+2. In Admin → Object Records, register a Field and several Bins and print their QR labels.
 3. In the employee QR tab, choose that trace type, scan the parent, then scan the children.
 4. Press **Proceed**, review the batch and confirm **Submit**. The link appears in Admin Trace Data.
 
