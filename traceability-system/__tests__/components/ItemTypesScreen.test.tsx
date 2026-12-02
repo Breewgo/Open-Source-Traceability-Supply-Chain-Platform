@@ -87,6 +87,19 @@ it("preserves field metadata, counts, containment, form actions and Back", async
   expect(onBack).toHaveBeenCalled();
 });
 
+it("follows the Field hierarchy and then the processing containers without repeating Line", async () => {
+  const relationships = [
+    ["Bin", "Line"], ["Block", "Line"], ["Factory", "Packing House"], ["Field", "Block"],
+    ["Line", null], ["Packing House", "Truck"], ["Tractor", "Bin"], ["Truck", "Tractor"],
+  ] as const;
+  lib.listItemTypes.mockResolvedValueOnce(relationships.map(([name, childTypeId]) => ({ ...BIN, name, id: name, childTypeId })));
+  render(<ItemTypesScreen companyId="co-1" userId="u1" client={client} />);
+  await screen.findByRole("button", { name: "Factory" });
+  const buttons = within(screen.getByRole("group", { name: "Objects" })).getAllByRole("button");
+  expect(buttons.map((button) => button.textContent)).toEqual(["Field", "Block", "Line", "Bin", "Tractor", "Truck", "Packing House", "Factory"]);
+  expect(buttons[0].getAttribute("aria-pressed")).toBe("true");
+});
+
 it("opens the builder without fetching the catalog again and restores focus on Escape", async () => {
   render(<ItemTypesScreen companyId="co-1" userId="u1" client={client} />);
   await selectTruck();

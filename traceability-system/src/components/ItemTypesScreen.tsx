@@ -13,6 +13,48 @@ const typeLabel = Object.fromEntries(FIELD_TYPES.map((t) => [t.value, t.label]))
 type LoadedTypes = { client: SupabaseClient; revision: number; types: ItemTypeSummary[] | null; error: string };
 type Panel = { kind: "add" } | { kind: "edit" | "delete" | "register"; typeId: string };
 
+function orderByContainment(types: ItemTypeSummary[]) {
+  const byId = new Map(types.map((type) => [type.id, type]));
+  const parentsByChild = new Map<string, ItemTypeSummary[]>();
+  const ordered: ItemTypeSummary[] = [];
+  const visited = new Set<string>();
+
+  for (const type of types) {
+    if (!type.childTypeId) continue;
+    const parents = parentsByChild.get(type.childTypeId) ?? [];
+    parents.push(type);
+    parentsByChild.set(type.childTypeId, parents);
+  }
+
+  function append(type: ItemTypeSummary) {
+    if (visited.has(type.id)) return false;
+    visited.add(type.id);
+    ordered.push(type);
+    return true;
+  }
+
+  function followContainers(queue: ItemTypeSummary[]) {
+    for (const type of queue) {
+      for (const parent of parentsByChild.get(type.id) ?? []) {
+        if (append(parent)) queue.push(parent);
+      }
+    }
+  }
+
+  // Follow the Field hierarchy down to its smallest type, then follow the containers that use it.
+  let source = types.find(({ name }) => name.trim().toLowerCase() === "field");
+  while (source && append(source)) {
+    source = source.childTypeId ? byId.get(source.childTypeId) : undefined;
+  }
+  followContainers([...ordered].reverse());
+
+  const startingTypes = types.filter((type) => (!type.childTypeId || !byId.has(type.childTypeId)) && append(type));
+  followContainers(startingTypes);
+  // Keep types in disconnected cycles visible even though they have no starting type.
+  for (const type of types) append(type);
+  return ordered;
+}
+
 // Admin: every item type with its fields. Create, edit or delete types here.
 export default function ItemTypesScreen({ client, companyId, userId, onBack }: {
   client: SupabaseClient; companyId: string; userId: string; onBack?: () => void;
@@ -47,7 +89,8 @@ export default function ItemTypesScreen({ client, companyId, userId, onBack }: {
   const current = loaded?.client === client ? loaded : null;
   const refreshing = current?.revision !== revision;
   const types = current?.types ?? null;
-  const selected = types?.find((type) => type.id === selectedId) ?? types?.[0] ?? null;
+  const orderedTypes = types && orderByContainment(types);
+  const selected = orderedTypes?.find((type) => type.id === selectedId) ?? orderedTypes?.[0] ?? null;
   const target = panel?.kind === "delete" ? types?.find((type) => type.id === panel.typeId) : null;
   const registering = panel?.kind === "register" ? types?.find((type) => type.id === panel.typeId) : null;
 
@@ -100,7 +143,7 @@ export default function ItemTypesScreen({ client, companyId, userId, onBack }: {
       </header>
       <div className="flex flex-col gap-3 lg:flex-row lg:items-start" aria-label="Object controls">
         <div role="group" aria-label="Objects" className="flex min-w-0 flex-wrap gap-3 lg:flex-1">
-          {types?.map((type) => (
+          {orderedTypes?.map((type) => (
             <Button key={type.id} variant={selected?.id === type.id ? "primary" : "secondary"}
               className="max-w-full wrap-anywhere"
               aria-pressed={selected?.id === type.id} disabled={deleting}
