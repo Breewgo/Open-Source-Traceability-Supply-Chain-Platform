@@ -8,6 +8,7 @@ import { Suspense, useEffect, useRef, useState } from "react";
 import TraceDataLive from "@/components/TraceDataLive";
 import ItemTypesScreen from "@/components/ItemTypesScreen";
 import TeamScreen from "@/components/TeamScreen";
+import ReportsScreen from "@/components/ReportsScreen";
 import { supabase } from "@/lib/supabase";
 import { ADMIN_SECTIONS, adminSectionPath, sectionFromSearch, type AdminSection } from "@/lib/adminSections";
 
@@ -222,6 +223,9 @@ function AdminDashboard() {
                   )}
                   {!showSettings && section === "Object Data" && (
                       <ItemTypesScreen client={supabase!} companyId={profile.company_id} userId={profile.id} />
+                  )}
+                  {!showSettings && section === "Reports" && (
+                      <ReportsScreen client={supabase!} />
                   )}
                   {!showSettings && section === "Users" && (
                       <TeamScreen client={supabase!} currentUserId={profile.id} />

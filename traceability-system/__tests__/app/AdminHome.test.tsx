@@ -38,6 +38,10 @@ jest.mock("@/components/ItemTypesScreen", () => ({
     </>
   ),
 }));
+jest.mock("@/components/ReportsScreen", () => ({
+  __esModule: true,
+  default: () => <h1>Reports inbox</h1>,
+}));
 jest.mock("@/components/TeamScreen", () => ({
   __esModule: true,
   default: ({ currentUserId }: { currentUserId: string }) => <h1>Users for {currentUserId}</h1>,
@@ -246,4 +250,11 @@ describe("sections from the PR's features", () => {
     render(<AdminHome />);
     expect(mockRequiredRole).toBe("admin");
   });
+});
+
+it("shows customer reports and employee requests under Reports", () => {
+  render(<AdminHome />);
+  fireEvent.click(screen.getByRole("button", { name: "Reports" }));
+  expect(screen.getByRole("heading", { name: "Reports inbox" })).toBeTruthy();
+  expect(window.location.search).toBe("?section=reports");
 });
