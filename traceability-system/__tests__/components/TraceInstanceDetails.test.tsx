@@ -1,4 +1,5 @@
 /** @jest-environment jsdom */
+import "../helpers/modalDialog";
 import { fireEvent, render, screen } from "@testing-library/react";
 import TraceInstanceDetails from "@/components/TraceInstanceDetails";
 import { traceEvent } from "../helpers/traceFixtures";

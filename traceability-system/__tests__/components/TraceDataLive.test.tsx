@@ -1,4 +1,5 @@
 /** @jest-environment jsdom */
+import "../helpers/modalDialog";
 import "../helpers/jsdomGlobals";
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import type { SupabaseClient } from "@supabase/supabase-js";
@@ -65,6 +66,12 @@ function setup(events: TraceEvent[] = [traceEvent()], types: TraceType[] = [{ ..
   return { ...rendered, state, client, rpc, reload, query, channel };
 }
 
+function openDeleteConfirmation(name = "Harvest") {
+  fireEvent.click(screen.getByRole("button", { name: `Actions for ${name} ${traceEvent().link_id}` }));
+  fireEvent.click(screen.getByRole("button", { name: "Delete" }));
+  return screen.getByRole("alertdialog", { name: `Delete ${name} instance?` });
+}
+
 beforeEach(() => {
   jest.clearAllMocks();
   mockPush.mockReset();
@@ -82,17 +89,29 @@ it("renders actual linking events and opens complete details", () => {
   expect(screen.getByText("Bin 00000001")).toBeTruthy();
   expect(screen.getByText("Ana")).toBeTruthy();
   expect(screen.getByText("Live: trace changes appear automatically.")).toBeTruthy();
-  fireEvent.click(screen.getByRole("button", { name: /Details for Harvest/ }));
-  const details = screen.getByRole("region", { name: "Trace details" });
+  const search = screen.getByRole("searchbox");
+  fireEvent.change(search, { target: { value: "Ana" } });
+  const opener = screen.getByRole("button", { name: /Actions for Harvest/ });
+  const url = window.location.href;
+  opener.focus();
+  fireEvent.click(opener);
+  fireEvent.click(screen.getByRole("button", { name: "Details" }));
+  const popup = screen.getByRole("dialog", { name: "Harvest instance" });
+  const details = within(popup).getByRole("region", { name: "Trace details" });
   expect(within(details).getByText(traceEvent().link_id)).toBeTruthy();
   expect(within(details).getByRole("link", { name: `Bin ${CHILD_ID}` }).getAttribute("href")).toBe(`/trace/${CHILD_ID}`);
-  fireEvent.click(within(details).getByRole("button", { name: "Close details" }));
+  fireEvent.click(screen.getByRole("button", { name: "Close details" }));
   expect(screen.queryByRole("region", { name: "Trace details" })).toBeNull();
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(document.activeElement).toBe(opener);
+  expect(search).toHaveProperty("value", "Ana");
+  expect(window.location.href).toBe(url);
 });
 
 it("adds a named trace through the real data helper then refreshes", async () => {
   const { rpc, reload } = setup([], []);
   fireEvent.click(screen.getByRole("button", { name: /Add Trace/ }));
+  expect(screen.getByRole("dialog", { name: "Add Trace" })).toBeTruthy();
   fireEvent.change(screen.getByLabelText("Trace name"), { target: { value: "Harvest" } });
   fireEvent.change(screen.getByLabelText("Parent item type"), { target: { value: PARENT_TYPE } });
   await act(async () => fireEvent.click(screen.getByRole("button", { name: "Save trace" })));
@@ -100,6 +119,7 @@ it("adds a named trace through the real data helper then refreshes", async () =>
     p_id: expect.any(String), p_name: "Harvest", p_parent_type_id: PARENT_TYPE,
   });
   expect(screen.getByRole("status").textContent).toBe("Trace added.");
+  expect(screen.queryByRole("dialog")).toBeNull();
   expect(reload).toHaveBeenCalledTimes(1);
 });
 
@@ -121,7 +141,10 @@ it("confirms removal, retains server errors, and allows retry", async () => {
 it("protects traces with instances and cancels unused-type removal without a write", () => {
   const { rpc, state, client, rerender } = setup();
   fireEvent.click(screen.getByRole("button", { name: /Remove Trace/ }));
-  expect(screen.getByRole("alert").textContent).toBe("This trace has instances and cannot be removed.");
+  const popup = within(screen.getByRole("alertdialog", { name: "Remove Harvest?" }));
+  expect(popup.getByRole("alert").textContent).toBe("This trace has instances and cannot be removed.");
+  expect(popup.queryByRole("button", { name: "Confirm removal" })).toBeNull();
+  fireEvent.click(popup.getByRole("button", { name: "OK" }));
   expect(rpc).not.toHaveBeenCalled();
   useData.mockReturnValue({ ...state, data: { ...state.data, types: [harvest], events: [] } });
   rerender(<TraceDataLive client={client} />);
@@ -131,10 +154,67 @@ it("protects traces with instances and cancels unused-type removal without a wri
   expect(rpc).not.toHaveBeenCalled();
 });
 
+it("confirms deleting an instance, refreshes the count, and allows removing the emptied type", async () => {
+  const { client, reload, rpc, rerender, state } = setup();
+  fireEvent.click(screen.getByRole("checkbox", { name: "Select all records on this page" }));
+  const dialog = openDeleteConfirmation();
+  expect(within(dialog).getByText(traceEvent().link_id)).toBeTruthy();
+  fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+  expect(rpc).not.toHaveBeenCalled();
+  expect(screen.getByRole("button", { name: /Actions for Harvest/ })).toBeTruthy();
+
+  reload.mockImplementationOnce(async () => {
+    useData.mockReturnValue({ ...state, data: { ...state.data, events: [], types: [harvest] } });
+    rerender(<TraceDataLive client={client} />);
+  });
+  const confirmation = within(openDeleteConfirmation());
+  await act(async () => fireEvent.click(confirmation.getByRole("button", { name: "Yes, delete" })));
+  expect(rpc).toHaveBeenCalledWith("delete_trace_instance", { p_link_id: traceEvent().link_id });
+  expect(screen.getByRole("status").textContent).toBe("Trace instance deleted.");
+  expect(screen.getByText("No harvest records yet.")).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Print QR" })).toHaveProperty("disabled", true);
+  expect(reload).toHaveBeenCalledTimes(1);
+
+  fireEvent.click(screen.getByRole("button", { name: /Remove Trace/ }));
+  await act(async () => fireEvent.click(screen.getByRole("button", { name: "Confirm removal" })));
+  expect(rpc).toHaveBeenLastCalledWith("remove_trace_type", { p_id: harvest.id });
+});
+
+it("keeps a failed deletion open for retry and hides the deleted record if refreshing fails", async () => {
+  const { client, rpc, reload, rerender, state } = setup([traceEvent({ trace_type_id: null })], []);
+  let finish!: (result: { error: { message: string } }) => void;
+  rpc.mockReturnValueOnce(new Promise((resolve) => { finish = resolve; }));
+  const dialog = openDeleteConfirmation("Uncategorized");
+  const confirm = within(dialog).getByRole("button", { name: "Yes, delete" });
+  fireEvent.click(confirm);
+  fireEvent.click(confirm);
+  fireEvent(dialog, new Event("cancel", { cancelable: true }));
+  expect(screen.getByRole("alertdialog")).toBe(dialog);
+  expect(confirm).toHaveProperty("disabled", true);
+  expect(rpc).toHaveBeenCalledTimes(1);
+  await act(async () => finish({ error: { message: "Connection lost" } }));
+  expect(within(dialog).getByRole("alert").textContent).toBe("Connection lost");
+  expect(reload).not.toHaveBeenCalled();
+
+  reload.mockImplementationOnce(async () => {
+    useData.mockReturnValue({ ...state, error: "Refresh failed" });
+    rerender(<TraceDataLive client={client} />);
+  });
+  await act(async () => fireEvent.click(confirm));
+  expect(rpc.mock.calls).toEqual([
+    ["delete_trace_instance", { p_link_id: traceEvent().link_id }],
+    ["delete_trace_instance", { p_link_id: traceEvent().link_id }],
+  ]);
+  expect(screen.getByRole("alert").textContent).toBe("Refresh failed");
+  expect(screen.queryByRole("alertdialog")).toBeNull();
+  expect(screen.queryByRole("button", { name: /Actions for Uncategorized/ })).toBeNull();
+});
+
 it("creates an instance through the transactional typed-link helper", async () => {
   const { rpc, reload } = setup([]);
   rpc.mockResolvedValue({ data: traceEvent(), error: null });
   fireEvent.click(screen.getByRole("button", { name: /Create instance/ }));
+  expect(screen.getByRole("dialog", { name: "Create Harvest instance" })).toBeTruthy();
   fireEvent.click(await screen.findByRole("radio", { name: `Field ${PARENT_ID}` }));
   fireEvent.click(await screen.findByRole("checkbox", { name: `Bin ${CHILD_ID}` }));
   fireEvent.change(screen.getByLabelText("Notes (optional)"), { target: { value: "Admin input" } });
@@ -144,6 +224,7 @@ it("creates an instance through the transactional typed-link helper", async () =
     p_child_item_ids: [CHILD_ID], p_location_id: null, p_details: { note: "Admin input" }, p_linked_at: expect.any(String),
   });
   expect(screen.getByRole("status").textContent).toBe("Trace instance created.");
+  expect(screen.queryByRole("dialog")).toBeNull();
   expect(reload).toHaveBeenCalledTimes(1);
 });
 
@@ -192,7 +273,8 @@ it("keeps existing untyped links uncategorized and supports cancellation", () =>
   setup([traceEvent({ trace_type_id: null })], []);
   expect(screen.getByRole("button", { name: "Uncategorized" })).toBeTruthy();
   expect(screen.queryByRole("button", { name: "Harvest" })).toBeNull();
-  fireEvent.click(screen.getByRole("button", { name: /Details for Uncategorized/ }));
+  fireEvent.click(screen.getByRole("button", { name: /Actions for Uncategorized/ }));
+  fireEvent.click(screen.getByRole("button", { name: "Details" }));
   expect(screen.getByText("Uncategorized instance")).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "Close details" }));
   fireEvent.click(screen.getByRole("button", { name: /Add Trace/ }));

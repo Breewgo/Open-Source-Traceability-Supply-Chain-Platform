@@ -49,12 +49,12 @@ it("won't let an employee create, change or delete item types", async () => {
   await expect(deleteItemType(employee(), BIN_TYPE, "Bin")).rejects.toThrow(/Only admins/);
   const bin = (await loadItemType(admin(), BIN_TYPE))!;
   expect(bin.name).toBe("Bin");
-  expect(bin.fields).toHaveLength(2); // the employee's save removed nothing
+  expect(bin.fields).toHaveLength(3); // the employee's save removed nothing
 });
 
 it("edits a type: renames, reorders, removes, re-adds and adds fields, keeping saved keys", async () => {
   const original = (await loadItemType(admin(), BIN_TYPE))!;
-  expect(original.fields.map((f) => f.key)).toEqual(["harvest_date", "weight_lbs"]);
+  expect(original.fields.map((f) => f.key)).toEqual(["harvest_date", "weight_lbs", "bin_name"]);
   const [harvest] = original.fields;
 
   await saveItemType(admin(), COMPANY_ID, {

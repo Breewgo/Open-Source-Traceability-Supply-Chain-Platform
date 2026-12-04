@@ -78,17 +78,29 @@ it("renders custom trace types and uncategorized events, clearing selection on s
 
 it("wires each action and keeps unavailable actions disabled", () => {
   const add = jest.fn(), remove = jest.fn(), create = jest.fn(), details = jest.fn();
+  const deleteRecord = jest.fn();
   const { rerender } = render(<TraceDataScreen {...base} records={[seven[0]]} />);
   expect((screen.getByRole("button", { name: /Add Trace/ }) as HTMLButtonElement).disabled).toBe(true);
   expect((screen.getByRole("button", { name: "Export" }) as HTMLButtonElement).disabled).toBe(true);
+  expect(screen.getByRole("button", { name: /Actions for Harvest/ })).toHaveProperty("disabled", true);
   rerender(<TraceDataScreen {...base} records={[seven[0]]} onAddTrace={add} onDeleteTrace={remove}
-    onCreateInstance={create} onRecordAction={details} locked />);
+    onCreateInstance={create} onRecordAction={details} onDeleteRecord={deleteRecord} locked />);
   expect((screen.getByRole("button", { name: "Harvest" }) as HTMLButtonElement).disabled).toBe(true);
-  for (const name of [/Add Trace/, /Remove Trace/, /Create instance/, /Details for/]) fireEvent.click(screen.getByRole("button", { name }));
+  for (const name of [/Add Trace/, /Remove Trace/, /Create instance/]) fireEvent.click(screen.getByRole("button", { name }));
+  const actions = screen.getByRole("button", { name: /Actions for Harvest/ });
+  fireEvent.click(actions);
+  expect(within(actions.closest("td")!).getAllByRole("button").slice(1).map((button) => button.textContent)).toEqual(["Details", "Delete"]);
+  fireEvent.keyDown(actions, { key: "Escape" });
+  expect(actions.getAttribute("aria-expanded")).toBe("false");
+  fireEvent.click(actions);
+  fireEvent.click(screen.getByRole("button", { name: "Details" }));
+  fireEvent.click(actions);
+  fireEvent.click(screen.getByRole("button", { name: "Delete" }));
   expect(add).toHaveBeenCalledTimes(1);
   expect(remove).toHaveBeenCalledTimes(1);
   expect(create).toHaveBeenCalledTimes(1);
-  expect(details).toHaveBeenCalledWith(seven[0]);
+  expect(details).toHaveBeenCalledWith(seven[0], actions);
+  expect(deleteRecord).toHaveBeenCalledWith(seven[0], actions);
 });
 
 it("explains an empty company without displaying hardcoded trace categories", () => {

@@ -866,6 +866,61 @@ revoke all on function public.sync_trace_link(uuid, uuid, uuid, uuid, uuid, json
 grant execute on function public.sync_trace_link(uuid, uuid, uuid, uuid, uuid, jsonb, uuid, jsonb, timestamptz) to authenticated;
 
 -- ============================================================================
+-- Trace Instance Deletion. Run this section after Offline link sync.
+-- ============================================================================
+
+begin;
+
+-- Keep the deleted ID independent of its trace type and registered objects.
+create table public.deleted_trace_instances (
+  link_id uuid primary key,
+  company_id uuid not null references public.companies(id) on delete cascade
+);
+alter table public.deleted_trace_instances enable row level security;
+revoke all on public.deleted_trace_instances from public, anon, authenticated;
+
+create or replace function public.reject_deleted_trace_instance()
+returns trigger language plpgsql security definer set search_path = public, pg_temp as $$
+declare v_company uuid;
+begin
+  select company_id into v_company from public.deleted_trace_instances where link_id = new.link_id;
+  if found then
+    if v_company is distinct from public.my_company_id() then
+      raise exception 'This link is not available to your account.' using errcode = '42501';
+    end if;
+    raise exception 'This trace instance was deleted and cannot be submitted again.' using errcode = '23505';
+  end if;
+  return new;
+end;
+$$;
+revoke all on function public.reject_deleted_trace_instance() from public, anon, authenticated;
+create trigger reject_deleted_trace_instance before insert on public.links
+  for each row execute function public.reject_deleted_trace_instance();
+
+create or replace function public.delete_trace_instance(p_link_id uuid)
+returns void language plpgsql security definer set search_path = public, pg_temp as $$
+declare v_company uuid := public.my_company_id();
+begin
+  if v_company is null or not public.is_admin() then
+    raise exception 'Only active company admins can delete trace instances.' using errcode = '42501';
+  end if;
+  -- Link creation, offline retries and trace type removal take this same lock.
+  perform 1 from public.companies where id = v_company for update;
+  delete from public.links l using public.items i
+  where l.link_id = p_link_id and i.id = l.parent_item_id and i.company_id = v_company;
+  if found then
+    insert into public.deleted_trace_instances (link_id, company_id) values (p_link_id, v_company);
+  elsif not exists (select 1 from public.deleted_trace_instances where link_id = p_link_id and company_id = v_company) then
+    raise exception 'This trace instance is not available to your company.' using errcode = '42501';
+  end if;
+end;
+$$;
+revoke all on function public.delete_trace_instance(uuid) from public, anon;
+grant execute on function public.delete_trace_instance(uuid) to authenticated;
+
+commit;
+
+-- ============================================================================
 -- Account invites (Sprint 2, #5). Safe to run again on an existing project.
 -- ============================================================================
 

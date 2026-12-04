@@ -18,8 +18,9 @@ type Props = {
   onExport?: (records: TraceEvent[]) => void;
   onExportRoutes?: (routes: RecentRoute[]) => void;
   renderPrintAction?: (records: TraceEvent[]) => ReactNode;
-  onRecordAction?: (record: TraceEvent) => void;
+  onRecordAction?: (record: TraceEvent, returnFocusTo: HTMLButtonElement | null) => void;
   onRouteAction?: (route: RecentRoute) => void;
+  onDeleteRecord?: (record: TraceEvent, returnFocusTo: HTMLButtonElement | null) => void;
   locked?: boolean;
 };
 
@@ -29,7 +30,7 @@ const cellClasses = "whitespace-nowrap px-4 py-4";
 // Categories are persisted trace definitions; each row is a complete linking event.
 export default function TraceDataScreen({
   records, types, selectedTypeId, routes, onSelectType, onAddTrace, onDeleteTrace, onCreateInstance,
-  onExport, onExportRoutes, renderPrintAction, onRecordAction, onRouteAction, locked = false,
+  onExport, onExportRoutes, renderPrintAction, onRecordAction, onRouteAction, onDeleteRecord, locked = false,
 }: Props) {
   const isShipping = selectedTypeId === SHIPPING_ROUTES_ID;
   const traceType = isShipping ? "Shipping" : types.find((type) => type.id === selectedTypeId)?.name ?? "Uncategorized";
@@ -41,6 +42,7 @@ export default function TraceDataScreen({
   const [query, setQuery] = useState("");
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [page, setPage] = useState(1);
+  const [expandedId, setExpandedId] = useState<string | null>(null);
 
   const search = query.trim().toLowerCase();
   const filtered = records.filter((record) => (record.trace_type_id ?? "uncategorized") === selectedTypeId &&
@@ -86,6 +88,18 @@ export default function TraceDataScreen({
     });
   }
 
+  function changePage(next: number) {
+    setExpandedId(null);
+    setPage(next);
+  }
+
+  function chooseAction(button: HTMLButtonElement, run: (returnFocusTo: HTMLButtonElement | null) => void) {
+    const returnFocusTo = button.closest("td")?.querySelector("button") ?? null;
+    returnFocusTo?.focus();
+    setExpandedId(null);
+    run(returnFocusTo);
+  }
+
   return (
     <main className="flex min-w-0 flex-col gap-5 p-4 text-gray-900 md:p-6">
       <div>
@@ -96,28 +110,32 @@ export default function TraceDataScreen({
       </div>
 
       <div className="flex flex-col gap-3">
-        <div className="flex flex-wrap items-center gap-3">
-          <div role="group" aria-label="Trace type" className="flex flex-wrap gap-3">
+        <div className="flex flex-col gap-3 lg:flex-row lg:items-start">
+          <div role="group" aria-label="Trace type" className="flex min-w-0 flex-wrap gap-3 lg:flex-1">
             {categories.map((type) => (
               <Button key={type.id} aria-pressed={selectedTypeId === type.id} disabled={locked}
+                className="max-w-full wrap-anywhere"
                 variant={selectedTypeId === type.id ? "primary" : "secondary"}
                 onClick={() => {
                   onSelectType(type.id);
-                  setPage(1);
+                  changePage(1);
                   setSelectedIds(new Set());
                 }}>
                 {type.name}
               </Button>
             ))}
           </div>
-          <Button variant="secondary" disabled={isShipping || !onAddTrace}
-            onClick={onAddTrace}>
-            <span aria-hidden="true">+</span> Add Trace
-          </Button>
-          <Button variant="secondary" disabled={isShipping || !onDeleteTrace}
-            onClick={onDeleteTrace}>
-            <span aria-hidden="true">−</span> Remove Trace
-          </Button>
+          <div role="group" aria-label="Trace actions"
+            className="flex flex-wrap justify-end gap-2 border-t border-gray-300 pt-3 lg:shrink-0 lg:border-l lg:border-t-0 lg:pl-4 lg:pt-0">
+            <Button variant="secondary" disabled={isShipping || !onAddTrace}
+              onClick={onAddTrace}>
+              <span aria-hidden="true">+</span> Add Trace
+            </Button>
+            <Button variant="secondary" disabled={isShipping || !onDeleteTrace}
+              onClick={onDeleteTrace}>
+              <span aria-hidden="true">−</span> Remove Trace
+            </Button>
+          </div>
         </div>
 
         <div className="flex flex-wrap items-center justify-between gap-3">
@@ -127,7 +145,7 @@ export default function TraceDataScreen({
               className="w-full rounded-lg border border-gray-300 bg-white px-4 py-2.5 text-sm font-normal placeholder:text-gray-400"
               onChange={(event) => {
                 setQuery(event.target.value);
-                setPage(1);
+                changePage(1);
                 setSelectedIds(new Set());
               }} />
           </label>
@@ -239,14 +257,37 @@ export default function TraceDataScreen({
                     </td>
                     <td className={`${cellClasses} font-medium`} title={record.link_id}>{record.link_id.slice(-8)}</td>
                     <td className={`${cellClasses} font-medium`} title={record.parent.id}>{traceItemLabel(record.parent)}</td>
-                    <td className={`${cellClasses} max-w-80 whitespace-normal`} title={record.child_item_ids.join(", ")}>{record.children.map(traceItemLabel).join(", ")}</td>
+                    <td className="min-w-40 max-w-80 wrap-anywhere whitespace-normal px-4 py-4"
+                      title={record.child_item_ids.join(", ")}>
+                      {record.children.map(traceItemLabel).join(", ")}
+                    </td>
                     <td className={cellClasses}>{record.actor_name}</td>
                     <td className={cellClasses}>{new Date(record.linked_at).toLocaleString()}</td>
                     <td className={cellClasses}>{record.location_name ?? "—"}</td>
-                    <td className={cellClasses}>
-                      <Button variant="secondary" aria-label={`Details for ${traceType} ${record.link_id}`}
-                        className="grid size-8 place-items-center text-lg" style={{ padding: 0 }}
-                        disabled={!onRecordAction} onClick={() => onRecordAction?.(record)}>⋮</Button>
+                    <td className={`${cellClasses} align-top`}>
+                      <div className="inline-flex min-w-20 flex-col items-start"
+                        onBlur={(event) => {
+                          if (expandedId === record.link_id && !event.currentTarget.contains(event.relatedTarget)) setExpandedId(null);
+                        }}
+                        onKeyDown={(event) => {
+                          if (event.key !== "Escape" || expandedId !== record.link_id) return;
+                          event.currentTarget.querySelector("button")?.focus();
+                          setExpandedId(null);
+                        }}>
+                        <Button variant="secondary" aria-label={`Actions for ${traceType} ${record.link_id}`}
+                          aria-expanded={expandedId === record.link_id}
+                          className="grid size-8 place-items-center text-lg" style={{ padding: 0 }}
+                          disabled={!onRecordAction && !onDeleteRecord}
+                          onClick={() => setExpandedId(expandedId === record.link_id ? null : record.link_id)}>⋮</Button>
+                        {expandedId === record.link_id && (
+                          <div className="mt-1 grid min-w-20 rounded-lg border border-gray-200 bg-white p-1 shadow-sm">
+                            {onRecordAction && <button type="button" className="rounded px-2 py-1.5 text-left hover:bg-gray-100"
+                              onClick={(event) => chooseAction(event.currentTarget, (returnFocusTo) => onRecordAction(record, returnFocusTo))}>Details</button>}
+                            {onDeleteRecord && <button type="button" className="rounded px-2 py-1.5 text-left text-red-700 hover:bg-gray-100"
+                              onClick={(event) => chooseAction(event.currentTarget, (returnFocusTo) => onDeleteRecord(record, returnFocusTo))}>Delete</button>}
+                          </div>
+                        )}
+                      </div>
                     </td>
                   </tr>
                 ))}
@@ -266,13 +307,13 @@ export default function TraceDataScreen({
             <nav aria-label="Records pagination" className="flex items-center gap-2">
               <Button variant="secondary" aria-label="Previous page" disabled={currentPage === 1}
                 className="size-8" style={{ padding: 0 }}
-                onClick={() => setPage(currentPage - 1)}>‹</Button>
+                onClick={() => changePage(currentPage - 1)}>‹</Button>
               <span aria-current="page" className="grid size-8 place-items-center rounded-md bg-primary font-medium text-white">
                 {currentPage}
               </span>
               <Button variant="secondary" aria-label="Next page" disabled={currentPage === pageCount}
                 className="size-8" style={{ padding: 0 }}
-                onClick={() => setPage(currentPage + 1)}>›</Button>
+                onClick={() => changePage(currentPage + 1)}>›</Button>
             </nav>
           </footer>
         </section>

@@ -191,7 +191,7 @@ export default function QRViewPage({
             </form>
           </Card>}
         </TraceScanSummary>}
-        <Link href="/items/new" className="text-center text-sm font-semibold text-primary underline">Register a new item and print its QR code</Link>
+        <Link href="/items/new" className="text-center text-sm font-semibold text-primary underline">Register a new item</Link>
         <Muted className="text-center text-xs font-normal">{online ? "Online" : "Offline"} · {pendingCount ? `${pendingCount} batch(es) waiting to sync` : "All submitted batches synced"}</Muted>
       </section>
       <TruckRouteScanner active={routeMode} client={client} userId={queue.scope.userId} companyId={queue.scope.companyId}

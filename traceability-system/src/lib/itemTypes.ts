@@ -36,7 +36,7 @@ export type ItemTypeSummary = {
   id: string;
   name: string;
   childTypeId: string | null;
-  fields: { id: string; label: string; field_type: FieldType; required: boolean; is_public: boolean }[];
+  fields: { id: string; key: string; label: string; field_type: FieldType; required: boolean; is_public: boolean }[];
   itemCount: number;
 };
 
@@ -130,7 +130,7 @@ type SummaryRow = {
 export async function listItemTypes(client: DbClient): Promise<ItemTypeSummary[]> {
   const { data, error } = await client
     .from("item_types")
-    .select("id, name, child_type_id, field_definitions(id, label, field_type, required, is_public, sort_order), items(count)")
+    .select("id, name, child_type_id, field_definitions(id, key, label, field_type, required, is_public, sort_order), items(count)")
     .order("name");
   if (error) throw new Error(error.message);
   return (data as unknown as SummaryRow[]).map((t) => ({
@@ -139,7 +139,7 @@ export async function listItemTypes(client: DbClient): Promise<ItemTypeSummary[]
     childTypeId: t.child_type_id,
     fields: [...(t.field_definitions ?? [])]
       .sort((a, b) => a.sort_order - b.sort_order)
-      .map(({ id, label, field_type, required, is_public }) => ({ id, label, field_type, required, is_public })),
+      .map(({ id, key, label, field_type, required, is_public }) => ({ id, key, label, field_type, required, is_public })),
     itemCount: t.items?.[0]?.count ?? 0,
   }));
 }

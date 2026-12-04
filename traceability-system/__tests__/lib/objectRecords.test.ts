@@ -1,4 +1,4 @@
-import { fetchObjectRecords, objectRecordsCsv, shortObjectId } from "@/lib/objectRecords";
+import { fetchObjectRecordDetails, fetchObjectRecords, objectRecordsCsv, shortObjectId } from "@/lib/objectRecords";
 
 const id = (number: number) => `00000000-0000-0000-0000-${String(number).padStart(12, "0")}`;
 const record = (number: number) => ({
@@ -49,6 +49,18 @@ it("returns an empty company-scoped result without inventing records", async () 
   const { client, from } = fakeClient([{ data: [], error: null }]);
   expect(await fetchObjectRecords(client, "empty-type")).toEqual([]);
   expect(from).toHaveBeenCalledTimes(1);
+});
+
+it("loads the configured values alongside each record for the Object Records table", async () => {
+  const row = { ...record(1), data: { bin_name: "North Orchard", weight: 0 } };
+  const { client, queries } = fakeClient([{ data: [row], error: null }, { data: [], error: null }]);
+  await expect(fetchObjectRecordDetails(client, "bin-type")).resolves.toEqual([row]);
+  expect(queries[0].select).toHaveBeenCalledWith("id, created_at, data");
+});
+
+it("reports a malformed registration field payload", async () => {
+  const { client } = fakeClient([{ data: [{ ...record(1), data: [] }], error: null }]);
+  await expect(fetchObjectRecordDetails(client, "bin-type")).rejects.toThrow("invalid object fields");
 });
 
 it("rejects a missing type before making any request", async () => {

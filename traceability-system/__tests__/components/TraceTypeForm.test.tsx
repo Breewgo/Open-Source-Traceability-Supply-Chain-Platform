@@ -1,4 +1,5 @@
 /** @jest-environment jsdom */
+import "../helpers/modalDialog";
 import "../helpers/jsdomGlobals";
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import type { SupabaseClient } from "@supabase/supabase-js";
@@ -50,11 +51,15 @@ it("blocks duplicate saves and ignores completion after unmount", async () => {
   let finish!: (value: typeof harvest) => void;
   save.mockReturnValue(new Promise((resolve) => { finish = resolve; }));
   const onSaved = jest.fn();
-  const { unmount } = render(<TraceTypeForm client={client} itemTypes={[parentType, childType]} onSaved={onSaved} onCancel={jest.fn()} />);
+  const onCancel = jest.fn();
+  const { unmount } = render(<TraceTypeForm client={client} itemTypes={[parentType, childType]} onSaved={onSaved} onCancel={onCancel} />);
   fill();
   fireEvent.submit(screen.getByRole("form"));
   fireEvent.submit(screen.getByRole("form"));
   expect(save).toHaveBeenCalledTimes(1);
+  const dialog = screen.getByRole("dialog", { name: "Add Trace" });
+  fireEvent(dialog, new Event("cancel", { cancelable: true }));
+  expect(onCancel).not.toHaveBeenCalled();
   unmount();
   await act(async () => finish(harvest));
   expect(onSaved).not.toHaveBeenCalled();
