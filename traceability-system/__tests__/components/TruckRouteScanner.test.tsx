@@ -1,7 +1,7 @@
 /**
  * @jest-environment jsdom
  */
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import TruckRouteScanner from "@/components/TruckRouteScanner";
 import { memoryQueue } from "../helpers/memoryQueue";
 import type { SupabaseClient } from "@supabase/supabase-js";
@@ -79,6 +79,39 @@ it("records ordered truck locations and saves pending item scans when finalizing
   expect(scans).toHaveLength(2);
   expect(scans[0].trip_stop_id).not.toBe(scans[1].trip_stop_id);
   expect(onQueued).toHaveBeenCalled();
+});
+
+it("restores the active stop and unsaved scans after the scanner unmounts", async () => {
+  const queue = memoryQueue();
+  const props = {
+    active: true,
+    client: truckClient(),
+    userId: "user-1",
+    companyId: "co-1",
+    queue,
+    pendingCount: 0,
+    online: true,
+    onQueued: jest.fn(),
+    onBack: jest.fn(),
+  };
+  const scanner = render(<TruckRouteScanner {...props} />);
+
+  fireEvent.click(screen.getByRole("button", { name: "Start route" }));
+  await act(async () => showToCamera(TRUCK_A));
+  await waitFor(() => expect(screen.getByText("Current location · UC Merced")).toBeTruthy());
+  await act(async () => showToCamera(BIN));
+  await waitFor(() => expect(screen.getByText("1 Scan")).toBeTruthy());
+  scanner.unmount();
+
+  render(<TruckRouteScanner {...props} />);
+
+  await waitFor(() => expect(screen.getByText("Current location · UC Merced")).toBeTruthy());
+  expect(screen.getByText("1 Scan")).toBeTruthy();
+  await act(async () => fireEvent.click(screen.getByRole("button", { name: "Finish route" })));
+
+  const scans = await queue.list();
+  expect(scans).toHaveLength(1);
+  expect(scans[0].item_id).toBe(BIN);
 });
 
 it("keeps a bad truck QR in truck-selection mode and displays its error", async () => {

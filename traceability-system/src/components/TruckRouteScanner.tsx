@@ -1,7 +1,7 @@
 "use client";
 
 import dynamic from "next/dynamic";
-import { useCallback, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import Button from "@/components/ButtonMobile";
 import { ErrorText, Input, Label, Muted } from "@/components/ui";
 import { newRouteSession, newScan, newTrip, newTripStop, type QueuedScan, type QueuedTrip, type QueuedTripStop, type ScanQueue } from "@/lib/scanQueue";
@@ -23,6 +23,69 @@ type Props = {
   onBack: () => void;
 };
 type ItemField = { key: string; label: string };
+type RouteDraft = {
+  routeSessionId: string;
+  trip: QueuedTrip | null;
+  stop: QueuedTripStop | null;
+  scans: QueuedScan[];
+};
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null;
+}
+
+function isQueuedTrip(value: unknown): value is QueuedTrip {
+  if (!isRecord(value)) return false;
+  return (
+    typeof value.id === "string" &&
+    typeof value.route_session_id === "string" &&
+    typeof value.company_id === "string" &&
+    typeof value.truck_item_id === "string" &&
+    typeof value.created_by === "string" &&
+    typeof value.started_at === "string" &&
+    typeof value.attempts === "number" &&
+    (value.last_error === null || typeof value.last_error === "string")
+  );
+}
+
+function isQueuedTripStop(value: unknown): value is QueuedTripStop {
+  if (!isRecord(value)) return false;
+  return (
+    typeof value.id === "string" &&
+    typeof value.trip_id === "string" &&
+    typeof value.stop_order === "number" &&
+    typeof value.label === "string" &&
+    typeof value.recorded_at === "string" &&
+    typeof value.created_by === "string" &&
+    typeof value.attempts === "number" &&
+    (value.last_error === null || typeof value.last_error === "string")
+  );
+}
+
+function isQueuedScan(value: unknown): value is QueuedScan {
+  if (!isRecord(value)) return false;
+  return (
+    typeof value.id === "string" &&
+    typeof value.item_id === "string" &&
+    typeof value.scanned_by === "string" &&
+    typeof value.company_id === "string" &&
+    typeof value.scanned_at === "string" &&
+    typeof value.attempts === "number" &&
+    (value.last_error === null || typeof value.last_error === "string") &&
+    (value.trip_stop_id === null || typeof value.trip_stop_id === "string")
+  );
+}
+
+function isRouteDraft(value: unknown): value is RouteDraft {
+  if (!isRecord(value)) return false;
+  return (
+    typeof value.routeSessionId === "string" &&
+    (value.trip === null || isQueuedTrip(value.trip)) &&
+    (value.stop === null || isQueuedTripStop(value.stop)) &&
+    Array.isArray(value.scans) &&
+    value.scans.every(isQueuedScan)
+  );
+}
 
 function readLocationName(data: unknown, fields: ItemField[] = []) {
   if (typeof data !== "object" || data === null) return "";
@@ -63,11 +126,13 @@ export default function TruckRouteScanner({
   onBack,
 }: Props) {
   const storageKey = `trace-route-session:${companyId}:${userId}`;
+  const draftStorageKey = `${storageKey}:draft`;
   const getSnapshot = useCallback(() => window.sessionStorage.getItem(storageKey), [storageKey]);
   const routeId = useSyncExternalStore(subscribe, getSnapshot, serverSnapshot);
   const [trip, setTrip] = useState<QueuedTrip | null>(null);
   const [stop, setStop] = useState<QueuedTripStop | null>(null);
   const [scans, setScans] = useState<QueuedScan[]>([]);
+  const [restoredRouteId, setRestoredRouteId] = useState<string | null>(null);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [manualId, setManualId] = useState("");
@@ -80,6 +145,90 @@ export default function TruckRouteScanner({
   const lastTruckId = useRef<string | null>(null);
   const tripRef = useRef<QueuedTrip | null>(null);
   const stopRef = useRef<QueuedTripStop | null>(null);
+
+  const persistRouteDraft = useCallback((
+    routeSessionId: string,
+    currentTrip: QueuedTrip | null,
+    currentStop: QueuedTripStop | null,
+    pendingScans: QueuedScan[]
+  ) => {
+    try {
+      window.sessionStorage.setItem(
+        draftStorageKey,
+        JSON.stringify({
+          routeSessionId,
+          trip: currentTrip,
+          stop: currentStop,
+          scans: pendingScans,
+        } satisfies RouteDraft)
+      );
+    } catch (cause) {
+      setError(`Couldn't save the active route draft: ${cause instanceof Error ? cause.message : String(cause)}`);
+    }
+  }, [draftStorageKey]);
+
+  useEffect(() => {
+    let cancelled = false;
+    tripRef.current = null;
+    stopRef.current = null;
+    if (routeId === null) return () => { cancelled = true; };
+    const currentRouteId = routeId;
+
+    async function restoreRouteDraft() {
+      let draft: RouteDraft | null = null;
+      let restoreError = "";
+      try {
+        const raw = window.sessionStorage.getItem(draftStorageKey);
+        if (raw) {
+          const parsed: unknown = JSON.parse(raw);
+          if (!isRouteDraft(parsed)) throw new Error("The saved route draft is invalid.");
+          if (parsed.routeSessionId === currentRouteId) draft = parsed;
+        }
+      } catch (cause) {
+        restoreError = `Couldn't restore the saved route draft: ${
+          cause instanceof Error ? cause.message : String(cause)
+        }`;
+      }
+
+      try {
+        const [queuedTrips, queuedStops] = await Promise.all([queue.listTrips(), queue.listStops()]);
+        if (cancelled) return;
+        const routeTrips = queuedTrips
+          .filter((entry) => entry.route_session_id === currentRouteId)
+          .sort((a, b) => a.started_at.localeCompare(b.started_at));
+        const restoredTrip =
+          draft?.trip?.route_session_id === currentRouteId
+            ? draft.trip
+            : routeTrips[routeTrips.length - 1] ?? null;
+        const routeStops = restoredTrip
+          ? queuedStops
+              .filter((entry) => entry.trip_id === restoredTrip.id)
+              .sort((a, b) => a.stop_order - b.stop_order)
+          : [];
+        const restoredStop =
+          draft?.stop?.trip_id === restoredTrip?.id
+            ? draft.stop
+            : routeStops[routeStops.length - 1] ?? null;
+
+        tripRef.current = restoredTrip;
+        stopRef.current = restoredStop;
+        setTrip(restoredTrip);
+        setStop(restoredStop);
+        setScans(draft?.scans ?? []);
+        setError(restoreError);
+        persistRouteDraft(currentRouteId, restoredTrip, restoredStop, draft?.scans ?? []);
+      } catch (cause) {
+        if (!cancelled) {
+          setError(`Couldn't restore the active route: ${cause instanceof Error ? cause.message : String(cause)}`);
+        }
+      } finally {
+        if (!cancelled) setRestoredRouteId(currentRouteId);
+      }
+    }
+
+    void restoreRouteDraft();
+    return () => { cancelled = true; };
+  }, [draftStorageKey, persistRouteDraft, queue, routeId]);
 
   function chooseTruck() {
     if (loadingRef.current || pickingRef.current) return;
@@ -129,12 +278,12 @@ export default function TruckRouteScanner({
       }
 
       let routeSessionId = window.sessionStorage.getItem(storageKey);
+      let createdRoute = false;
       if (!routeSessionId) {
         const route = newRouteSession({ userId, companyId });
         await queue.enqueueRouteSession(route);
         routeSessionId = route.id;
-        window.sessionStorage.setItem(storageKey, route.id);
-        window.dispatchEvent(new Event(ROUTE_SESSION_EVENT));
+        createdRoute = true;
       }
       const nextTrip = newTrip({ truckItemId: id, userId, companyId, routeSessionId });
       await queue.enqueueTrip(nextTrip);
@@ -144,10 +293,15 @@ export default function TruckRouteScanner({
       stopRef.current = nextStop;
       setTrip(nextTrip);
       setStop(nextStop);
+      setError("");
+      if (createdRoute) {
+        window.sessionStorage.setItem(storageKey, routeSessionId);
+        window.dispatchEvent(new Event(ROUTE_SESSION_EVENT));
+      }
+      persistRouteDraft(routeSessionId, nextTrip, nextStop, scans);
       pickingRef.current = false;
       setPickingTruck(false);
       setNotice(`${locationName} added to this route.`);
-      setError("");
       onQueued();
     } catch (cause) {
       setError(`Couldn't add this truck location: ${cause instanceof Error ? cause.message : String(cause)}`);
@@ -155,7 +309,7 @@ export default function TruckRouteScanner({
       loadingRef.current = false;
       setLoadingTruck(false);
     }
-  }, [client, companyId, onQueued, queue, storageKey, userId]);
+  }, [client, companyId, onQueued, persistRouteDraft, queue, scans, storageKey, userId]);
 
   const scan = useCallback((value: string) => {
     const id = parseItemId(value);
@@ -164,6 +318,7 @@ export default function TruckRouteScanner({
       return false;
     }
     if (loadingRef.current) return false;
+    if (routeId && restoredRouteId !== routeId) return false;
     if (pickingRef.current) {
       if (lastTruckId.current === id) return false;
       lastTruckId.current = id;
@@ -182,15 +337,18 @@ export default function TruckRouteScanner({
       companyId,
       tripStopId: stopRef.current?.id ?? null,
     });
-    setScans((current) =>
-      current.some((item) => item.item_id === id && item.trip_stop_id === next.trip_stop_id)
-        ? current
-        : [...current, next]
-    );
     setError("");
     setNotice("");
+    const alreadyScanned = scans.some((item) => item.item_id === id && item.trip_stop_id === next.trip_stop_id);
+    if (!alreadyScanned) {
+      const pendingScans = [...scans, next];
+      setScans(pendingScans);
+      if (routeId && tripRef.current && stopRef.current) {
+        persistRouteDraft(routeId, tripRef.current, stopRef.current, pendingScans);
+      }
+    }
     return true;
-  }, [addTruck, companyId, routeId, userId]);
+  }, [addTruck, companyId, persistRouteDraft, restoredRouteId, routeId, scans, userId]);
 
   function addManual() {
     if (scan(manualId)) setManualId("");
@@ -211,14 +369,18 @@ export default function TruckRouteScanner({
     } catch (cause) {
       setError(`Couldn't save scans on this device: ${cause instanceof Error ? cause.message : String(cause)}`);
     } finally {
-      setScans((current) => current.filter((item) => !saved.has(item.id)));
+      const remaining = scans.filter((item) => !saved.has(item.id));
+      setScans(remaining);
+      if (routeId && restoredRouteId === routeId) {
+        persistRouteDraft(routeId, trip, stop, remaining);
+      }
       setSaving(false);
     }
   }
 
   async function finishRoute() {
     const id = window.sessionStorage.getItem(storageKey);
-    if (!id || finalizing || loadingRef.current || pickingRef.current) return;
+    if (!id || id !== routeId || restoredRouteId !== routeId || finalizing || loadingRef.current || pickingRef.current) return;
     setFinalizing(true);
     const pending = scans;
     const saved = new Set<string>();
@@ -228,7 +390,9 @@ export default function TruckRouteScanner({
         saved.add(item.id);
       }
       await queue.finalizeRouteSession(id, new Date().toISOString());
+      setRestoredRouteId(null);
       setScans((current) => current.filter((item) => !saved.has(item.id)));
+      window.sessionStorage.removeItem(draftStorageKey);
       window.sessionStorage.removeItem(storageKey);
       window.dispatchEvent(new Event(ROUTE_SESSION_EVENT));
       tripRef.current = null;
@@ -247,6 +411,8 @@ export default function TruckRouteScanner({
       setFinalizing(false);
     }
   }
+
+  const restoringRoute = Boolean(routeId && restoredRouteId !== routeId);
 
   return (
     <section hidden={!active} className="flex flex-col gap-4">
@@ -267,10 +433,10 @@ export default function TruckRouteScanner({
       {routeId ? (
         <div className="flex flex-col gap-2">
           {trip && stop && <p className="text-sm font-medium">Current location · {stop.label}</p>}
-          <Button variant="secondary" onClick={chooseTruck} disabled={pickingTruck || loadingTruck}>
-            {loadingTruck ? "Loading truck…" : pickingTruck ? "Awaiting truck scan…" : "Add truck location"}
+          <Button variant="secondary" onClick={chooseTruck} disabled={restoringRoute || pickingTruck || loadingTruck}>
+            {restoringRoute ? "Restoring route…" : loadingTruck ? "Loading truck…" : pickingTruck ? "Awaiting truck scan…" : "Add truck location"}
           </Button>
-          <Button variant="secondary" onClick={finishRoute} disabled={finalizing || pickingTruck || loadingTruck}>
+          <Button variant="secondary" onClick={finishRoute} disabled={restoringRoute || finalizing || pickingTruck || loadingTruck}>
             {finalizing ? "Finalizing route…" : "Finish route"}
           </Button>
         </div>
