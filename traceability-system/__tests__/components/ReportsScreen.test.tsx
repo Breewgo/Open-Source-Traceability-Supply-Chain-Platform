@@ -88,6 +88,15 @@ it("lists open customer reports, with the item and how to reply", async () => {
   expect(screen.getByRole("button", { name: /Employees/ }).textContent).toContain("1");
 });
 
+it("passes the open counts on, e.g. to the dashboard's badge", async () => {
+  const onOpenCounts = jest.fn();
+  render(<ReportsScreen client={client} onOpenCounts={onOpenCounts} />);
+  await screen.findByText("Brown arils");
+  expect(onOpenCounts).toHaveBeenLastCalledWith({ customer: 1, employee: 1 });
+  await click(screen.getByRole("button", { name: /^Mark resolved: Damaged or spoiled/ }));
+  expect(onOpenCounts).toHaveBeenLastCalledWith({ customer: 0, employee: 1 });
+});
+
 it("asks the database for each inbox, status and search", async () => {
   render(<ReportsScreen client={client} />);
   await screen.findByText("Brown arils");

@@ -38,9 +38,25 @@ jest.mock("@/components/ItemTypesScreen", () => ({
     </>
   ),
 }));
+let mockOpenReports: number | null = null;
+const mockSetOpen = jest.fn();
+const mockPaused: boolean[] = [];
+let mockMounts = 0;
+jest.mock("@/lib/useOpenReportCount", () => ({
+  useOpenReportCount: (_client: unknown, options?: { paused?: boolean }) => {
+    jest.requireActual<typeof import("react")>("react").useState(() => ++mockMounts);
+    mockPaused.push(Boolean(options?.paused));
+    return { count: mockOpenReports, set: mockSetOpen };
+  },
+}));
 jest.mock("@/components/ReportsScreen", () => ({
   __esModule: true,
-  default: () => <h1>Reports inbox</h1>,
+  default: ({ onOpenCounts }: { onOpenCounts?: (c: { customer: number; employee: number }) => void }) => (
+    <>
+      <h1>Reports inbox</h1>
+      <button onClick={() => onOpenCounts?.({ customer: 1, employee: 1 })}>report counts loaded</button>
+    </>
+  ),
 }));
 jest.mock("@/components/TeamScreen", () => ({
   __esModule: true,
@@ -253,4 +269,51 @@ it("shows customer reports and employee requests under Reports", () => {
   fireEvent.click(screen.getByRole("button", { name: "Reports" }));
   expect(screen.getByRole("heading", { name: "Reports inbox" })).toBeTruthy();
   expect(window.location.search).toBe("?section=reports");
+});
+
+it("shows how many reports are open on the Reports button", () => {
+  mockOpenReports = 3;
+  try {
+    render(<AdminHome />);
+    const reports = screen.getByRole("button", { name: "Reports (3 open)" });
+    expect(reports.textContent).toBe("Reports3 (3 open)");
+    fireEvent.click(reports);
+    fireEvent.click(screen.getByRole("button", { name: "report counts loaded" }));
+    expect(mockSetOpen).toHaveBeenCalledWith({ customer: 1, employee: 1 }); // the inbox keeps the badge current
+  } finally {
+    mockOpenReports = null;
+  }
+});
+
+it("shows no badge when nothing is open", () => {
+  mockOpenReports = 0;
+  try {
+    render(<AdminHome />);
+    expect(screen.getByRole("button", { name: "Reports" })).toBeTruthy();
+  } finally {
+    mockOpenReports = null;
+  }
+});
+
+it("pauses the badge's own checks only while the Reports screen is showing", () => {
+  render(<AdminHome />);
+  const last = () => mockPaused[mockPaused.length - 1];
+  expect(last()).toBe(false);
+  fireEvent.click(screen.getByRole("button", { name: "Reports" }));
+  expect(last()).toBe(true);
+  openAccount();
+  fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+  expect(last()).toBe(false); // the Reports screen isn't mounted behind Settings
+  fireEvent.click(screen.getByRole("button", { name: "Trace Data" }));
+  expect(last()).toBe(false);
+});
+
+it("starts the count fresh for a different account", () => {
+  const { rerender } = render(<AdminHome />);
+  const before = mockMounts;
+  rerender(<AdminHome />);
+  expect(mockMounts).toBe(before); // same person: kept
+  profile = { ...profile, id: "admin-2" };
+  rerender(<AdminHome />);
+  expect(mockMounts).toBe(before + 1);
 });

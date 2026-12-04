@@ -19,7 +19,14 @@ const sources: { id: Source; label: string }[] = [
 ];
 const cell = "px-4 py-4 align-top";
 
-export default function ReportsScreen({ client }: { client: SupabaseClient }) {
+export default function ReportsScreen({
+  client,
+  onOpenCounts,
+}: {
+  client: SupabaseClient;
+  /** Told the open counts whenever they're loaded, e.g. for the dashboard's nav badge. */
+  onOpenCounts?: (counts: Record<Source, number>) => void;
+}) {
   const [reports, setReports] = useState<Report[] | null>(null);
   const [more, setMore] = useState(false);
   const [counts, setCounts] = useState<Record<Source, number> | null>(null);
@@ -67,13 +74,14 @@ export default function ReportsScreen({ client }: { client: SupabaseClient }) {
         setReports(rows);
         setMore(hasMore);
         setCounts(open);
+        onOpenCounts?.(open);
         setLoadError("");
       } catch (e) {
         if (ticket !== latest.current) return;
         setLoadError(e instanceof Error ? e.message : String(e));
       }
     },
-    [client, source, status, search],
+    [client, source, status, search, onOpenCounts],
   );
 
   useEffect(() => {

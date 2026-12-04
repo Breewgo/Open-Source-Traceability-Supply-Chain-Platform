@@ -18,6 +18,7 @@ export function fakeAuthClient({
     profile,
     signInCalls: [] as unknown[],
     signedOut: false,
+    signOutScope: null as string | null,
     updateCalls: [] as unknown[],
     resetCalls: [] as unknown[],
   };
@@ -46,8 +47,9 @@ export function fakeAuthClient({
         state.resetCalls.push({ email, options });
         return { data: {}, error: resetError };
       },
-      async signOut() {
+      async signOut(options?: { scope?: string }) {
         state.signedOut = true;
+        state.signOutScope = options?.scope ?? "global";
         state.session = null;
         listeners.forEach((l) => l("SIGNED_OUT", null));
         return { error: null };

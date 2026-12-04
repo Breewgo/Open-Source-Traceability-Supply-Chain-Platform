@@ -4,6 +4,7 @@ import { useEffect, useMemo, useSyncExternalStore } from "react";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { LinkQueue } from "./linkQueue";
 import { parseItemId } from "./qr";
+import type { ScanEvent } from "./scanFeedback";
 import { lookupScannedItem, readScanCatalog, refreshScanCatalog, type ScanCatalog } from "./scanCatalog";
 import { newTraceScanDraft, readTraceScanDraft, saveTraceScanDraft, updateBatchItems, type TraceScanDraft } from "./traceScanDrafts";
 import type { TraceType } from "./traceData";
@@ -46,6 +47,13 @@ class TraceScanner {
   connection = (online: boolean) => { this.online = online; };
   subscribe = (listener: () => void) => { this.listeners.add(listener); return () => { this.listeners.delete(listener); }; };
   snapshot = () => this.state;
+  /** Told how each scan went, for vibration/sound feedback (see scanFeedback.ts). */
+  private onOutcome: ((outcome: ScanEvent, code: string) => void) | null = null;
+  private adding = new Set<string>(); // items between appearing in the batch and their save finishing
+  listenForOutcomes = (listener: ((outcome: ScanEvent, code: string) => void) | null) => { this.onOutcome = listener; };
+  private outcome(outcome: ScanEvent, code: string) {
+    try { this.onOutcome?.(outcome, code); } catch { /* feedback must never break scanning */ }
+  }
   emit(patch: Partial<State>) {
     if (!this.active) return;
     this.state = { ...this.state, ...patch };
@@ -130,17 +138,29 @@ class TraceScanner {
     const phase = manualPhase ?? this.state.phase;
     if (!this.active || !batch || !phase || this.state.loading || this.state.saving || this.state.storageError || !this.valid()) return false;
     const id = parseItemId(value);
-    if (!id) { this.emit({ error: "That isn't an item QR code or UUID." }); return false; }
-    if (phase === "children" && !batch.parent) { this.emit({ error: "Scan the parent item first." }); return false; }
-    if (phase === "children" && (id === batch.parent?.id || batch.children.some((item) => item.id === id))) return true;
+    if (!id) { this.emit({ error: "That isn't an item QR code or UUID." }); this.outcome("rejected", value); return false; }
+    if (phase === "children" && !batch.parent) { this.emit({ error: "Scan the parent item first." }); this.outcome("rejected", value); return false; }
+    // Already in the batch. The parent's code often stays in the camera frame while children
+    // are scanned, so only a repeated child gets the "already added" buzz.
+    if (phase === "children" && id === batch.parent?.id) return true;
+    if (phase === "children" && batch.children.some((item) => item.id === id)) {
+      // Not while it's still being added: the camera keeps seeing it during the save.
+      this.outcome(this.adding.has(id) ? "seen" : "duplicate", id);
+      return true;
+    }
     const epoch = this.epoch;
     const key = `${epoch}:${phase}:${id}`;
-    if (this.pending.has(key) || (phase === "parent" && this.pending.size)) return false;
+    if (this.pending.has(key) || (phase === "parent" && this.pending.size)) {
+      this.outcome("seen", id); // still being looked up
+      return false;
+    }
+    this.outcome("seen", id); // starting a lookup counts as a sighting too
     this.pending.add(key);
     this.emit({ checking: this.pending.size, error: "", notice: "" });
     const expected = phase === "parent" ? { id: batch.traceType.parent_type_id, name: batch.traceType.parent_name }
       : { id: batch.traceType.child_type_id!, name: batch.traceType.child_name ?? "Item" };
     const scannedAt = new Date();
+    let marked = false; // only this call's own mark is cleared below
     try {
       const item = await lookupScannedItem(this.client, this.queue.scope, id, expected, this.online, scannedAt);
       if (!this.active || epoch !== this.epoch || this.state.storageError) return false;
@@ -150,14 +170,19 @@ class TraceScanner {
       }
       const next = phase === "parent" ? updateBatchItems(current, item, current.children)
         : updateBatchItems(current, current.parent, current.children.some((child) => child.id === id) ? current.children : [...current.children, item]);
+      this.adding.add(id);
+      marked = true;
       const saving = this.persist(next);
       if (phase === "parent" && this.state.phase === "parent") this.emit({ phase: "children" });
       await saving;
+      if (this.active && epoch === this.epoch) this.outcome("added", id);
       return true;
     } catch (cause) {
-      if (this.active && epoch === this.epoch) this.emit({ error: message(cause) });
+      if (this.active && epoch === this.epoch) { this.emit({ error: message(cause) }); this.outcome("rejected", id); }
+      else if (this.active && this.state.storageError) this.outcome("rejected", id); // the draft couldn't be saved
       return false; // Retained draft/error is the recovery path, including storage failures.
     } finally {
+      if (marked) this.adding.delete(id);
       this.pending.delete(key);
       this.emit({ checking: this.pending.size });
     }
@@ -215,10 +240,15 @@ class TraceScanner {
   };
 }
 
-export function useTraceScanner({ client, queue, online, onQueued }: {
+export function useTraceScanner({ client, queue, online, onQueued, onOutcome }: {
   client: SupabaseClient; queue: LinkQueue; online: boolean; onQueued: () => void;
+  onOutcome?: (outcome: ScanEvent, code: string) => void;
 }) {
   const controller = useMemo(() => new TraceScanner(client, queue, onQueued), [client, queue, onQueued]);
+  useEffect(() => {
+    controller.listenForOutcomes(onOutcome ?? null);
+    return () => controller.listenForOutcomes(null);
+  }, [controller, onOutcome]);
   const state = useSyncExternalStore(controller.subscribe, controller.snapshot, controller.snapshot);
   useEffect(() => { controller.start(); return controller.stop; }, [controller]);
   useEffect(() => {

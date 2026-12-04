@@ -2,7 +2,7 @@
  * @jest-environment jsdom
  */
 import "../helpers/jsdomGlobals";
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, act, fireEvent, render, screen } from "@testing-library/react";
 import HistoryView from "@/app/employee/HistoryView";
 import SettingsView from "@/app/employee/SettingsView";
 import { queued } from "../helpers/traceScanFixtures";
@@ -55,6 +55,19 @@ describe("Settings", () => {
     expect(screen.getByRole("alert").textContent).toMatch(/Failed to fetch/);
     fireEvent.click(screen.getByRole("button", { name: "Sync now" }));
     expect(onSyncNow).toHaveBeenCalled();
+  });
+
+  it("turns the scan beep off and on, and remembers it on this device", () => {
+    localStorage.clear();
+    render(<SettingsView {...base} />);
+    const beep = screen.getByRole("switch", { name: /Beep when scanning/ }) as HTMLInputElement;
+    expect(beep.checked).toBe(true); // on by default
+    fireEvent.click(beep);
+    expect(beep.checked).toBe(false);
+    expect(localStorage.getItem("traceability.scanSound")).toBe("off");
+    cleanup();
+    render(<SettingsView {...base} />);
+    expect((screen.getByRole("switch", { name: /Beep when scanning/ }) as HTMLInputElement).checked).toBe(false);
   });
 
   it("disables Sync now while offline", () => {
