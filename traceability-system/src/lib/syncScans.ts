@@ -109,7 +109,7 @@ export async function syncScans({
     "route_sessions",
     routeSessions,
     (route) => ({ ...toRouteSessionRow(route), finalized_at: null }),
-    false,
+    true,
     () => false
   );
   if (routeSessionsReady) {

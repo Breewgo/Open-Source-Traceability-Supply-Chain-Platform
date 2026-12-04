@@ -83,6 +83,7 @@ describe("syncScans", () => {
       "trip_stops",
       "scans",
     ]);
+    expect(client.calls[0].options).toEqual({ onConflict: "id", ignoreDuplicates: true });
     expect(await queue.listRouteSessions()).toHaveLength(1);
     expect(await queue.listTrips()).toHaveLength(0);
 
@@ -93,6 +94,7 @@ describe("syncScans", () => {
     expect(client.calls[4]).toMatchObject({
       table: "route_sessions",
       row: { id: route.id, finalized_at: null },
+      options: { onConflict: "id", ignoreDuplicates: true },
     });
     expect(client.calls[5]).toMatchObject({
       table: "route_sessions",
