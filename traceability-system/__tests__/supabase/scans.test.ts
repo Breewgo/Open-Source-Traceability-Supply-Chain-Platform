@@ -183,14 +183,14 @@ describe("trace_stops() for the public consumer map", () => {
           ('00000000-0000-4000-8000-00000000a206', '00000000-0000-4000-8000-00000000a303', '${COMPANY_ID}', '00000000-0000-4000-8000-00000000a106', '${EMPLOYEE_ID}', '2026-11-22T06:00:00Z')
       `);
       await tx.exec(`
-        insert into trip_stops (id, trip_id, stop_order, label, recorded_at, created_by) values
-          ('00000000-0000-4000-8000-00000000a401', '00000000-0000-4000-8000-00000000a201', 1, 'Old home', '2026-11-18T16:00:00Z', '${EMPLOYEE_ID}'),
-          ('00000000-0000-4000-8000-00000000a402', '00000000-0000-4000-8000-00000000a202', 1, 'Old UCSD', '2026-11-18T17:00:00Z', '${EMPLOYEE_ID}'),
-          ('00000000-0000-4000-8000-00000000a403', '00000000-0000-4000-8000-00000000a203', 1, 'Current home', '2026-11-22T04:00:00Z', '${EMPLOYEE_ID}'),
-          ('00000000-0000-4000-8000-00000000a404', '00000000-0000-4000-8000-00000000a203', 2, 'Pickup location', '2026-11-22T04:05:00Z', '${EMPLOYEE_ID}'),
-          ('00000000-0000-4000-8000-00000000a405', '00000000-0000-4000-8000-00000000a204', 1, 'UCSC', '2026-11-22T04:10:00Z', '${EMPLOYEE_ID}'),
-          ('00000000-0000-4000-8000-00000000a406', '00000000-0000-4000-8000-00000000a205', 1, 'UCLA', '2026-11-22T04:20:00Z', '${EMPLOYEE_ID}'),
-          ('00000000-0000-4000-8000-00000000a407', '00000000-0000-4000-8000-00000000a206', 1, 'Unfinished route', '2026-11-22T06:00:00Z', '${EMPLOYEE_ID}')
+        insert into trip_stops (id, trip_id, stop_order, label, latitude, longitude, recorded_at, created_by) values
+          ('00000000-0000-4000-8000-00000000a401', '00000000-0000-4000-8000-00000000a201', 1, 'Old home', null, null, '2026-11-18T16:00:00Z', '${EMPLOYEE_ID}'),
+          ('00000000-0000-4000-8000-00000000a402', '00000000-0000-4000-8000-00000000a202', 1, 'Old UCSD', null, null, '2026-11-18T17:00:00Z', '${EMPLOYEE_ID}'),
+          ('00000000-0000-4000-8000-00000000a403', '00000000-0000-4000-8000-00000000a203', 1, 'Current home', null, null, '2026-11-22T04:00:00Z', '${EMPLOYEE_ID}'),
+          ('00000000-0000-4000-8000-00000000a404', '00000000-0000-4000-8000-00000000a203', 2, 'Pickup location', 38.5, -121.4, '2026-11-22T04:05:00Z', '${EMPLOYEE_ID}'),
+          ('00000000-0000-4000-8000-00000000a405', '00000000-0000-4000-8000-00000000a204', 1, 'UCSC', null, null, '2026-11-22T04:10:00Z', '${EMPLOYEE_ID}'),
+          ('00000000-0000-4000-8000-00000000a406', '00000000-0000-4000-8000-00000000a205', 1, 'UCLA', null, null, '2026-11-22T04:20:00Z', '${EMPLOYEE_ID}'),
+          ('00000000-0000-4000-8000-00000000a407', '00000000-0000-4000-8000-00000000a206', 1, 'Unfinished route', null, null, '2026-11-22T06:00:00Z', '${EMPLOYEE_ID}')
       `);
       await tx.exec(`
         insert into scans (id, company_id, item_id, trip_stop_id, scanned_by, scanned_at) values
@@ -202,9 +202,21 @@ describe("trace_stops() for the public consumer map", () => {
           ('00000000-0000-4000-8000-00000000a506', '${COMPANY_ID}', '${TEST_BIN_ID}', '00000000-0000-4000-8000-00000000a407', '${EMPLOYEE_ID}', '2026-11-22T06:01:00Z')
       `);
     });
+    await db.exec(`
+      update items
+      set data = '{"location":"Changed truck name","street":"999 Changed St"}'::jsonb
+      where id = '00000000-0000-4000-8000-00000000a103'
+    `);
 
-    const { rows } = await db.query<{ trip_id: string; id: string; recorded_at: string }>(
-      `select trip_id::text, id::text, recorded_at::text
+    const { rows } = await db.query<{
+      trip_id: string;
+      id: string;
+      label: string;
+      latitude: number | null;
+      longitude: number | null;
+      recorded_at: string;
+    }>(
+      `select trip_id::text, id::text, label, latitude, longitude, recorded_at::text
        from public.trace_stops($1)
        order by recorded_at`,
       [TEST_BIN_ID]
@@ -213,16 +225,25 @@ describe("trace_stops() for the public consumer map", () => {
       {
         trip_id: "00000000-0000-4000-8000-00000000a203",
         id: "00000000-0000-4000-8000-00000000a404",
+        label: "Pickup location",
+        latitude: 38.5,
+        longitude: -121.4,
         recorded_at: "2026-11-22 04:05:00+00",
       },
       {
         trip_id: "00000000-0000-4000-8000-00000000a204",
         id: "00000000-0000-4000-8000-00000000a405",
+        label: "UCSC",
+        latitude: null,
+        longitude: null,
         recorded_at: "2026-11-22 04:10:00+00",
       },
       {
         trip_id: "00000000-0000-4000-8000-00000000a205",
         id: "00000000-0000-4000-8000-00000000a406",
+        label: "UCLA",
+        latitude: null,
+        longitude: null,
         recorded_at: "2026-11-22 04:20:00+00",
       },
     ]);

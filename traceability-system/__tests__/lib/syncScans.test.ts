@@ -164,6 +164,8 @@ describe("syncScans", () => {
       tripId: trip.id,
       order: 1,
       label: "Farm",
+      latitude: 38.5,
+      longitude: -121.4,
       userId: "user-1",
     });
     const scan = newScan({
@@ -181,8 +183,11 @@ describe("syncScans", () => {
 
     expect(result).toEqual({ synced: 3, failed: 0, skipped: false });
     expect(client.calls.map((call) => call.table)).toEqual(["trips", "trip_stops", "scans"]);
-    expect(client.calls[1].row).not.toHaveProperty("latitude");
-    expect(client.calls[1].row).not.toHaveProperty("longitude");
+    expect(client.calls[1].row).toMatchObject({
+      label: "Farm",
+      latitude: 38.5,
+      longitude: -121.4,
+    });
     expect(client.calls[2].row).toMatchObject({ id: scan.id, trip_stop_id: stop.id });
   });
 

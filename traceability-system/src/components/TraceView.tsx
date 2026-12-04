@@ -27,21 +27,9 @@ function detailValue(value: unknown): string {
   return typeof value === "string" || typeof value === "number" ? String(value) : "";
 }
 
-function isValidLocation(stop: TraceMapStop): boolean {
-  return (
-    Number.isFinite(stop.latitude) &&
-    Number.isFinite(stop.longitude) &&
-    stop.latitude >= -90 &&
-    stop.latitude <= 90 &&
-    stop.longitude >= -180 &&
-    stop.longitude <= 180
-  );
-}
-
 export function journeyOf(trace: Trace, mapStops: TraceMapStop[] = []): Stop[] {
-  const validStops = mapStops.filter(isValidLocation);
-  const mapLabels = new Set(validStops.map((stop) => stop.label.trim().toLowerCase()));
-  const locations: Stop[] = validStops.map((stop, index) => {
+  const mapLabels = new Set(mapStops.map((stop) => stop.label.trim().toLowerCase()));
+  const locations: Stop[] = mapStops.map((stop, index) => {
     const at = stop.recordedAt || trace.created_at;
     return {
       key: `location-${stop.id}`,

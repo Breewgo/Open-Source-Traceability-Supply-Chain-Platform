@@ -25,11 +25,6 @@ async function ItemTrace({ params }: { params: PageProps<"/trace/[itemId]">["par
   try {
     const mapResult = await getTraceMapStops(itemId);
     mapStops = mapResult.stops;
-    if (mapResult.unresolvedAddressCount > 0) {
-      mapError = `${mapResult.unresolvedAddressCount} truck address${
-        mapResult.unresolvedAddressCount === 1 ? "" : "es"
-      } could not be located. Other recorded locations are shown.`;
-    }
   } catch (error) {
     console.error("Unable to load public trace stops.", error);
     mapError = "We couldn't load this item's recorded locations. Please try again.";

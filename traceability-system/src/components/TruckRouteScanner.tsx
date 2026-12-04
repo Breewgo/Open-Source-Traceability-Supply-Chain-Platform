@@ -23,6 +23,7 @@ type Props = {
   onBack: () => void;
 };
 type ItemField = { key: string; label: string };
+type StopCoordinates = { latitude: number; longitude: number };
 type RouteDraft = {
   routeSessionId: string;
   trip: QueuedTrip | null;
@@ -55,6 +56,8 @@ function isQueuedTripStop(value: unknown): value is QueuedTripStop {
     typeof value.trip_id === "string" &&
     typeof value.stop_order === "number" &&
     typeof value.label === "string" &&
+    (value.latitude === undefined || value.latitude === null || typeof value.latitude === "number") &&
+    (value.longitude === undefined || value.longitude === null || typeof value.longitude === "number") &&
     typeof value.recorded_at === "string" &&
     typeof value.created_by === "string" &&
     typeof value.attempts === "number" &&
@@ -102,6 +105,34 @@ function readLocationName(data: unknown, fields: ItemField[] = []) {
     field ? values[field.key] : undefined,
     field ? values[field.label] : undefined,
   ].find((value): value is string => typeof value === "string" && value.trim().length > 0)?.trim() ?? "";
+}
+
+async function geocodeStop(client: SupabaseClient, truckItemId: string): Promise<StopCoordinates> {
+  const { data: sessionData, error: sessionError } = await client.auth.getSession();
+  if (sessionError) throw new Error(sessionError.message);
+  if (!sessionData.session) throw new Error("Sign in again to record stop coordinates.");
+
+  const response = await fetch("/api/trace/coordinates", {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${sessionData.session.access_token}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({ truckItemId }),
+  });
+  if (!response.ok) throw new Error(`Stop geocoding failed with HTTP ${response.status}.`);
+
+  const result: unknown = await response.json();
+  if (
+    !isRecord(result) ||
+    typeof result.latitude !== "number" ||
+    !Number.isFinite(result.latitude) ||
+    typeof result.longitude !== "number" ||
+    !Number.isFinite(result.longitude)
+  ) {
+    throw new Error("Stop geocoding returned invalid coordinates.");
+  }
+  return { latitude: result.latitude, longitude: result.longitude };
 }
 
 function subscribe(onChange: () => void) {
@@ -277,6 +308,14 @@ export default function TruckRouteScanner({
         throw new Error('No location name was found in the truck item data (expected the "location" / "Location Name" field).');
       }
 
+      const recordedAt = new Date();
+      let coordinates: StopCoordinates | null = null;
+      try {
+        coordinates = await geocodeStop(client, id);
+      } catch (cause) {
+        console.error("Could not save truck stop coordinates at scan time.", cause);
+      }
+
       let routeSessionId = window.sessionStorage.getItem(storageKey);
       let createdRoute = false;
       if (!routeSessionId) {
@@ -287,7 +326,15 @@ export default function TruckRouteScanner({
       }
       const nextTrip = newTrip({ truckItemId: id, userId, companyId, routeSessionId });
       await queue.enqueueTrip(nextTrip);
-      const nextStop = newTripStop({ tripId: nextTrip.id, order: 1, label: locationName, userId });
+      const nextStop = newTripStop({
+        tripId: nextTrip.id,
+        order: 1,
+        label: locationName,
+        latitude: coordinates?.latitude ?? null,
+        longitude: coordinates?.longitude ?? null,
+        userId,
+        now: recordedAt,
+      });
       await queue.enqueueStop(nextStop);
       tripRef.current = nextTrip;
       stopRef.current = nextStop;
@@ -301,7 +348,11 @@ export default function TruckRouteScanner({
       persistRouteDraft(routeSessionId, nextTrip, nextStop, scans);
       pickingRef.current = false;
       setPickingTruck(false);
-      setNotice(`${locationName} added to this route.`);
+      setNotice(
+        coordinates
+          ? `${locationName} added to this route.`
+          : `${locationName} added; its name and time are saved, but its coordinates are unavailable.`
+      );
       onQueued();
     } catch (cause) {
       setError(`Couldn't add this truck location: ${cause instanceof Error ? cause.message : String(cause)}`);

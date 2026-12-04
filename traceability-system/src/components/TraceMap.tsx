@@ -15,6 +15,21 @@ const TraceMapCanvas = dynamic(() => import("./TraceMapCanvas"), {
   ),
 });
 
+function isValidLocation(
+  stop: TraceMapStop
+): stop is TraceMapStop & { latitude: number; longitude: number } {
+  return (
+    typeof stop.latitude === "number" &&
+    typeof stop.longitude === "number" &&
+    Number.isFinite(stop.latitude) &&
+    Number.isFinite(stop.longitude) &&
+    stop.latitude >= -90 &&
+    stop.latitude <= 90 &&
+    stop.longitude >= -180 &&
+    stop.longitude <= 180
+  );
+}
+
 export default function TraceMap({
   stops,
   error,
@@ -22,15 +37,7 @@ export default function TraceMap({
   stops: TraceMapStop[];
   error?: string;
 }) {
-  const validStops = stops.filter(
-    (stop) =>
-      Number.isFinite(stop.latitude) &&
-      Number.isFinite(stop.longitude) &&
-      stop.latitude >= -90 &&
-      stop.latitude <= 90 &&
-      stop.longitude >= -180 &&
-      stop.longitude <= 180
-  );
+  const validStops = stops.filter(isValidLocation);
   const invalidLocationCount = stops.length - validStops.length;
   const hasRoute = validStops.length > 1;
 
@@ -40,16 +47,18 @@ export default function TraceMap({
         {error ? (
           <p role="alert">{error}</p>
         ) : validStops.length === 0 ? (
-          <p>No finalized shipping route is available for this item yet.</p>
+          stops.length === 0
+            ? <p>No finalized shipping route is available for this item yet.</p>
+            : <p>Recorded stops are listed below, but no coordinates are available to map them.</p>
         ) : !hasRoute ? (
-          <p>A driving route will appear when this item has trips with at least two truck addresses.</p>
+          <p>A driving route will appear when at least two recorded stops have coordinates.</p>
         ) : (
           <p>Follow this finalized route from stop to stop.</p>
         )}
         {invalidLocationCount > 0 && (
-          <p role="alert" className="mt-1 text-amber-800">
-            {invalidLocationCount} recorded location{invalidLocationCount === 1 ? "" : "s"} could
-            not be shown because its coordinates are invalid.
+          <p role="status" className="mt-1 text-amber-800">
+            {invalidLocationCount} recorded stop{invalidLocationCount === 1 ? "" : "s"} do not
+            have valid coordinates and cannot be plotted.
           </p>
         )}
       </div>

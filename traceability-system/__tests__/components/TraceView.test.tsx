@@ -73,6 +73,18 @@ it("shows named locations as numbered journey steps instead of header facts", ()
   ]);
 });
 
+it("keeps recorded stop name and timestamp in the journey without coordinates", () => {
+  const mapStops = [
+    { id: "farm", label: "Farm at scan time", latitude: null, longitude: null, recordedAt: "2026-10-10T16:00:00Z" },
+  ];
+
+  render(<TraceView trace={trace} mapStops={mapStops} />);
+
+  expect(screen.getAllByRole("listitem").map((li) => li.textContent)).toContain(
+    "1Farm at scan timeOct 10, 9:00 AM PTOct 10"
+  );
+});
+
 it("says so when there are no scans yet", () => {
   render(<TraceView trace={{ ...trace, scans: [] }} />);
   expect(screen.getByText("No scans recorded yet.")).toBeTruthy();

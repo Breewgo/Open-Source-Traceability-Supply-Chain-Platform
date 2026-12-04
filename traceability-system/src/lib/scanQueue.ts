@@ -41,6 +41,8 @@ export type QueuedTripStop = {
   trip_id: string;
   stop_order: number;
   label: string;
+  latitude?: number | null;
+  longitude?: number | null;
   recorded_at: string;
   created_by: string;
   attempts: number;
@@ -137,12 +139,16 @@ export function newTripStop({
   tripId,
   order,
   label,
+  latitude = null,
+  longitude = null,
   userId,
   now = new Date(),
 }: {
   tripId: string;
   order: number;
   label: string;
+  latitude?: number | null;
+  longitude?: number | null;
   userId: string;
   now?: Date;
 }): QueuedTripStop {
@@ -151,6 +157,8 @@ export function newTripStop({
     trip_id: tripId,
     stop_order: order,
     label,
+    latitude,
+    longitude,
     recorded_at: now.toISOString(),
     created_by: userId,
     attempts: 0,

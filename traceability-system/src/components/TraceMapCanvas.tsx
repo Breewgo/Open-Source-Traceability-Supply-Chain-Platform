@@ -33,8 +33,22 @@ const MAX_ROUTE_COORDINATES = 25;
 const UNASSIGNED_TRIP = "unassigned";
 
 type RouteInput = { routeId: string; coordinates: string[]; stopIds: string[] };
+type LocatedTraceMapStop = TraceMapStop & { latitude: number; longitude: number };
 
-function routeInputsFor(stops: TraceMapStop[]): RouteInput[] {
+function hasCoordinates(stop: TraceMapStop): stop is LocatedTraceMapStop {
+  return (
+    typeof stop.latitude === "number" &&
+    typeof stop.longitude === "number" &&
+    Number.isFinite(stop.latitude) &&
+    Number.isFinite(stop.longitude) &&
+    stop.latitude >= -90 &&
+    stop.latitude <= 90 &&
+    stop.longitude >= -180 &&
+    stop.longitude <= 180
+  );
+}
+
+function routeInputsFor(stops: LocatedTraceMapStop[]): RouteInput[] {
   if (stops.length < 2) return [];
   return [{
     routeId: "truck-address-history",
@@ -79,7 +93,7 @@ function recordedTime(value?: string): string | null {
   return Number.isNaN(date.getTime()) ? null : formatTraceTime(date.toISOString());
 }
 
-function markerOffsets(stops: TraceMapStop[]): [number, number][] {
+function markerOffsets(stops: LocatedTraceMapStop[]): [number, number][] {
   const groups = new Map<string, number[]>();
   stops.forEach((stop, index) => {
     const key = `${stop.latitude.toFixed(4)},${stop.longitude.toFixed(4)}`;
@@ -140,7 +154,7 @@ async function fetchRouteChunk(
   );
 }
 
-function FitStops({ stops }: { stops: TraceMapStop[] }) {
+function FitStops({ stops }: { stops: LocatedTraceMapStop[] }) {
   const map = useMap();
 
   useEffect(() => {
@@ -214,12 +228,13 @@ function TraceMapContainer({
 }
 
 export default function TraceMapCanvas({ stops }: { stops: TraceMapStop[] }) {
+  const mappedStops = useMemo(() => stops.filter(hasCoordinates), [stops]);
   const [routeResult, setRouteResult] = useState<{
     key: string;
     routes: { routeId: string; positions: LatLngTuple[] }[];
     status: "ready" | "error";
   } | null>(null);
-  const routeInputs = useMemo(() => routeInputsFor(stops), [stops]);
+  const routeInputs = useMemo(() => routeInputsFor(mappedStops), [mappedStops]);
   const routeKey = JSON.stringify(routeInputs);
   const routeStatus =
     routeInputs.length === 0
@@ -263,10 +278,10 @@ export default function TraceMapCanvas({ stops }: { stops: TraceMapStop[] }) {
     return () => controller.abort();
   }, [routeInputs, routeKey]);
 
-  const center: LatLngTuple = stops.length
-    ? [stops[0].latitude, stops[0].longitude]
+  const center: LatLngTuple = mappedStops.length
+    ? [mappedStops[0].latitude, mappedStops[0].longitude]
     : DEFAULT_CENTER;
-  const offsets = markerOffsets(stops);
+  const offsets = markerOffsets(mappedStops);
 
   return (
     <div>
@@ -286,13 +301,13 @@ export default function TraceMapCanvas({ stops }: { stops: TraceMapStop[] }) {
           referrerPolicy="strict-origin-when-cross-origin"
           url="https://tile.openstreetmap.org/{z}/{x}/{y}.png"
         />
-        <FitStops stops={stops} />
+        <FitStops stops={mappedStops} />
         {routes.map(({ routeId, positions }) =>
           positions.length > 1 ? (
             <Polyline key={routeId} positions={positions} pathOptions={{ color: "#166534", weight: 5 }} />
           ) : null
         )}
-        {stops.map((stop, index) => {
+        {mappedStops.map((stop, index) => {
           const time = recordedTime(stop.recordedAt);
           return (
             <Marker

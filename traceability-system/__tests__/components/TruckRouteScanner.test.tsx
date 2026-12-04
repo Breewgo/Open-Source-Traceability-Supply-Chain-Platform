@@ -14,6 +14,7 @@ jest.mock("next/dynamic", () => () => function FakeScanner({ onScan }: { onScan:
 const TRUCK_A = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee";
 const TRUCK_B = "bbbbbbbb-cccc-4ddd-8eee-ffffffffffff";
 const BIN = "00000000-0000-0000-0000-0000000b1001";
+const originalFetch = global.fetch;
 
 function truckClient(typeName = "Truck") {
   const data = new Map([
@@ -21,6 +22,9 @@ function truckClient(typeName = "Truck") {
     [TRUCK_B, { location: "UCSC", street: "1156 High St", city: "Santa Cruz" }],
   ]);
   const client = {
+    auth: {
+      getSession: async () => ({ data: { session: { access_token: "access-token" } }, error: null }),
+    },
     from(table: string) {
       return {
         select() {
@@ -49,6 +53,15 @@ function showToCamera(value: string) {
 
 afterEach(() => {
   window.sessionStorage.clear();
+  global.fetch = originalFetch;
+  jest.restoreAllMocks();
+});
+
+beforeEach(() => {
+  global.fetch = jest.fn().mockResolvedValue({
+    ok: true,
+    json: async () => ({ latitude: 37.36, longitude: -120.42 }),
+  }) as typeof fetch;
 });
 
 it("accepts a normalized truck type and records locations and scans through route finalization", async () => {
@@ -76,6 +89,18 @@ it("accepts a normalized truck type and records locations and scans through rout
   expect(trips).toHaveLength(2);
   expect(trips[0].route_session_id).toBe(trips[1].route_session_id);
   expect(stops.map((stop) => stop.label)).toEqual(["UC Merced", "UCSC"]);
+  expect(stops.map((stop) => [stop.latitude, stop.longitude])).toEqual([
+    [37.36, -120.42],
+    [37.36, -120.42],
+  ]);
+  expect(global.fetch).toHaveBeenCalledWith(
+    "/api/trace/coordinates",
+    expect.objectContaining({
+      method: "POST",
+      headers: expect.objectContaining({ Authorization: "Bearer access-token" }),
+      body: JSON.stringify({ truckItemId: TRUCK_A }),
+    })
+  );
   expect(scans).toHaveLength(2);
   expect(scans[0].trip_stop_id).not.toBe(scans[1].trip_stop_id);
   expect(onQueued).toHaveBeenCalled();
@@ -127,4 +152,30 @@ it("keeps a bad truck QR in truck-selection mode and displays its error", async 
   await act(async () => showToCamera(TRUCK_A));
   expect(screen.getByRole("alert").textContent).toMatch(/does not belong to a truck/);
   expect(await queue.listTrips()).toHaveLength(0);
+});
+
+it("keeps a named, timestamped stop when geocoding fails", async () => {
+  const queue = memoryQueue();
+  global.fetch = jest.fn().mockRejectedValue(new Error("network unavailable")) as typeof fetch;
+  const consoleError = jest.spyOn(console, "error").mockImplementation(() => {});
+  render(
+    <TruckRouteScanner active client={truckClient()} userId="user-1" companyId="co-1"
+      queue={queue} pendingCount={0} online onQueued={jest.fn()} onBack={jest.fn()} />
+  );
+
+  fireEvent.click(screen.getByRole("button", { name: "Start route" }));
+  await act(async () => showToCamera(TRUCK_A));
+
+  const [stop] = await queue.listStops();
+  expect(stop).toMatchObject({
+    label: "UC Merced",
+    latitude: null,
+    longitude: null,
+    recorded_at: expect.any(String),
+  });
+  expect(screen.getByRole("status").textContent).toMatch(/name and time are saved/);
+  expect(consoleError).toHaveBeenCalledWith(
+    "Could not save truck stop coordinates at scan time.",
+    expect.any(Error)
+  );
 });

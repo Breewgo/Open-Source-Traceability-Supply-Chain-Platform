@@ -44,13 +44,6 @@ async function RouteTrace({ params }: { params: Promise<{ routeId: string }> }) 
         <h2 className="text-2xl font-bold">Traceability map</h2>
         <TraceMap
           stops={result.stops}
-          error={
-            result.unresolvedAddressCount > 0
-              ? `${result.unresolvedAddressCount} truck address${
-                  result.unresolvedAddressCount === 1 ? "" : "es"
-                } could not be located. Other recorded locations are shown.`
-              : undefined
-          }
         />
       </section>
 

@@ -32,11 +32,11 @@ it("shows the empty state when no recorded locations are available", () => {
 it("explains that two locations are needed for a route", () => {
   render(<TraceMap stops={[stops[0]]} />);
 
-  expect(screen.getByText(/at least two truck addresses/)).toBeTruthy();
+  expect(screen.getByText(/at least two recorded stops have coordinates/)).toBeTruthy();
   expect(screen.getByTestId("map-canvas").getAttribute("data-stop-count")).toBe("1");
 });
 
-it("passes valid locations through and reports discarded invalid coordinates", () => {
+it("passes valid locations through and reports stops without valid coordinates", () => {
   render(
     <TraceMap
       stops={[
@@ -47,8 +47,20 @@ it("passes valid locations through and reports discarded invalid coordinates", (
   );
 
   expect(screen.getByText("Follow this finalized route from stop to stop.")).toBeTruthy();
-  expect(screen.getByRole("alert").textContent).toMatch(/1 recorded location could not be shown/);
+  expect(screen.getByRole("status").textContent).toMatch(/1 recorded stop do not have valid coordinates/);
   expect(screen.getByTestId("map-canvas").getAttribute("data-stop-count")).toBe("2");
+});
+
+it("keeps the recorded stop list when no coordinates are available for the map", () => {
+  render(
+    <TraceMap
+      stops={[{ id: "farm", label: "Farm", latitude: null, longitude: null }]}
+    />
+  );
+
+  expect(screen.getByText(/Recorded stops are listed below/)).toBeTruthy();
+  expect(screen.getByRole("status").textContent).toMatch(/1 recorded stop do not have valid coordinates/);
+  expect(screen.getByTestId("map-canvas").getAttribute("data-stop-count")).toBe("0");
 });
 
 it("connects truck addresses from separate trips", () => {

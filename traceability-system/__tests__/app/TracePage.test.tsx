@@ -45,7 +45,6 @@ it("loads the public trace before locations and passes both to the consumer view
   jest.mocked(loadTrace).mockResolvedValue({ trace });
   jest.mocked(getTraceMapStops).mockResolvedValue({
     stops: mapStops,
-    unresolvedAddressCount: 0,
   });
 
   const result = await runItemTrace();
@@ -61,12 +60,11 @@ it("loads the public trace before locations and passes both to the consumer view
   });
 });
 
-it("shows available locations and warns when some truck addresses cannot be geocoded", async () => {
-  const mapStops = [{ id: "farm", label: "Farm", latitude: 38.5, longitude: -121.5 }];
+it("passes recorded stops through even when they have no coordinates", async () => {
+  const mapStops = [{ id: "farm", label: "Farm", latitude: null, longitude: null, recordedAt: "2026-10-01T16:00:00Z" }];
   jest.mocked(loadTrace).mockResolvedValue({ trace });
   jest.mocked(getTraceMapStops).mockResolvedValue({
     stops: mapStops,
-    unresolvedAddressCount: 2,
   });
 
   const result = await runItemTrace();
@@ -75,7 +73,7 @@ it("shows available locations and warns when some truck addresses cannot be geoc
   expect((result as ReactElement<{ mapStops: typeof mapStops; mapError: string }>).props).toEqual({
     trace,
     mapStops,
-    mapError: "2 truck addresses could not be located. Other recorded locations are shown.",
+    mapError: undefined,
   });
 });
 
