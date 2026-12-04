@@ -359,9 +359,11 @@ language sql stable security definer set search_path = public as $$
     select distinct on (t.id)
            t.id as trip_id, t.started_at as trip_started_at, t.truck_item_id,
            s.id, s.label, s.latitude, s.longitude, s.recorded_at
-    from trips t
-    join trip_stops s on s.trip_id = t.id
+    from scans sc
+    join trip_stops s on s.id = sc.trip_stop_id
+    join trips t on t.id = s.trip_id
     where t.route_session_id = (select route_session_id from latest_route)
+      and sc.item_id = p_item_id
     order by t.id, s.stop_order
   )
   select trip_id, trip_started_at, truck_item_id, id, label,
