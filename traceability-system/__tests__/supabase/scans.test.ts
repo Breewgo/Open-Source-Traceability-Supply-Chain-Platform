@@ -90,6 +90,32 @@ describe("scans table", () => {
 });
 
 describe("trip company isolation", () => {
+  it("accepts truck type names using the scanner's case-insensitive trimmed rule", async () => {
+    const alternateTruckTypeId = "00000000-0000-0000-0000-0000000000a2";
+    const alternateTruckId = "00000000-0000-4000-8000-00000000a904";
+    const routeId = "00000000-0000-4000-8000-00000000a905";
+    const tripId = "00000000-0000-4000-8000-00000000a906";
+    await db.exec(`
+      insert into item_types (id, company_id, name)
+      values ('${alternateTruckTypeId}', '${COMPANY_ID}', ' tRuCk ');
+      insert into items (id, company_id, item_type_id, data, created_by)
+      values ('${alternateTruckId}', '${COMPANY_ID}', '${alternateTruckTypeId}', '{}', '${EMPLOYEE_ID}');
+      insert into route_sessions (id, company_id, created_by, started_at)
+      values ('${routeId}', '${COMPANY_ID}', '${EMPLOYEE_ID}', now());
+    `);
+
+    await as(db, EMPLOYEE_ID, (tx) =>
+      tx.query(
+        `insert into trips (id, route_session_id, company_id, truck_item_id, created_by, started_at)
+         values ($1, $2, $3, $4, $5, now())`,
+        [tripId, routeId, COMPANY_ID, alternateTruckId, EMPLOYEE_ID]
+      )
+    );
+
+    const { rows } = await db.query("select id from trips where id = $1", [tripId]);
+    expect(rows).toHaveLength(1);
+  });
+
   it("rejects trips whose route session belongs to another company", async () => {
     await db.exec(`
       insert into companies (id, name) values ('${OTHER_COMPANY_ID}', 'Other Company');

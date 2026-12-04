@@ -51,11 +51,11 @@ afterEach(() => {
   window.sessionStorage.clear();
 });
 
-it("records ordered truck locations and saves pending item scans when finalizing", async () => {
+it("accepts a normalized truck type and records locations and scans through route finalization", async () => {
   const queue = memoryQueue();
   const onQueued = jest.fn();
   render(
-    <TruckRouteScanner active client={truckClient()} userId="user-1" companyId="co-1"
+    <TruckRouteScanner active client={truckClient(" tRuCk ")} userId="user-1" companyId="co-1"
       queue={queue} pendingCount={0} online onQueued={onQueued} onBack={jest.fn()} />
   );
 

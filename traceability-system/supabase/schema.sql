@@ -229,7 +229,9 @@ create policy "create company trips" on trips
     )
     and exists (
       select 1 from items i join item_types t on t.id = i.item_type_id
-      where i.id = truck_item_id and i.company_id = my_company_id() and t.name = 'Truck'
+      where i.id = truck_item_id
+        and i.company_id = my_company_id()
+        and lower(btrim(t.name)) = 'truck'
     )
   );
 
