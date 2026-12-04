@@ -82,6 +82,19 @@ npm run dev        # http://localhost:3000
 `NEXT_PUBLIC_*` values are built into the browser code, so set them before `npm run build`
 (on Vercel: Project → Settings → Environment Variables).
 
+### Deployment notes for existing databases
+
+Before deploying an app version with Trace Data’s **Delete** action, follow
+these steps in the existing project’s Supabase **SQL Editor**.
+
+1. If **Offline link sync** is missing, apply that section first.
+2. Run the complete **Trace Instance Deletion** section of
+   [`schema.sql`](traceability-system/supabase/schema.sql) once, including `begin` and `commit`.
+
+The migration installs the delete operation and reserves deleted trace IDs so delayed
+offline uploads cannot recreate those traces. Keep the `deleted_trace_instances` table
+and the insert trigger in place if you roll back the application.
+
 ### Scripts
 
 | Command | What it does |
@@ -172,9 +185,7 @@ uncategorized, and traces with instances cannot be removed.
 Device linking batches also need the **Offline link sync** section. It checks
 the user and company that captured a queued batch before saving it.
 
-For instance deletion on an existing database, run the complete **Trace Instance
-Deletion** section once after Offline link sync, including `begin` and `commit`.
-The database reserves deleted instance IDs so delayed uploads cannot recreate them.
+For the trace deletion upgrade, see the [deployment notes](#deployment-notes-for-existing-databases).
 
 ## Progressive Web App (PWA)
 
