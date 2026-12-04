@@ -76,6 +76,7 @@ export async function syncScans({
     ignoreDuplicates: boolean | ((row: T) => boolean) = true,
     removeOnSuccess: (row: T) => boolean = () => true
   ): Promise<boolean> {
+    let succeeded = true;
     for (const row of rows) {
       let error: SyncError | null;
       try {
@@ -96,24 +97,36 @@ export async function syncScans({
       }
       await queue.recordFailure(row.id, error.message);
       result.failed++;
+      succeeded = false;
       if (isConnectionError(error)) return false;
     }
-    return true;
+    return succeeded;
   }
 
-  // Parents first: scans point at stops, and stops point at trips.
-  const routeSessionsSynced = await push(
+  // Keep the route private until all of its dependent rows have reached the server.
+  const routeSessions = await queue.listRouteSessions();
+  const routeSessionsReady = await push(
     "route_sessions",
-    await queue.listRouteSessions(),
-    toRouteSessionRow,
-    (route) => route.finalized_at === null,
-    (route) => route.finalized_at !== null
+    routeSessions,
+    (route) => ({ ...toRouteSessionRow(route), finalized_at: null }),
+    false,
+    () => false
   );
-  if (routeSessionsSynced) {
+  if (routeSessionsReady) {
     const tripsSynced = await push("trips", await queue.listTrips(), toTripRow);
     if (tripsSynced) {
       const stopsSynced = await push("trip_stops", await queue.listStops(), toStopRow);
-      if (stopsSynced) await push("scans", await queue.list(), toRow);
+      if (stopsSynced) {
+        const scansSynced = await push("scans", await queue.list(), toRow);
+        if (scansSynced) {
+          await push(
+            "route_sessions",
+            routeSessions.filter((route) => route.finalized_at !== null),
+            toRouteSessionRow,
+            false
+          );
+        }
+      }
     }
   }
 

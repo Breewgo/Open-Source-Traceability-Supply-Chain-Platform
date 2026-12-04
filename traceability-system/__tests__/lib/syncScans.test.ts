@@ -92,9 +92,67 @@ describe("syncScans", () => {
 
     expect(client.calls[4]).toMatchObject({
       table: "route_sessions",
+      row: { id: route.id, finalized_at: null },
+    });
+    expect(client.calls[5]).toMatchObject({
+      table: "route_sessions",
       row: { id: route.id, finalized_at: finalizedAt },
       options: { onConflict: "id", ignoreDuplicates: false },
     });
+    expect(await queue.listRouteSessions()).toHaveLength(0);
+  });
+
+  it("keeps a finalized route unpublished when trip upload loses its connection", async () => {
+    const route = newRouteSession({ userId: "user-1", companyId: "co-1" });
+    const trip = newTrip({
+      truckItemId: "truck-1",
+      userId: "user-1",
+      companyId: "co-1",
+      routeSessionId: route.id,
+    });
+    const stop = newTripStop({ tripId: trip.id, order: 1, label: "Farm", userId: "user-1" });
+    const scan = newScan({
+      itemId: "bin-1",
+      userId: "user-1",
+      companyId: "co-1",
+      tripStopId: stop.id,
+    });
+    await queue.enqueueRouteSession(route);
+    await queue.enqueueTrip(trip);
+    await queue.enqueueStop(stop);
+    await queue.enqueue(scan);
+    const finalizedAt = new Date().toISOString();
+    await queue.finalizeRouteSession(route.id, finalizedAt);
+
+    let dropConnection = true;
+    const client = fakeSupabase({
+      respond: (_row, call) => {
+        if (call === 2 && dropConnection) {
+          dropConnection = false;
+          return NETWORK_ERROR;
+        }
+        return null;
+      },
+    });
+
+    const firstSync = await syncScans({ queue, client, isOnline: online });
+
+    expect(firstSync.failed).toBe(1);
+    expect(client.calls.map((call) => call.table)).toEqual(["route_sessions", "trips"]);
+    expect(client.rows.get(route.id)).toMatchObject({ finalized_at: null });
+    expect(await queue.listRouteSessions()).toHaveLength(1);
+
+    await syncScans({ queue, client, isOnline: online });
+
+    expect(client.calls.slice(2).map((call) => call.table)).toEqual([
+      "route_sessions",
+      "trips",
+      "trip_stops",
+      "scans",
+      "route_sessions",
+    ]);
+    expect(client.calls[6].row).toMatchObject({ id: route.id, finalized_at: finalizedAt });
+    expect(client.rows.get(route.id)).toMatchObject({ finalized_at: finalizedAt });
     expect(await queue.listRouteSessions()).toHaveLength(0);
   });
 
