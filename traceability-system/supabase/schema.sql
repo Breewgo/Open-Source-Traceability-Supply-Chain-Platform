@@ -62,7 +62,8 @@ create table route_sessions (
   company_id uuid not null references companies(id) on delete cascade,
   created_by uuid not null references profiles(id),
   started_at timestamptz not null,
-  finalized_at timestamptz
+  finalized_at timestamptz,
+  unique (id, company_id)
 );
 
 create table trips (
@@ -98,6 +99,15 @@ begin
   ) then
     alter table trips add constraint trips_route_session_id_fkey
       foreign key (route_session_id) references route_sessions(id) on delete cascade;
+  end if;
+  if not exists (
+    select 1 from pg_constraint
+    where conrelid = 'public.trips'::regclass
+      and conname = 'trips_route_session_company_fkey'
+  ) then
+    alter table trips add constraint trips_route_session_company_fkey
+      foreign key (route_session_id, company_id)
+      references route_sessions(id, company_id) on delete cascade;
   end if;
 end $$;
 
@@ -213,6 +223,10 @@ create policy "create company trips" on trips
   with check (
     company_id = my_company_id()
     and created_by = auth.uid()
+    and exists (
+      select 1 from route_sessions r
+      where r.id = trips.route_session_id and r.company_id = trips.company_id
+    )
     and exists (
       select 1 from items i join item_types t on t.id = i.item_type_id
       where i.id = truck_item_id and i.company_id = my_company_id() and t.name = 'Truck'
@@ -369,8 +383,9 @@ language sql stable security definer set search_path = public as $$
            t.id as trip_id, t.started_at as trip_started_at, t.truck_item_id,
            s.id, s.label, s.latitude, s.longitude, s.recorded_at
     from route_sessions r
-    join trips t on t.route_session_id = r.id
+    join trips t on t.route_session_id = r.id and t.company_id = r.company_id
     join trip_stops s on s.trip_id = t.id
+    join items truck on truck.id = t.truck_item_id and truck.company_id = r.company_id
     where r.id = p_route_id
       and r.finalized_at is not null
     order by t.id, s.stop_order

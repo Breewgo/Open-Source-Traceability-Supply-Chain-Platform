@@ -2,6 +2,9 @@ import type { PGlite, Transaction } from "@electric-sql/pglite";
 import { ADMIN_ID, COMPANY_ID, EMPLOYEE_ID, TEST_BIN_ID, as, createDb } from "../helpers/pgdb";
 
 const SCAN_ID = "11111111-0000-4000-8000-000000000001";
+const OTHER_COMPANY_ID = "00000000-0000-0000-0000-000000000099";
+const OTHER_ROUTE_ID = "00000000-0000-4000-8000-00000000a901";
+const OWN_TRUCK_ID = "00000000-0000-4000-8000-00000000a902";
 let db: PGlite;
 
 beforeAll(async () => {
@@ -83,6 +86,27 @@ describe("scans table", () => {
       { column_name: "latitude", is_nullable: "YES" },
       { column_name: "longitude", is_nullable: "YES" },
     ]);
+  });
+});
+
+describe("trip company isolation", () => {
+  it("rejects trips whose route session belongs to another company", async () => {
+    await db.exec(`
+      insert into companies (id, name) values ('${OTHER_COMPANY_ID}', 'Other Company');
+      insert into route_sessions (id, company_id, created_by, started_at)
+      values ('${OTHER_ROUTE_ID}', '${OTHER_COMPANY_ID}', '${EMPLOYEE_ID}', now());
+      insert into items (id, company_id, item_type_id, data, created_by)
+      values ('${OWN_TRUCK_ID}', '${COMPANY_ID}', '00000000-0000-0000-0000-0000000000a1', '{}', '${EMPLOYEE_ID}');
+    `);
+
+    const insertMismatchedTrip = (tx: Transaction) => tx.query(
+      `insert into trips (id, route_session_id, company_id, truck_item_id, created_by, started_at)
+       values ('00000000-0000-4000-8000-00000000a903', $1, $2, $3, $4, now())`,
+      [OTHER_ROUTE_ID, COMPANY_ID, OWN_TRUCK_ID, EMPLOYEE_ID]
+    );
+
+    await expect(db.transaction(insertMismatchedTrip)).rejects.toThrow(/foreign key/i);
+    await expect(as(db, EMPLOYEE_ID, insertMismatchedTrip)).rejects.toThrow(/row-level security/i);
   });
 });
 
