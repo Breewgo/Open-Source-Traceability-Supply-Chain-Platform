@@ -1,5 +1,5 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { fetchTraceEvents, fetchTraceTypes, newTraceTypeDraft, removeTraceType, saveTraceType,
+import { deleteTraceInstance, fetchTraceEvents, fetchTraceTypes, newTraceTypeDraft, removeTraceType, saveTraceType,
   subscribeToTraceData, traceEventsCsv, traceItemLabel } from "@/lib/traceData";
 import { harvest, traceEvent } from "../helpers/traceFixtures";
 
@@ -26,6 +26,12 @@ it("reports duplicate names separately from identity conflicts", async () => {
     .rejects.toThrow("A trace with this name already exists.");
   await expect(saveTraceType(fake(null, { code: "23505", message: "id already used" }).client, harvest))
     .rejects.toThrow("id already used");
+});
+
+it("deletes by trace instance ID", async () => {
+  const { client, rpc } = fake();
+  await expect(deleteTraceInstance(client, traceEvent().link_id)).resolves.toBeUndefined();
+  expect(rpc).toHaveBeenCalledWith("delete_trace_instance", { p_link_id: traceEvent().link_id });
 });
 
 it("reads dynamic trace types and rejects malformed responses", async () => {
@@ -56,7 +62,8 @@ it.each([null, [{ link_id: 12 }], [traceEvent({ link_id: "b" }), traceEvent({ li
 );
 
 it.each([fetchTraceTypes, fetchTraceEvents, (client: SupabaseClient) => saveTraceType(client, harvest),
-  (client: SupabaseClient) => removeTraceType(client, harvest.id)])("propagates database and network errors", async (run) => {
+  (client: SupabaseClient) => removeTraceType(client, harvest.id),
+  (client: SupabaseClient) => deleteTraceInstance(client, traceEvent().link_id)])("propagates database and network errors", async (run) => {
   await expect(run(fake(null, { message: "Denied" }).client)).rejects.toThrow("Denied");
   const { client, rpc } = fake();
   rpc.mockRejectedValue(new Error("Offline"));

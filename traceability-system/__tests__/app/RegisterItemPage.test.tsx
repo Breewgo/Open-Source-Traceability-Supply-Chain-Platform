@@ -7,8 +7,8 @@ import RegisterItemPage from "@/app/items/new/page";
 const push = jest.fn();
 jest.mock("next/navigation", () => ({ useRouter: () => ({ push, replace: jest.fn() }) }));
 jest.mock("@/lib/supabase", () => ({ supabase: {} }));
-jest.mock("@/components/RegisterItem", () => function FakeRegisterItem() {
-  return <p>form</p>;
+jest.mock("@/components/RegisterItem", () => function FakeRegisterItem({ canPrintLabels }: { canPrintLabels: boolean }) {
+  return <p data-can-print={canPrintLabels}>form</p>;
 });
 let mockRole = "employee";
 jest.mock("@/components/RequireRole", () => ({
@@ -18,11 +18,12 @@ jest.mock("@/components/RequireRole", () => ({
 }));
 
 it.each([
-  ["employee", "Scanner", "/employee"],
-  ["admin", "Object Data", "/admin?section=objects"],
-])("an %s can go back to the %s", (role, label, path) => {
+  ["employee", "Scanner", "/employee", "false"],
+  ["admin", "Object Data", "/admin?section=objects", "true"],
+])("an %s can go back to the %s and receives their printing permission", (role, label, path, canPrint) => {
   mockRole = role;
   render(<RegisterItemPage />);
+  expect(screen.getByText("form").getAttribute("data-can-print")).toBe(canPrint);
   fireEvent.click(screen.getByRole("button", { name: `Back to ${label}` }));
   expect(push).toHaveBeenCalledWith(path);
 });

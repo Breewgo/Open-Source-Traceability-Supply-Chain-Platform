@@ -1,55 +1,62 @@
 "use client";
 
-import { useEffect, useId, useState } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import type { SupabaseClient } from "@supabase/supabase-js";
+import AdminFormDialog from "@/components/AdminFormDialog";
 import ItemFields from "@/components/ItemFields";
+import ItemTypeFieldEditor from "@/components/ItemTypeFieldEditor";
 import MobileCard from "@/components/MobileCard";
 import { Button, Card, ErrorText, Muted, Screen } from "@/components/ui";
 import {
-  FIELD_TYPES,
   blankField,
-  keyOf,
   listItemTypes,
   loadItemType,
   newItemTypeDraft,
   saveItemType,
-  parseOptions,
   toFieldDefinition,
   validateItemType,
   type DraftField,
-  type FieldType,
   type ItemTypeDraft,
+  type ItemTypeSummary,
 } from "@/lib/itemTypes";
 
+type Dialog = {
+  types: ItemTypeSummary[];
+  onCancel: () => void;
+  onSaved: (draft: ItemTypeDraft) => void;
+};
 type Props = {
   client: SupabaseClient;
   companyId: string;
   typeId?: string; // set when editing an existing type
-  onDone: () => void;
-};
+} & ({ onDone: () => void; dialog?: never } | { dialog: Dialog; onDone?: never });
 
 const control = "w-full rounded-lg border border-zinc-300 bg-white px-3 py-2.5 text-base text-zinc-900";
 const labelText = "mb-1 block text-sm font-semibold";
 
 // Form builder: name an item type, add the fields it collects, and see the registration
 // form employees will get, live, as you build it.
-export default function ItemTypeBuilder({ client, companyId, typeId, onDone }: Props) {
+export default function ItemTypeBuilder({ client, companyId, typeId, onDone, dialog }: Props) {
   // Unique ids: Next keeps pages you've left alive in the background, so another
   // copy of this form can still be in the document.
   const uid = useId();
   const [draft, setDraft] = useState<ItemTypeDraft | null>(typeId ? null : newItemTypeDraft);
   const [original, setOriginal] = useState<ItemTypeDraft | null>(null);
-  const [otherTypes, setOtherTypes] = useState<{ id: string; name: string }[]>([]);
+  const [pageTypes, setPageTypes] = useState<ItemTypeSummary[]>([]);
+  const otherTypes = (dialog?.types ?? pageTypes).filter((type) => type.id !== typeId);
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [loadError, setLoadError] = useState("");
   const [notFound, setNotFound] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [attempt, setAttempt] = useState(0);
   const [preview, setPreview] = useState<Record<string, string>>({});
+  const pending = useRef(false);
+  const inDialog = Boolean(dialog);
 
   useEffect(() => {
     let active = true;
-    listItemTypes(client).then(
-      (types) => active && setOtherTypes(types.filter((t) => t.id !== typeId).map(({ id, name }) => ({ id, name }))),
+    if (!inDialog) listItemTypes(client).then(
+      (types) => active && setPageTypes(types),
       (e: Error) => active && setLoadError(e.message),
     );
     if (typeId) {
@@ -68,11 +75,16 @@ export default function ItemTypeBuilder({ client, companyId, typeId, onDone }: P
     return () => {
       active = false;
     };
-  }, [client, typeId]);
+  }, [client, typeId, attempt, inDialog]);
 
   // Leaving the page (saved or cancelled) starts the next visit with a clean form,
   // since Next keeps this page's state when you navigate away.
-  function leave() {
+  function leave(saved?: ItemTypeDraft) {
+    if (dialog) {
+      if (saved) dialog.onSaved(saved);
+      else dialog.onCancel();
+      return;
+    }
     if (!typeId) setDraft(newItemTypeDraft());
     setErrors({});
     setPreview({});
@@ -80,28 +92,31 @@ export default function ItemTypeBuilder({ client, companyId, typeId, onDone }: P
     onDone();
   }
 
-  const title = typeId ? "Edit item type" : "New item type";
+  const title = typeId ? "Edit object type" : "Add object type";
   const back = (
-    <Button variant="secondary" onClick={leave}>
+    <Button variant="secondary" disabled={saving} onClick={() => leave()}>
       Cancel
     </Button>
   );
 
-  if (notFound) {
+  function shell(body: ReactNode, actions = back) {
+    if (!dialog) return <Screen title={title} wide actions={actions}>{body}</Screen>;
     return (
-      <Screen title={title} actions={back}>
-        <Muted>This item type doesn&apos;t exist anymore.</Muted>
-      </Screen>
+      <AdminFormDialog title={title} wide busy={saving} onClose={() => leave()}>
+        <div className="mb-4 flex justify-end gap-2">{actions}</div>
+        {body}
+      </AdminFormDialog>
     );
   }
-  if (!draft) {
-    return (
-      <Screen title={title} actions={back}>
-        <ErrorText>{loadError}</ErrorText>
-        {!loadError && <Muted>Loading…</Muted>}
-      </Screen>
-    );
-  }
+  if (notFound) return shell(<Muted>This item type doesn&apos;t exist anymore.</Muted>);
+  if (!draft) return shell(loadError ? (
+    <>
+      <ErrorText>{loadError}</ErrorText>
+      <Button variant="secondary" onClick={() => { setLoadError(""); setAttempt((value) => value + 1); }}>
+        Retry loading object type
+      </Button>
+    </>
+  ) : <Muted>Loading…</Muted>);
 
   const setFields = (update: (fields: DraftField[]) => DraftField[]) => setDraft((d) => d && { ...d, fields: update(d.fields) });
   const clearError = (key: string) =>
@@ -124,7 +139,7 @@ export default function ItemTypeBuilder({ client, companyId, typeId, onDone }: P
     });
 
   async function save() {
-    if (!draft) return;
+    if (!draft || pending.current) return;
     const errs = validateItemType(
       draft,
       typeId,
@@ -132,33 +147,25 @@ export default function ItemTypeBuilder({ client, companyId, typeId, onDone }: P
     );
     setErrors(errs);
     if (Object.keys(errs).length) return;
+    pending.current = true;
     setSaving(true);
     try {
       await saveItemType(client, companyId, draft);
-      leave();
     } catch (e) {
       setErrors({ form: e instanceof Error ? e.message : String(e) });
+      return;
+    } finally {
+      pending.current = false;
       setSaving(false);
     }
+    leave(draft);
   }
 
   const previewFields = draft.fields.map(toFieldDefinition);
   const removedSaved = original?.fields.filter((f) => !draft.fields.some((d) => d.id === f.id)) ?? [];
 
-  return (
-    <Screen
-      title={title}
-      wide
-      actions={
-        <>
-          {back}
-          <Button onClick={save} disabled={saving}>
-            {saving ? "Saving…" : "Save"}
-          </Button>
-        </>
-      }
-    >
-      <div className="grid gap-6 md:grid-cols-[minmax(0,1fr)_minmax(0,22rem)] md:items-start">
+  return shell(
+      <fieldset disabled={saving} className="grid min-w-0 gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(0,22rem)] lg:items-start">
         <div>
           <Card>
             <label htmlFor={`${uid}name`} className={labelText}>
@@ -200,7 +207,7 @@ export default function ItemTypeBuilder({ client, companyId, typeId, onDone }: P
 
           <h2 className="mb-2 mt-5 text-lg font-semibold">Fields</h2>
           {draft.fields.map((field, i) => (
-            <FieldEditor
+            <ItemTypeFieldEditor
               key={field.localId}
               uid={uid}
               field={field}
@@ -226,7 +233,7 @@ export default function ItemTypeBuilder({ client, companyId, typeId, onDone }: P
           <ErrorText>{loadError}</ErrorText>
         </div>
 
-        <aside aria-label="Form preview" className="md:sticky md:top-4">
+        <aside aria-label="Form preview" className={dialog ? "lg:sticky lg:top-16" : "lg:sticky lg:top-4"}>
           <h2 className="mb-2 text-lg font-semibold">Preview</h2>
           <Muted className="mb-2">
             What employees fill in to register {draft.name.trim() ? `a ${draft.name.trim()}` : "an item"}.
@@ -248,158 +255,10 @@ export default function ItemTypeBuilder({ client, companyId, typeId, onDone }: P
             </p>
           </MobileCard>
         </aside>
-      </div>
-    </Screen>
-  );
-}
-
-type FieldEditorProps = {
-  uid: string;
-  field: DraftField;
-  index: number;
-  count: number;
-  error?: string;
-  onChange: (patch: Partial<DraftField>) => void;
-  onMove: (by: -1 | 1) => void;
-  onRemove: () => void;
-};
-
-function FieldEditor({ uid, field, index, count, error, onChange, onMove, onRemove }: FieldEditorProps) {
-  const id = (name: string) => `${uid}${field.localId}-${name}`;
-  const name = field.label.trim() || `Field ${index + 1}`;
-  const saved = Boolean(field.id);
-  const key = keyOf(field);
-  const options = parseOptions(field.optionsText);
-
-  return (
-    <Card>
-      <div className="mb-2 flex items-center justify-between gap-2">
-        <p className="font-semibold">Field {index + 1}</p>
-        <div className="flex gap-1">
-          <IconButton label={`Move ${name} up`} onClick={() => onMove(-1)} disabled={index === 0}>
-            ↑
-          </IconButton>
-          <IconButton label={`Move ${name} down`} onClick={() => onMove(1)} disabled={index === count - 1}>
-            ↓
-          </IconButton>
-          <IconButton label={`Remove ${name}`} onClick={onRemove} danger>
-            ✕
-          </IconButton>
-        </div>
-      </div>
-
-      <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_10rem]">
-        <div>
-          <label htmlFor={id("label")} className={labelText}>
-            Label
-          </label>
-          <input
-            id={id("label")}
-            value={field.label}
-            onChange={(e) => onChange({ label: e.target.value })}
-            placeholder="e.g. Harvest Date"
-            className={control}
-          />
-          {key && (
-            <Muted className="mt-1 text-xs">
-              Saved as <code>{key}</code>
-              {saved ? " (fixed once saved)" : ""}
-            </Muted>
-          )}
-        </div>
-        <div>
-          <label htmlFor={id("type")} className={labelText}>
-            Type
-          </label>
-          <select
-            id={id("type")}
-            value={field.field_type}
-            onChange={(e) => onChange({ field_type: e.target.value as FieldType })}
-            disabled={saved}
-            className={control}
-          >
-            {FIELD_TYPES.map((t) => (
-              <option key={t.value} value={t.value}>
-                {t.label}
-              </option>
-            ))}
-          </select>
-        </div>
-      </div>
-      {saved && <Muted className="mt-1 text-xs">To change a saved field&apos;s type, remove it and add a new field.</Muted>}
-
-      {field.field_type === "select" && (
-        <div className="mt-3">
-          <label htmlFor={id("options")} className={labelText}>
-            Choices (separate with commas)
-          </label>
-          <input
-            id={id("options")}
-            value={field.optionsText}
-            onChange={(e) => onChange({ optionsText: e.target.value })}
-            placeholder="Wonderful, Granada, Parfianka"
-            className={control}
-          />
-          {options.length > 0 && (
-            <ul aria-label={`${name} choices`} className="mt-2 flex flex-wrap gap-1.5">
-              {options.map((o) => (
-                <li key={o} className="rounded-full bg-zinc-100 px-2.5 py-0.5 text-xs">
-                  {o}
-                </li>
-              ))}
-            </ul>
-          )}
-        </div>
-      )}
-
-      <div className="mt-3 flex flex-wrap gap-x-6 gap-y-2">
-        <label className="flex items-center gap-2 text-sm">
-          <input
-            type="checkbox"
-            className="size-4 accent-green-700"
-            checked={field.required}
-            onChange={(e) => onChange({ required: e.target.checked })}
-          />
-          Required
-        </label>
-        <label className="flex items-center gap-2 text-sm">
-          <input
-            type="checkbox"
-            className="size-4 accent-green-700"
-            checked={field.is_public}
-            onChange={(e) => onChange({ is_public: e.target.checked })}
-          />
-          Show on the consumer page
-        </label>
-      </div>
-      <ErrorText>{error}</ErrorText>
-    </Card>
-  );
-}
-
-function IconButton({
-  label,
-  onClick,
-  disabled,
-  danger,
-  children,
-}: {
-  label: string;
-  onClick: () => void;
-  disabled?: boolean;
-  danger?: boolean;
-  children: string;
-}) {
-  return (
-    <button
-      type="button"
-      aria-label={label}
-      title={label}
-      onClick={onClick}
-      disabled={disabled}
-      className={`size-8 rounded-md border border-zinc-300 text-sm disabled:opacity-30 ${danger ? "text-red-700" : ""}`}
-    >
-      {children}
-    </button>
+      </fieldset>,
+      <>
+        {back}
+        <Button onClick={save} disabled={saving}>{saving ? "Saving…" : "Save"}</Button>
+      </>
   );
 }

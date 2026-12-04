@@ -30,6 +30,7 @@ insert into field_definitions (item_type_id, key, label, field_type, options, re
   -- Bin
   ('00000000-0000-0000-0000-0000000000b1', 'harvest_date', 'Harvest Date', 'date',   '[]', true,  true,  0),
   ('00000000-0000-0000-0000-0000000000b1', 'weight_lbs',   'Weight (lbs)', 'number', '[]', false, false, 1),
+  ('00000000-0000-0000-0000-0000000000b1', 'bin_name',     'Bin Name',     'text',   '[]', false, false, 2),
   -- Truck
   ('00000000-0000-0000-0000-0000000000a1', 'plate',        'License Plate','text',   '[]', true,  false, 0),
   ('00000000-0000-0000-0000-0000000000a1', 'destination',  'Destination',  'text',   '[]', true,  true,  1),
@@ -45,6 +46,6 @@ insert into items (id, company_id, item_type_id, data, created_by)
 select '00000000-0000-0000-0000-0000000b1001',
        '00000000-0000-0000-0000-000000000001',
        '00000000-0000-0000-0000-0000000000b1',
-       '{"harvest_date": "2026-10-01", "weight_lbs": 850}'::jsonb,
+       '{"harvest_date": "2026-10-01", "weight_lbs": 850, "bin_name": "North Orchard Bin 01"}'::jsonb,
        id
 from auth.users where email = 'admin@test.com';

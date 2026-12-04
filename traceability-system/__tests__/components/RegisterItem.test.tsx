@@ -2,10 +2,13 @@
  * @jest-environment jsdom
  */
 import "../helpers/jsdomGlobals";
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import "../helpers/modalDialog";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import RegisterItem from "@/components/RegisterItem";
+import { qrSvgDataUrl } from "@/lib/qrImage";
 
-const profile = { id: "u1", company_id: "c1", full_name: "Demo Employee", role: "employee" as const };
+jest.mock("@/lib/qrImage", () => ({ qrSvgDataUrl: jest.fn(jest.requireActual("@/lib/qrImage").qrSvgDataUrl) }));
+
 const BIN = { id: "type-bin", name: "Bin" };
 const BIN_FIELDS = [
   { key: "harvest_date", label: "Harvest Date", field_type: "date", options: [], required: true, is_public: true },
@@ -14,17 +17,31 @@ const BIN_FIELDS = [
 ];
 
 // Fake Supabase: item types, field definitions, and an items table.
-function fakeClient({ insertError = null as null | { message: string } } = {}) {
+function fakeClient({ insertError = null as null | { message: string }, loseResponse = false } = {}) {
   const inserted: Record<string, unknown>[] = [];
+  const attempts: Record<string, unknown>[] = [];
+  const queries: string[] = [];
   const client = {
     inserted,
+    attempts,
+    queries,
     from(table: string) {
+      queries.push(table);
+      const filters: Record<string, unknown> = {};
       const chain = {
         select: () => chain,
-        eq: () => chain,
+        eq: (key: string, value: unknown) => { filters[key] = value; return chain; },
+        maybeSingle: () => Promise.resolve({
+          data: inserted.find((row) => Object.entries(filters).every(([key, value]) => row[key] === value)) ?? null, error: null,
+        }),
         order: () => Promise.resolve({ data: table === "item_types" ? [BIN] : BIN_FIELDS, error: null }),
         insert: (row: Record<string, unknown>) => {
+          attempts.push(row);
+          if (inserted.some(({ id }) => id === row.id)) {
+            return Promise.resolve({ error: { code: "23505", message: "duplicate item" } });
+          }
           if (!insertError) inserted.push(row);
+          if (loseResponse && attempts.length === 1) return Promise.resolve({ error: { message: "Connection lost" } });
           return Promise.resolve({ error: insertError });
         },
       };
@@ -43,7 +60,7 @@ async function chooseBin() {
 
 it("registers an item from its type's fields and shows a printable QR code for it", async () => {
   const client = fakeClient();
-  render(<RegisterItem client={client as never} userId="u1" profile={profile} origin="https://fruit.example.com" />);
+  render(<RegisterItem client={client as never} userId="u1" companyId="c1" origin="https://fruit.example.com" canPrintLabels />);
   await chooseBin();
 
   fireEvent.change(screen.getByLabelText(/Harvest Date/), { target: { value: "2026-10-01" } });
@@ -60,29 +77,60 @@ it("registers an item from its type's fields and shows a printable QR code for i
   expect(screen.getByText(row.id as string)).toBeTruthy();
 });
 
+it("registers the dashboard's selected type, recovers a lost response and prints only its label", async () => {
+  const client = fakeClient({ loseResponse: true });
+  const onRegistered = jest.fn();
+  const onClose = jest.fn();
+  const print = jest.spyOn(window, "print").mockImplementation(() => {});
+  render(<RegisterItem client={client as never} userId="u1" companyId="c1" origin="https://x" canPrintLabels
+    dialog={{ type: BIN, onRegistered, onClose }} />);
+  const dialog = screen.getByRole("dialog", { name: "Register Bin" });
+  const popup = within(dialog);
+  fireEvent.change(await popup.findByLabelText(/Harvest Date/), { target: { value: "2026-10-01" } });
+  expect(client.queries).toEqual(["field_definitions"]);
+  const submit = popup.getByRole("button", { name: "Register and create QR code" });
+  fireEvent.click(submit);
+  expect(await popup.findByRole("alert")).toHaveProperty("textContent", "Connection lost");
+  expect(popup.getByLabelText(/Harvest Date/)).toHaveProperty("value", "2026-10-01");
+  expect(onRegistered).not.toHaveBeenCalled();
+  fireEvent.click(submit);
+  expect(await popup.findByRole("img", { name: /QR code for Bin/ })).toBeTruthy();
+  expect(client.attempts).toEqual([client.inserted[0], client.inserted[0]]);
+  expect(client.inserted).toHaveLength(1);
+  expect(onRegistered).toHaveBeenCalledTimes(1);
+  await act(async () => fireEvent.click(popup.getByRole("button", { name: "Print label" })));
+  expect(document.querySelector("[data-object-qr-sheet] img")).toBeTruthy();
+  expect(print).toHaveBeenCalledTimes(1);
+  act(() => window.dispatchEvent(new Event("afterprint")));
+  expect(document.querySelector("[data-object-qr-sheet]")).toBeNull();
+  fireEvent.click(popup.getByRole("button", { name: "Done" }));
+  expect(onClose).toHaveBeenCalledTimes(1);
+  print.mockRestore();
+});
+
 it("marks private fields and blocks submitting without required ones", async () => {
   const client = fakeClient();
-  render(<RegisterItem client={client as never} userId="u1" profile={profile} origin="https://x" />);
+  render(<RegisterItem client={client as never} userId="u1" companyId="c1" origin="https://x" />);
   await chooseBin();
   expect(screen.getByText("(private)")).toBeTruthy();
 
-  await act(async () => fireEvent.click(screen.getByRole("button", { name: "Register and create QR code" })));
+  await act(async () => fireEvent.click(screen.getByRole("button", { name: "Register item" })));
   expect(screen.getByText("Harvest Date is required.")).toBeTruthy();
   expect(client.inserted).toEqual([]);
 });
 
 it("shows the server's reason when saving fails", async () => {
   const client = fakeClient({ insertError: { message: "new row violates row-level security policy" } });
-  render(<RegisterItem client={client as never} userId="u1" profile={profile} origin="https://x" />);
+  render(<RegisterItem client={client as never} userId="u1" companyId="c1" origin="https://x" />);
   await chooseBin();
   fireEvent.change(screen.getByLabelText(/Harvest Date/), { target: { value: "2026-10-01" } });
-  await act(async () => fireEvent.click(screen.getByRole("button", { name: "Register and create QR code" })));
+  await act(async () => fireEvent.click(screen.getByRole("button", { name: "Register item" })));
   expect((await screen.findByRole("alert")).textContent).toMatch(/row-level security/);
 });
 
 it("prints the label and can start over", async () => {
   const print = jest.spyOn(window, "print").mockImplementation(() => {});
-  render(<RegisterItem client={fakeClient() as never} userId="u1" profile={profile} origin="https://x" />);
+  render(<RegisterItem client={fakeClient() as never} userId="u1" companyId="c1" origin="https://x" canPrintLabels />);
   await chooseBin();
   fireEvent.change(screen.getByLabelText(/Harvest Date/), { target: { value: "2026-10-01" } });
   await act(async () => fireEvent.click(screen.getByRole("button", { name: "Register and create QR code" })));
@@ -92,4 +140,22 @@ it("prints the label and can start over", async () => {
   expect(print).toHaveBeenCalled();
   fireEvent.click(screen.getByRole("button", { name: "Register another" }));
   expect(screen.getByLabelText("Item type")).toBeTruthy();
+  print.mockRestore();
+});
+
+it("registers items for employees without generating or rendering printable QR labels", async () => {
+  const client = fakeClient();
+  const generate = jest.mocked(qrSvgDataUrl);
+  generate.mockClear();
+  render(<RegisterItem client={client as never} userId="employee" companyId="c1" origin="https://x" />);
+  await chooseBin();
+  fireEvent.change(screen.getByLabelText(/Harvest Date/), { target: { value: "2026-10-01" } });
+  await act(async () => fireEvent.click(screen.getByRole("button", { name: "Register item" })));
+  expect(await screen.findByText("Bin registered")).toBeTruthy();
+  expect(client.inserted).toHaveLength(1);
+  expect(generate).not.toHaveBeenCalled();
+  expect(screen.queryByRole("img", { name: /QR code/ })).toBeNull();
+  expect(screen.queryByRole("button", { name: /print|qr code/i })).toBeNull();
+  expect(screen.getByRole("link", { name: "View consumer page" }).getAttribute("href"))
+    .toBe(`https://x/trace/${client.inserted[0].id}`);
 });

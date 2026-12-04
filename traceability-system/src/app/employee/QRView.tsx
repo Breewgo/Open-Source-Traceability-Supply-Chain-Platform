@@ -130,7 +130,7 @@ export default function QRViewPage({ client, queue, pendingCount, online, onQueu
                 </form>
             </Card>}
         </TraceScanSummary>}
-        <Link href="/items/new" className="text-center text-sm font-semibold text-primary underline">Register a new item and print its QR code</Link>
+        <Link href="/items/new" className="text-center text-sm font-semibold text-primary underline">Register a new item</Link>
         <Muted className="text-center text-xs font-normal">{online ? "Online" : "Offline"} · {pendingCount ? `${pendingCount} batch(es) waiting to sync` : "All submitted batches synced"}</Muted>
         {confirming && batch && <SubmitBatch scanner={scanner} onCancel={() => setConfirming(false)} />}
     </section>;

@@ -235,11 +235,15 @@ describe("sections from the PR's features", () => {
     expect(push).toHaveBeenCalledWith("/employee");
   });
 
-  it("keeps Object Data's Back button, which returns to the first section", () => {
+  it("switches between Object Data and Trace Data with the sidebar and no Back button", () => {
     render(<AdminHome />);
     fireEvent.click(screen.getByRole("button", { name: "Object Data" }));
-    fireEvent.click(screen.getByRole("button", { name: "Back" }));
-    expect(push).toHaveBeenCalledWith("/admin");
+    expect(screen.getByRole("heading", { name: "Object records" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Back" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Trace Data" }));
+    expect(screen.getByRole("heading", { name: "Trace records" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Back" })).toBeNull();
+    expect(push).not.toHaveBeenCalled();
   });
 
   it("is for admins only", () => {

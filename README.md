@@ -82,6 +82,19 @@ npm run dev        # http://localhost:3000
 `NEXT_PUBLIC_*` values are built into the browser code, so set them before `npm run build`
 (on Vercel: Project → Settings → Environment Variables).
 
+### Deployment notes for existing databases
+
+Before deploying an app version with Trace Data’s **Delete** action, follow
+these steps in the existing project’s Supabase **SQL Editor**.
+
+1. If **Offline link sync** is missing, apply that section first.
+2. Run the complete **Trace Instance Deletion** section of
+   [`schema.sql`](traceability-system/supabase/schema.sql) once, including `begin` and `commit`.
+
+The migration installs the delete operation and reserves deleted trace IDs so delayed
+offline uploads cannot recreate those traces. Keep the `deleted_trace_instances` table
+and the insert trigger in place if you roll back the application.
+
 ### Scripts
 
 | Command | What it does |
@@ -106,19 +119,34 @@ without Docker or a Supabase project.
 | `/` | everyone | Sends you to login or your role's home |
 | `/login` | everyone | Email/password login; admins go to `/admin`, employees to `/employee` |
 | `/employee` | signed-in users | Pick a trace type, scan one parent and many children, then review and submit the batch. History shows pending batches and errors; Settings has sync status and logout |
-| `/items/new` | signed-in users | Register an item (pick a type, fill in its fields) and print its QR code |
+| `/items/new` | signed-in users | Register an item by picking a type and filling in its fields. Admins can also print QR labels |
 | `/admin` | admin | Manager dashboard. Sidebar sections: **Trace Data** (trace types and linking events, live updates, CSV export and child QR labels), **Object Data** (item types and their registered items), **Reports**, **Users** (the team). `?section=trace\|objects\|reports\|users` opens a section; the account menu has Settings and Log out, and the sidebar opens the field app |
-| `/admin/scans` | admin | Redirects to **Trace Data** on the dashboard |
-| `/admin/item-types` | admin | Redirects to **Object Data** on the dashboard. The form builder lives at `/admin/item-types/new` and `/admin/item-types/[id]` (text, number, date, dropdown; required; shown to consumers or private, with a live preview) |
+| `/admin/scans` | admin | Redirects to **Trace Data** on the dashboard. Use a record's three-dot menu to view details or confirm deletion. |
+| `/admin/item-types` | admin | Redirects to **Object Records** on the dashboard. **Add Object**, **Edit Object**, **Delete Object**, and **Create Instance** open centered dialogs. The form builder includes a live registration preview, and newly registered objects display a printable QR label in the dialog. |
 | `/admin/team` | admin | Redirects to **Users** on the dashboard: the team list and **Invite someone** (name, email, role). Supabase emails them a link to set their password. People who haven't accepted show **Pending**, with **Resend** and **Cancel invite**; others can be **Removed** (after a confirm) |
 | `/set-password` | invited / resetting | Where invite and reset emails land: choose a password, then open the app (only works from a fresh email link) |
 | `/forgot-password` | anyone | Sends a password reset link (same answer whether or not the email has an account) |
 | `/trace/[itemId]` | anyone, no login | Consumer page the QR code opens: the item, its public details and every scan |
 
+## Configure Object Records columns
+
+In Admin → Object Records, choose any object type and open **Columns**. The table starts
+with the type's name field or its first configured fields, plus the creation time. You can
+show the short ID, UUID, or any other configured field. Column choices are saved in the
+browser for each account and object type.
+
+The three-dot menu on each row lets you edit the instance or confirm deletion.
+Instances used by a trace record are protected from deletion.
+
+To add names to an existing Bin type, use **Edit Object** to add a text field called
+**Bin Name**. Use **Edit** in each instance's three-dot menu to enter its name. The same
+workflow works for other object types with a **Name** or type-specific name field. The
+demo Bin already has a sample name.
+
 ## Try batch linking
 
 1. In Admin → Trace Data, create a trace type such as Harvesting (Field → Bin).
-2. Register a Field and several Bins and print their QR labels.
+2. In Admin → Object Records, register a Field and several Bins and print their QR labels.
 3. In the employee QR tab, choose that trace type, scan the parent, then scan the children.
 4. Press **Proceed**, review the batch and confirm **Submit**. The link appears in Admin Trace Data.
 
@@ -137,8 +165,13 @@ item link history through `src/lib/links.ts`. Admin Dashboard → Trace Data let
 add/remove named traces and create instances from registered parent and child items,
 with optional locations and notes. Search, export CSV, view details, and print child QR labels there.
 
+To delete an instance, open its three-dot menu, choose **Delete**, and confirm. This
+permanently removes that trace and the relationships it recorded. After the last
+instance is deleted, use **Remove Trace** to remove the trace type.
+
 A child can have a Field and a Truck, but two different Trucks return an
-"already linked" error identifying the existing truck. Transfers/unlinking are not implemented yet.
+"already linked" error identifying the existing truck. Assignment checks use the
+remaining trace records after a deletion.
 
 For an existing database, run the complete **Item linking (System Design 3.1A)**
 section in `supabase/schema.sql` once, including `begin` and `commit`. Fresh database
@@ -151,6 +184,8 @@ uncategorized, and traces with instances cannot be removed.
 
 Device linking batches also need the **Offline link sync** section. It checks
 the user and company that captured a queued batch before saving it.
+
+For the trace deletion upgrade, see the [deployment notes](#deployment-notes-for-existing-databases).
 
 ## Progressive Web App (PWA)
 
