@@ -1,7 +1,7 @@
 /**
  * @jest-environment jsdom
  */
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import TraceView, { journeyOf } from "@/components/TraceView";
 import type { Trace } from "@/lib/trace";
 
@@ -89,6 +89,48 @@ it("says so when there are no scans yet", () => {
   render(<TraceView trace={{ ...trace, scans: [] }} />);
   expect(screen.getByText("No scans recorded yet.")).toBeTruthy();
   expect(journeyOf({ ...trace, scans: [] })).toHaveLength(1);
+});
+
+it("shows a Route item's finalized shipment stops in its consumer view", () => {
+  const routeTrace: Trace = {
+    ...trace,
+    item_type: "Route",
+    details: [{ label: "Route Name", value: "Merced delivery" }],
+    scans: [],
+  };
+  const mapStops = [{
+    id: "stop-1",
+    label: "UC Merced",
+    latitude: 37.36,
+    longitude: -120.42,
+    recordedAt: "2026-10-10T16:00:00Z",
+    scans: [{
+      id: "scan-1",
+      label: "Orchard bin 1",
+      scannedAt: "2026-10-10T16:05:00Z",
+    }],
+  }];
+
+  render(<TraceView trace={routeTrace} mapStops={mapStops} routeFinalizedAt="2026-10-10T17:00:00Z" />);
+
+  expect(screen.getByRole("heading", { name: "Shipment journey" })).toBeTruthy();
+  expect(screen.getByText("Recorded truck stops for this finalized shipment.")).toBeTruthy();
+  expect(screen.queryByText("Merced delivery")).toBeNull();
+  expect(screen.queryByText("Route Name")).toBeNull();
+  expect(screen.getByText("UC Merced")).toBeTruthy();
+  expect(screen.getByText("Finalized Oct 10, 10:00 AM PT")).toBeTruthy();
+  expect(screen.getByText("Orchard bin 1")).toBeTruthy();
+  expect(screen.getByText("Oct 10, 9:05 AM PT")).toBeTruthy();
+  expect(screen.queryByText("No scans recorded yet.")).toBeNull();
+  expect(screen.getByRole("heading", { name: "Something wrong with this shipment?" })).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Report a problem" })).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Report a problem" }));
+  expect(screen.getByPlaceholderText("e.g. One of the listed items was missing at delivery.")).toBeTruthy();
+});
+
+it("explains when a Route item has no finalized shipment", () => {
+  render(<TraceView trace={{ ...trace, item_type: "Route", details: [], scans: [] }} />);
+  expect(screen.getByText("This shipment has no finalized route details yet.")).toBeTruthy();
 });
 
 it("doesn't contain the old hard-coded product", () => {

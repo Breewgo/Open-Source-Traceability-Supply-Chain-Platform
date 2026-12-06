@@ -15,11 +15,12 @@ insert into profiles (id, company_id, full_name, role, email)
 select id, '00000000-0000-0000-0000-000000000001', 'Demo Employee', 'employee', lower(email)
 from auth.users where email = 'employee@test.com';
 
--- Item types: Bin is the base; Field, Truck contain Bins; Juice Batch contains Trucks.
+-- Item types: Bin is the base; Field, Truck contain Bins; Route contains Trucks.
 insert into item_types (id, company_id, name, child_type_id) values
   ('00000000-0000-0000-0000-0000000000b1', '00000000-0000-0000-0000-000000000001', 'Bin',         null),
   ('00000000-0000-0000-0000-0000000000f1', '00000000-0000-0000-0000-000000000001', 'Field',       '00000000-0000-0000-0000-0000000000b1'),
   ('00000000-0000-0000-0000-0000000000a1', '00000000-0000-0000-0000-000000000001', 'Truck',       '00000000-0000-0000-0000-0000000000b1'),
+  ('00000000-0000-0000-0000-0000000000d1', '00000000-0000-0000-0000-000000000001', 'Route',       '00000000-0000-0000-0000-0000000000a1'),
   ('00000000-0000-0000-0000-0000000000c1', '00000000-0000-0000-0000-000000000001', 'Juice Batch', '00000000-0000-0000-0000-0000000000a1');
 
 insert into field_definitions (item_type_id, key, label, field_type, options, required, is_public, sort_order) values
@@ -39,6 +40,9 @@ insert into field_definitions (item_type_id, key, label, field_type, options, re
   ('00000000-0000-0000-0000-0000000000a1', 'city', 'City', 'text', '[]', true, false, 4),
   ('00000000-0000-0000-0000-0000000000a1', 'postal',  'Postal/Zip Code',  'text',   '[]', true,  false,  5),
   ('00000000-0000-0000-0000-0000000000a1', 'country',  'Country',  'text',   '[]', true,  false,  6),
+
+  -- Route shipment
+  ('00000000-0000-0000-0000-0000000000d1', 'route_name', 'Route Name', 'text', '[]', true, false, 0),
 
   -- Juice Batch
   ('00000000-0000-0000-0000-0000000000c1', 'batch_number', 'Batch #',      'text',   '[]', true,  true,  0),

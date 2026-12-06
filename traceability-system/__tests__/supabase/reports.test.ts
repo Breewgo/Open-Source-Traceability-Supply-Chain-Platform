@@ -52,8 +52,28 @@ describe("customer reports (#16)", () => {
     expect(await inbox(OTHER_ADMIN)).toEqual([]); // other companies never see it
   });
 
+  it("accepts a Route item as the subject of a consumer shipment report", async () => {
+    const route = await db.query<{ id: string }>(
+      `insert into items (id, company_id, item_type_id, data)
+       values (gen_random_uuid(), $1, '00000000-0000-0000-0000-0000000000d1', '{"route_name":"Private route name"}')
+       returning id`,
+      [COMPANY_ID]
+    );
+
+    await customer(route.rows[0].id, "damaged", "A listed item was missing.");
+
+    expect(await inbox(ADMIN_ID)).toEqual([
+      expect.objectContaining({
+        source: "customer",
+        item_id: route.rows[0].id,
+        item_type: "Route",
+        message: "A listed item was missing.",
+      }),
+    ]);
+  });
+
   it("checks every field", async () => {
-    await expect(customer("00000000-0000-0000-0000-00000000dead")).rejects.toThrow("That product wasn't found.");
+    await expect(customer("00000000-0000-0000-0000-00000000dead")).rejects.toThrow("That item wasn't found.");
     await expect(customer(TEST_BIN_ID, "wrong_scan")).rejects.toThrow("Choose what went wrong.");
     await expect(customer(TEST_BIN_ID, "quality", "   ")).rejects.toThrow("Tell us what happened.");
     await expect(customer(TEST_BIN_ID, "quality", "\n\t \r\n")).rejects.toThrow("Tell us what happened."); // any whitespace, not just spaces

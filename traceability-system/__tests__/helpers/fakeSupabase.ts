@@ -17,13 +17,18 @@ export function fakeSupabase({
   respond?: (row: FakeRow, call: number) => Outcome | Promise<Outcome>;
 } = {}) {
   const rows = new Map<string, FakeRow>();
-  const calls: { table: string; row: FakeRow; options: { onConflict: string; ignoreDuplicates: boolean } }[] = [];
+  const calls: {
+    table: string;
+    operation: "upsert" | "update";
+    row: FakeRow;
+    options?: { onConflict: string; ignoreDuplicates: boolean };
+  }[] = [];
   const client: ScansClient = {
     from(table) {
       return {
         async upsert(row, options) {
           if (!isFakeRow(row)) throw new Error("Expected an upsert row with an id.");
-          calls.push({ table, row, options });
+          calls.push({ table, operation: "upsert", row, options });
           const outcome = await respond(row, calls.length);
           if (outcome && "storeThenError" in outcome) {
             // The server saved it but the reply never arrived.
@@ -35,6 +40,24 @@ export function fakeSupabase({
             rows.set(row.id, row);
           }
           return { error: null };
+        },
+        update(row) {
+          return {
+            async eq(_column, id) {
+              const update = { ...row, id };
+              calls.push({ table, operation: "update", row: update });
+              const outcome = await respond(update, calls.length);
+              if (outcome && "storeThenError" in outcome) {
+                const existing = rows.get(id);
+                if (existing) rows.set(id, { ...existing, ...row, id });
+                return { error: outcome.storeThenError };
+              }
+              if (outcome) return { error: outcome };
+              const existing = rows.get(id);
+              if (existing) rows.set(id, { ...existing, ...row, id });
+              return { error: null };
+            },
+          };
         },
       };
     },

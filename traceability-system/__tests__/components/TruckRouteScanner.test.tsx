@@ -14,7 +14,23 @@ jest.mock("next/dynamic", () => () => function FakeScanner({ onScan }: { onScan:
 const TRUCK_A = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee";
 const TRUCK_B = "bbbbbbbb-cccc-4ddd-8eee-ffffffffffff";
 const BIN = "00000000-0000-0000-0000-0000000b1001";
+const ROUTE_ITEM = "cccccccc-dddd-4eee-8fff-000000000001";
 const originalFetch = global.fetch;
+
+jest.mock("@/lib/routeItems", () => ({
+  fetchRouteItems: jest.fn(async () => {
+    const sessionId = window.sessionStorage.getItem("trace-route-session:co-1:user-1");
+    const session = sessionId
+      ? { id: sessionId, startedAt: "2026-10-22T20:00:00Z", finalizedAt: null, createdBy: "user-1" }
+      : null;
+    return [{ id: "cccccccc-dddd-4eee-8fff-000000000001", name: "Shipment A", createdAt: "2026-10-22T20:00:00Z", session }];
+  }),
+  fetchRouteShipment: jest.fn(async () => ({
+    routeItem: { id: "cccccccc-dddd-4eee-8fff-000000000001", name: "Shipment A" },
+    session: null,
+    stops: [],
+  })),
+}));
 
 function truckClient(typeName = "Truck") {
   const data = new Map([
@@ -51,6 +67,12 @@ function showToCamera(value: string) {
   fireEvent.click(screen.getByRole("button", { name: "fake camera" }));
 }
 
+async function chooseRouteItem() {
+  const select = await screen.findByLabelText("Route item");
+  await screen.findByRole("option", { name: "Shipment A · Not started" });
+  fireEvent.change(select, { target: { value: ROUTE_ITEM } });
+}
+
 afterEach(() => {
   window.sessionStorage.clear();
   global.fetch = originalFetch;
@@ -72,13 +94,14 @@ it("accepts a normalized truck type and records locations and scans through rout
       queue={queue} pendingCount={0} online onQueued={onQueued} onBack={jest.fn()} />
   );
 
-  fireEvent.click(screen.getByRole("button", { name: "Start route" }));
+  await chooseRouteItem();
+  fireEvent.click(screen.getByRole("button", { name: "Start shipment" }));
   await act(async () => showToCamera(TRUCK_A));
   await act(async () => showToCamera(BIN));
   fireEvent.click(screen.getByRole("button", { name: "Add truck location" }));
   await act(async () => showToCamera(TRUCK_B));
   await act(async () => showToCamera(BIN));
-  await act(async () => fireEvent.click(screen.getByRole("button", { name: "Finish route" })));
+  await act(async () => fireEvent.click(screen.getByRole("button", { name: "Finalize shipment" })));
 
   const routes = await queue.listRouteSessions();
   const trips = await queue.listTrips();
@@ -121,7 +144,8 @@ it("restores the active stop and unsaved scans after the scanner unmounts", asyn
   };
   const scanner = render(<TruckRouteScanner {...props} />);
 
-  fireEvent.click(screen.getByRole("button", { name: "Start route" }));
+  await chooseRouteItem();
+  fireEvent.click(screen.getByRole("button", { name: "Start shipment" }));
   await act(async () => showToCamera(TRUCK_A));
   await waitFor(() => expect(screen.getByText("Current location · UC Merced")).toBeTruthy());
   await act(async () => showToCamera(BIN));
@@ -132,7 +156,7 @@ it("restores the active stop and unsaved scans after the scanner unmounts", asyn
 
   await waitFor(() => expect(screen.getByText("Current location · UC Merced")).toBeTruthy());
   expect(screen.getByText("1 Scan")).toBeTruthy();
-  await act(async () => fireEvent.click(screen.getByRole("button", { name: "Finish route" })));
+  await act(async () => fireEvent.click(screen.getByRole("button", { name: "Finalize shipment" })));
 
   const scans = await queue.list();
   expect(scans).toHaveLength(1);
@@ -146,7 +170,8 @@ it("keeps a bad truck QR in truck-selection mode and displays its error", async 
       queue={queue} pendingCount={0} online onQueued={jest.fn()} onBack={jest.fn()} />
   );
 
-  fireEvent.click(screen.getByRole("button", { name: "Start route" }));
+  await chooseRouteItem();
+  fireEvent.click(screen.getByRole("button", { name: "Start shipment" }));
   await act(async () => showToCamera(TRUCK_A));
   expect(screen.getByRole("alert").textContent).toMatch(/does not belong to a truck/);
   await act(async () => showToCamera(TRUCK_A));
@@ -163,7 +188,8 @@ it("keeps a named, timestamped stop when geocoding fails", async () => {
       queue={queue} pendingCount={0} online onQueued={jest.fn()} onBack={jest.fn()} />
   );
 
-  fireEvent.click(screen.getByRole("button", { name: "Start route" }));
+  await chooseRouteItem();
+  fireEvent.click(screen.getByRole("button", { name: "Start shipment" }));
   await act(async () => showToCamera(TRUCK_A));
 
   const [stop] = await queue.listStops();

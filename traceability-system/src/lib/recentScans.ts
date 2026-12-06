@@ -55,7 +55,6 @@ export function subscribeToScans(
     // name, and one that's still leaving would never resubscribe.
     .channel(`admin-recent-scans-${newId()}`)
     .on("postgres_changes", { event: "INSERT", schema: "public", table: "scans" }, onChange)
-    .on("postgres_changes", { event: "*", schema: "public", table: "route_sessions" }, onChange)
     .subscribe(onStatus);
   return () => {
     void client.removeChannel(channel);

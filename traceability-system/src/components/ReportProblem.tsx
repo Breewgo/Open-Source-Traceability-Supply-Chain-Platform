@@ -4,15 +4,19 @@ import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { Button, ErrorText, Input, Label, Muted } from "@/components/ui";
 import { CUSTOMER_CATEGORIES, MAX_MESSAGE, validateCustomerReport } from "@/lib/reports";
 
-// On a product's trace page: lets the consumer tell the farm something was wrong
-// with it (#16). Sent to /api/reports; admins see it in the dashboard under
-// Reports. No account needed.
+// On an item's consumer page: lets people report a problem. Sent to /api/reports;
+// admins see it in the dashboard under Reports. No account needed.
 
-type Props = { itemId: string; company: string; fetcher?: typeof fetch };
+type Props = {
+  itemId: string;
+  company: string;
+  subject?: "product" | "shipment";
+  fetcher?: typeof fetch;
+};
 type Field = "category" | "message" | "contact" | "form";
 const empty = { category: "", message: "", contact: "", leave_blank: "" };
 
-export default function ReportProblem({ itemId, company, fetcher }: Props) {
+export default function ReportProblem({ itemId, company, subject = "product", fetcher }: Props) {
   const id = useId();
   const [open, setOpen] = useState(false);
   const [form, setForm] = useState(empty);
@@ -83,10 +87,14 @@ export default function ReportProblem({ itemId, company, fetcher }: Props) {
   return (
     <section className="px-6 pb-2" aria-labelledby={`${id}-title`}>
       <h2 id={`${id}-title`} className="text-2xl font-bold">
-        {sent ? "Thanks for letting us know" : "Something wrong with this product?"}
+        {sent ? "Thanks for letting us know" : `Something wrong with this ${subject}?`}
       </h2>
       <Muted className="mb-4">
-        {sent ? `${company} has your report and will look into it.` : `Tell ${company} if it was damaged, tasted off, or the label was wrong.`}
+        {sent
+          ? `${company} has your report and will look into it.`
+          : subject === "shipment"
+            ? `Tell ${company} if a stop, delivery, or item on this shipment looks wrong.`
+            : `Tell ${company} if it was damaged, tasted off, or the label was wrong.`}
       </Muted>
       <div className="rounded-xl border border-zinc-200 bg-white p-4">
         {sent && (
@@ -162,7 +170,9 @@ export default function ReportProblem({ itemId, company, fetcher }: Props) {
                 maxLength={MAX_MESSAGE}
                 value={form.message}
                 onChange={(e) => set("message", e.target.value)}
-                placeholder="e.g. Several arils were brown and soft when I opened the box."
+                placeholder={subject === "shipment"
+                  ? "e.g. One of the listed items was missing at delivery."
+                  : "e.g. Several arils were brown and soft when I opened the box."}
                 aria-invalid={Boolean(errors.message)}
                 aria-describedby={errors.message ? `${id}-message-error` : undefined}
                 className="w-full rounded-lg border border-zinc-300 bg-white px-3 py-2.5 text-base text-zinc-900"

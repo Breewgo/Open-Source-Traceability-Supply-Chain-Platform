@@ -29,7 +29,9 @@ export type QueuedTrip = {
 export type QueuedRouteSession = {
   id: string;
   company_id: string;
+  route_item_id: string;
   created_by: string;
+  queued_by?: string;
   started_at: string;
   finalized_at: string | null;
   attempts: number;
@@ -67,16 +69,20 @@ export type ScanQueue = {
 export function newRouteSession({
   userId,
   companyId,
+  routeItemId,
   now = new Date(),
 }: {
   userId: string;
   companyId: string;
+  routeItemId: string;
   now?: Date;
 }): QueuedRouteSession {
   return {
     id: newId(),
     company_id: companyId,
+    route_item_id: routeItemId,
     created_by: userId,
+    queued_by: userId,
     started_at: now.toISOString(),
     finalized_at: null,
     attempts: 0,
@@ -214,7 +220,7 @@ function createScanQueue(userId?: string): ScanQueue {
     },
     async listRouteSessions() {
       const routes = (await all()).filter(isRouteSession);
-      const mine = userId ? routes.filter((route) => route.created_by === userId) : routes;
+      const mine = userId ? routes.filter((route) => (route.queued_by ?? route.created_by) === userId) : routes;
       return mine.sort((a, b) => a.started_at.localeCompare(b.started_at));
     },
     async listTrips() {

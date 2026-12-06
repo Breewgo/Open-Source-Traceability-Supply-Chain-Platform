@@ -4,8 +4,8 @@ import TraceMap from "@/components/TraceMap";
 import ReportProblem from "@/components/ReportProblem";
 import type { TraceMapStop } from "@/lib/traceMap";
 
-// Consumer Web Application: what someone sees after scanning a product's QR code.
-// Everything comes from trace_item(), which only returns fields marked public.
+// Consumer Web Application: what someone sees after scanning an item's or Route QR code.
+// Item fields come from trace_item(); Route itineraries are loaded separately on the server.
 
 type Stop = { key: string; title: string; place: string; date: string; stepNumber?: number };
 
@@ -28,6 +28,7 @@ function detailValue(value: unknown): string {
 }
 
 export function journeyOf(trace: Trace, mapStops: TraceMapStop[] = []): Stop[] {
+  const isRoute = trace.item_type.trim().toLowerCase() === "route";
   const mapLabels = new Set(mapStops.map((stop) => stop.label.trim().toLowerCase()));
   const locations: Stop[] = mapStops.map((stop, index) => {
     const at = stop.recordedAt || trace.created_at;
@@ -62,6 +63,7 @@ export function journeyOf(trace: Trace, mapStops: TraceMapStop[] = []): Stop[] {
       place: `${fullFormat.format(new Date(scan.scanned_at))} PT`,
       date: dayFormat.format(new Date(scan.scanned_at)),
     }));
+  if (isRoute) return locations;
   return [
     { key: "registered", title: `Registered by ${trace.company}`, place: trace.item_type, date: dayFormat.format(new Date(trace.created_at)) },
     ...locations,
@@ -73,14 +75,19 @@ export default function TraceView({
   trace,
   mapStops = [],
   mapError,
+  routeFinalizedAt,
 }: {
   trace: Trace;
   mapStops?: TraceMapStop[];
   mapError?: string;
+  routeFinalizedAt?: string | null;
 }) {
-  
+  const isRoute = trace.item_type.trim().toLowerCase() === "route";
   const stops = journeyOf(trace, mapStops);
-  const facts = trace.details.filter((detail) => !isLocationDetail(detail)).slice(0, 3);
+  const facts = trace.details
+    .filter((detail) => !isLocationDetail(detail))
+    .filter((detail) => !(isRoute && detail.label.trim().toLowerCase() === "route name"))
+    .slice(0, 3);
 
   return (
     <main className="mx-auto w-full max-w-md flex-1 bg-zinc-100">
@@ -115,34 +122,56 @@ export default function TraceView({
       </section>
 
       <section className="px-6 py-6">
-        <h2 className="text-2xl font-bold">Its journey to you</h2>
-        <Muted className="mb-4">Every stop this product made, from our orchard to processing.</Muted>
+        <h2 className="text-2xl font-bold">{isRoute ? "Shipment journey" : "Its journey to you"}</h2>
+        <Muted className="mb-4">{isRoute
+          ? "Recorded truck stops for this finalized shipment."
+          : "Every stop this product made, from our orchard to processing."}</Muted>
+        {isRoute && routeFinalizedAt && (
+          <Muted className="mb-3">Finalized {fullFormat.format(new Date(routeFinalizedAt))} PT</Muted>
+        )}
 
         <Card>
-          <ol className="divide-y divide-zinc-200">
-            {stops.map((stop, i) => (
-              <li key={stop.key} className="flex items-center gap-4 py-3">
-                <span
-                  aria-label={stop.stepNumber ? `Location step ${stop.stepNumber}` : undefined}
-                  className={`flex h-12 w-12 flex-none items-center justify-center rounded-full font-bold text-white ${
-                    i === stops.length - 1 ? "bg-green-900" : "bg-green-700"
-                  }`}
-                >
-                  {stop.stepNumber}
-                </span>
-                <div className="flex-1">
-                  <p className="font-semibold">{stop.title}</p>
-                  <Muted>{stop.place}</Muted>
-                </div>
-                <span className="font-medium">{stop.date}</span>
-              </li>
-            ))}
+          {isRoute && stops.length === 0 ? (
+            <Muted>This shipment has no finalized route details yet.</Muted>
+          ) : <ol className="divide-y divide-zinc-200">
+            {stops.map((stop, i) => {
+              const routeStop = mapStops.find((entry) => `location-${entry.id}` === stop.key);
+              return (
+                <li key={stop.key} className="flex items-center gap-4 py-3">
+                  <span
+                    aria-label={stop.stepNumber ? `Location step ${stop.stepNumber}` : undefined}
+                    className={`flex h-12 w-12 flex-none items-center justify-center rounded-full font-bold text-white ${
+                      i === stops.length - 1 ? "bg-green-900" : "bg-green-700"
+                    }`}
+                  >
+                    {stop.stepNumber}
+                  </span>
+                  <div className="flex-1">
+                    <p className="font-semibold">{stop.title}</p>
+                    <Muted>{stop.place}</Muted>
+                    {isRoute && routeStop?.scans && routeStop.scans.length > 0 && (
+                      <ul aria-label={`Items scanned at ${stop.title}`} className="mt-2 space-y-1">
+                        {routeStop.scans.map((scan) => (
+                          <li key={scan.id} className="flex flex-wrap justify-between gap-x-3 text-sm">
+                            <span>{scan.label}</span>
+                            <Muted>{fullFormat.format(new Date(scan.scannedAt))} PT</Muted>
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                    {isRoute && !routeStop?.scans?.length && <Muted>No items scanned at this stop.</Muted>}
+                  </div>
+                  <span className="font-medium">{stop.date}</span>
+                </li>
+              );
+            })}
           </ol>
-          {trace.scans.length === 0 && <Muted className="pt-2">No scans recorded yet.</Muted>}
+          }
+          {!isRoute && trace.scans.length === 0 && <Muted className="pt-2">No scans recorded yet.</Muted>}
         </Card>
       </section>
 
-      <ReportProblem itemId={trace.id} company={trace.company} />
+      <ReportProblem itemId={trace.id} company={trace.company} subject={isRoute ? "shipment" : "product"} />
 
       <footer className="px-6 py-8 text-center">
         <Muted>Traced with Langers</Muted>

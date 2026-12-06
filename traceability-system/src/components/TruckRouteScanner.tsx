@@ -1,11 +1,13 @@
 "use client";
 
 import dynamic from "next/dynamic";
+import Link from "next/link";
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import Button from "@/components/ButtonMobile";
 import { ErrorText, Input, Label, Muted } from "@/components/ui";
 import { newRouteSession, newScan, newTrip, newTripStop, type QueuedScan, type QueuedTrip, type QueuedTripStop, type ScanQueue } from "@/lib/scanQueue";
 import { parseItemId } from "@/lib/qr";
+import { fetchRouteItems, fetchRouteShipment, type RouteItemOption } from "@/lib/routeItems";
 import type { SupabaseClient } from "@supabase/supabase-js";
 
 const ExpoQRScanner = dynamic(() => import("@/components/ExpoQRScanner"), { ssr: false });
@@ -90,6 +92,16 @@ function isRouteDraft(value: unknown): value is RouteDraft {
   );
 }
 
+function isRouteItemOption(value: unknown): value is RouteItemOption {
+  if (!isRecord(value) || typeof value.id !== "string" || typeof value.name !== "string" ||
+      typeof value.createdAt !== "string") return false;
+  if (value.session === null) return true;
+  return isRecord(value.session) && typeof value.session.id === "string" &&
+    typeof value.session.startedAt === "string" &&
+    (value.session.finalizedAt === null || typeof value.session.finalizedAt === "string") &&
+    typeof value.session.createdBy === "string";
+}
+
 function readLocationName(data: unknown, fields: ItemField[] = []) {
   if (typeof data !== "object" || data === null) return "";
   const values = data as Record<string, unknown>;
@@ -158,8 +170,15 @@ export default function TruckRouteScanner({
 }: Props) {
   const storageKey = `trace-route-session:${companyId}:${userId}`;
   const draftStorageKey = `${storageKey}:draft`;
+  const selectedItemStorageKey = `${storageKey}:item`;
+  const selectedItemCacheKey = `${selectedItemStorageKey}:data`;
   const getSnapshot = useCallback(() => window.sessionStorage.getItem(storageKey), [storageKey]);
   const routeId = useSyncExternalStore(subscribe, getSnapshot, serverSnapshot);
+  const [routeItems, setRouteItems] = useState<RouteItemOption[]>([]);
+  const [selectedRouteItem, setSelectedRouteItem] = useState<RouteItemOption | null>(null);
+  const [loadingRouteItems, setLoadingRouteItems] = useState(true);
+  const [routeItemsError, setRouteItemsError] = useState("");
+  const [sharedRouteLoading, setSharedRouteLoading] = useState(false);
   const [trip, setTrip] = useState<QueuedTrip | null>(null);
   const [stop, setStop] = useState<QueuedTripStop | null>(null);
   const [scans, setScans] = useState<QueuedScan[]>([]);
@@ -176,6 +195,94 @@ export default function TruckRouteScanner({
   const lastTruckId = useRef<string | null>(null);
   const tripRef = useRef<QueuedTrip | null>(null);
   const stopRef = useRef<QueuedTripStop | null>(null);
+
+  const refreshRouteItems = useCallback(async () => {
+    setLoadingRouteItems(true);
+    try {
+      const items = await fetchRouteItems(client);
+      const localSessions = await queue.listRouteSessions();
+      const hydratedItems = items.map((item) => {
+        if (item.session) return item;
+        const localSession = localSessions.find((session) => session.route_item_id === item.id);
+        return localSession ? {
+          ...item,
+          session: {
+            id: localSession.id,
+            startedAt: localSession.started_at,
+            finalizedAt: localSession.finalized_at,
+            createdBy: localSession.created_by,
+          },
+        } : item;
+      });
+      setRouteItems(hydratedItems);
+      setRouteItemsError("");
+      const storedItemId = window.sessionStorage.getItem(selectedItemStorageKey);
+      let storedItem = hydratedItems.find((item) => item.id === storedItemId) ?? null;
+      if (storedItem?.session?.finalizedAt) storedItem = null;
+      setSelectedRouteItem(storedItem);
+      if (storedItem) {
+        window.sessionStorage.setItem(selectedItemCacheKey, JSON.stringify(storedItem));
+        if (storedItem.session) window.sessionStorage.setItem(storageKey, storedItem.session.id);
+        else window.sessionStorage.removeItem(storageKey);
+      } else {
+        window.sessionStorage.removeItem(selectedItemStorageKey);
+        window.sessionStorage.removeItem(storageKey);
+        window.sessionStorage.removeItem(selectedItemCacheKey);
+      }
+      window.dispatchEvent(new Event(ROUTE_SESSION_EVENT));
+    } catch (cause) {
+      const selectedItemId = window.sessionStorage.getItem(selectedItemStorageKey);
+      const cachedValue = window.sessionStorage.getItem(selectedItemCacheKey);
+      let cachedItem: RouteItemOption | null = null;
+      try {
+        const parsed: unknown = cachedValue ? JSON.parse(cachedValue) : null;
+        if (isRouteItemOption(parsed) && parsed.id === selectedItemId && !parsed.session?.finalizedAt) cachedItem = parsed;
+      } catch {
+        cachedItem = null;
+      }
+      if (cachedItem) {
+        setRouteItems([cachedItem]);
+        setSelectedRouteItem(cachedItem);
+        setRouteItemsError("Couldn't refresh Route items. Continuing with the previously selected shipment while offline.");
+      } else {
+        setRouteItemsError(cause instanceof Error ? cause.message : String(cause));
+      }
+    } finally {
+      setLoadingRouteItems(false);
+    }
+  }, [client, queue, selectedItemStorageKey, storageKey]);
+
+  useEffect(() => {
+    void refreshRouteItems();
+  }, [refreshRouteItems]);
+
+  function chooseRouteItem(routeItemId: string) {
+    const routeItem = routeItems.find((item) => item.id === routeItemId) ?? null;
+    setSelectedRouteItem(routeItem);
+    setError("");
+    setNotice("");
+    setTrip(null);
+    setStop(null);
+    tripRef.current = null;
+    stopRef.current = null;
+    setScans([]);
+    setRestoredRouteId(null);
+    if (routeItem) {
+      window.sessionStorage.setItem(selectedItemStorageKey, routeItem.id);
+      window.sessionStorage.setItem(selectedItemCacheKey, JSON.stringify(routeItem));
+      if (routeItem.session && !routeItem.session.finalizedAt) {
+        window.sessionStorage.setItem(storageKey, routeItem.session.id);
+      } else {
+        window.sessionStorage.removeItem(storageKey);
+      }
+    } else {
+      window.sessionStorage.removeItem(selectedItemStorageKey);
+      window.sessionStorage.removeItem(selectedItemCacheKey);
+      window.sessionStorage.removeItem(storageKey);
+    }
+    window.sessionStorage.removeItem(draftStorageKey);
+    window.dispatchEvent(new Event(ROUTE_SESSION_EVENT));
+  }
 
   const persistRouteDraft = useCallback((
     routeSessionId: string,
@@ -241,6 +348,12 @@ export default function TruckRouteScanner({
             ? draft.stop
             : routeStops[routeStops.length - 1] ?? null;
 
+        if (!restoredTrip && selectedRouteItem?.session?.id === currentRouteId) {
+          setScans(draft?.scans ?? []);
+          setError(restoreError);
+          return;
+        }
+
         tripRef.current = restoredTrip;
         stopRef.current = restoredStop;
         setTrip(restoredTrip);
@@ -259,7 +372,65 @@ export default function TruckRouteScanner({
 
     void restoreRouteDraft();
     return () => { cancelled = true; };
-  }, [draftStorageKey, persistRouteDraft, queue, routeId]);
+  }, [draftStorageKey, persistRouteDraft, queue, routeId, selectedRouteItem]);
+
+  useEffect(() => {
+    const session = selectedRouteItem?.session;
+    if (!selectedRouteItem || !session || session.finalizedAt) {
+      setSharedRouteLoading(false);
+      return;
+    }
+    let cancelled = false;
+    setSharedRouteLoading(true);
+    queue.enqueueRouteSession({
+      id: session.id,
+      company_id: companyId,
+      route_item_id: selectedRouteItem.id,
+      created_by: session.createdBy,
+      queued_by: userId,
+      started_at: session.startedAt,
+      finalized_at: null,
+      attempts: 0,
+      last_error: null,
+    }).then(() => fetchRouteShipment(client, selectedRouteItem.id)).then((shipment) => {
+      if (cancelled || shipment.session?.id !== session.id) return;
+      const latestStop = shipment.stops.at(-1);
+      if (!latestStop) return;
+      const restoredTrip: QueuedTrip = {
+        id: latestStop.tripId,
+        route_session_id: session.id,
+        company_id: companyId,
+        truck_item_id: latestStop.truckItemId,
+        created_by: session.createdBy,
+        started_at: latestStop.recordedAt,
+        attempts: 0,
+        last_error: null,
+      };
+      const restoredStop: QueuedTripStop = {
+        id: latestStop.id,
+        trip_id: latestStop.tripId,
+        stop_order: latestStop.stopOrder,
+        label: latestStop.label,
+        latitude: latestStop.latitude,
+        longitude: latestStop.longitude,
+        recorded_at: latestStop.recordedAt,
+        created_by: session.createdBy,
+        attempts: 0,
+        last_error: null,
+      };
+      tripRef.current = restoredTrip;
+      stopRef.current = restoredStop;
+      setTrip(restoredTrip);
+      setStop(restoredStop);
+    }).catch((cause) => {
+      if (!cancelled) {
+        setError(`Couldn't restore the shared route: ${cause instanceof Error ? cause.message : String(cause)}`);
+      }
+    }).finally(() => {
+      if (!cancelled) setSharedRouteLoading(false);
+    });
+    return () => { cancelled = true; };
+  }, [client, companyId, queue, selectedRouteItem, userId]);
 
   function chooseTruck() {
     if (loadingRef.current || pickingRef.current) return;
@@ -279,6 +450,7 @@ export default function TruckRouteScanner({
     loadingRef.current = true;
     setLoadingTruck(true);
     try {
+      if (!selectedRouteItem) throw new Error("Choose a Route item before scanning a truck.");
       const { data: truck, error: truckError } = await client
         .from("items")
         .select("data, item_type_id")
@@ -319,7 +491,7 @@ export default function TruckRouteScanner({
       let routeSessionId = window.sessionStorage.getItem(storageKey);
       let createdRoute = false;
       if (!routeSessionId) {
-        const route = newRouteSession({ userId, companyId });
+        const route = newRouteSession({ userId, companyId, routeItemId: selectedRouteItem.id });
         await queue.enqueueRouteSession(route);
         routeSessionId = route.id;
         createdRoute = true;
@@ -360,7 +532,7 @@ export default function TruckRouteScanner({
       loadingRef.current = false;
       setLoadingTruck(false);
     }
-  }, [client, companyId, onQueued, persistRouteDraft, queue, scans, storageKey, userId]);
+  }, [client, companyId, onQueued, persistRouteDraft, queue, scans, selectedRouteItem, storageKey, userId]);
 
   const scan = useCallback((value: string) => {
     const id = parseItemId(value);
@@ -369,6 +541,11 @@ export default function TruckRouteScanner({
       return false;
     }
     if (loadingRef.current) return false;
+    if (sharedRouteLoading) return false;
+    if (!selectedRouteItem && !pickingRef.current) {
+      setError("Choose a Route item before scanning shipment items.");
+      return false;
+    }
     if (routeId && restoredRouteId !== routeId) return false;
     if (pickingRef.current) {
       if (lastTruckId.current === id) return false;
@@ -378,7 +555,7 @@ export default function TruckRouteScanner({
       return true;
     }
     if (id === tripRef.current?.truck_item_id) return false;
-    if (routeId && !stopRef.current) {
+    if (selectedRouteItem && !stopRef.current) {
       setError("Scan a truck location before scanning bins in this route.");
       return false;
     }
@@ -399,14 +576,14 @@ export default function TruckRouteScanner({
       }
     }
     return true;
-  }, [addTruck, companyId, persistRouteDraft, restoredRouteId, routeId, scans, userId]);
+  }, [addTruck, companyId, persistRouteDraft, restoredRouteId, routeId, scans, selectedRouteItem, sharedRouteLoading, userId]);
 
   function addManual() {
     if (scan(manualId)) setManualId("");
   }
 
-  async function saveScans() {
-    if (scans.length === 0 || saving) return;
+  async function saveDraft() {
+    if (!routeId || saving) return;
     const pending = scans;
     const saved = new Set<string>();
     setSaving(true);
@@ -415,7 +592,9 @@ export default function TruckRouteScanner({
         await queue.enqueue(item);
         saved.add(item.id);
       }
-      setNotice(`${saved.size} ${saved.size === 1 ? "scan" : "scans"} saved on this device.`);
+      setNotice(pending.length
+        ? `${saved.size} ${saved.size === 1 ? "scan" : "scans"} saved on this device; they will sync when online.`
+        : "Route draft saved on this device; it will be shared with coworkers after sync.");
       onQueued();
     } catch (cause) {
       setError(`Couldn't save scans on this device: ${cause instanceof Error ? cause.message : String(cause)}`);
@@ -440,19 +619,25 @@ export default function TruckRouteScanner({
         await queue.enqueue(item);
         saved.add(item.id);
       }
-      await queue.finalizeRouteSession(id, new Date().toISOString());
+      const finalizedAt = new Date().toISOString();
+      await queue.finalizeRouteSession(id, finalizedAt);
       setRestoredRouteId(null);
       setScans((current) => current.filter((item) => !saved.has(item.id)));
       window.sessionStorage.removeItem(draftStorageKey);
       window.sessionStorage.removeItem(storageKey);
+      window.sessionStorage.removeItem(selectedItemStorageKey);
+      window.sessionStorage.removeItem(selectedItemCacheKey);
       window.dispatchEvent(new Event(ROUTE_SESSION_EVENT));
+      setRouteItems((items) => items.map((item) => item.id === selectedRouteItem?.id && item.session
+        ? { ...item, session: { ...item.session, finalizedAt } } : item));
+      setSelectedRouteItem(null);
       tripRef.current = null;
       stopRef.current = null;
       setTrip(null);
       setStop(null);
       setPickingTruck(false);
       pickingRef.current = false;
-      setNotice("Route finalized. Its trace map is now available.");
+      setNotice("Shipment finalized. Its map and scan history are available in the Route item details.");
       setError("");
       onQueued();
     } catch (cause) {
@@ -470,44 +655,84 @@ export default function TruckRouteScanner({
       <Button variant="secondary" onClick={onBack}>Back to item linking</Button>
       <div>
         <p className="text-xs font-medium text-gray-600">Shipping / Route</p>
-        <h2 className="text-2xl font-bold text-gray-900">Record a shipping route</h2>
-        <Muted>Scan each truck at its location, then scan the items traveling through the route.</Muted>
+        <h2 className="text-2xl font-bold text-gray-900">Record a shipment</h2>
+        <Muted>Choose its Route item, scan each truck at its location, then scan the items traveling through the shipment.</Muted>
       </div>
-      {active && <figure className="flex flex-col items-center gap-3.5 overflow-hidden rounded-xl bg-gray-900 px-4 py-5">
+      {selectedRouteItem ? (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-gray-200 bg-white p-3">
+          <div>
+            <p className="font-semibold">{selectedRouteItem.name}</p>
+            <Muted>{routeId ? "Draft · shared after sync" : "Ready to start"}</Muted>
+          </div>
+          <Button variant="secondary" disabled={Boolean(routeId) || pickingTruck || loadingTruck || finalizing}
+            onClick={() => chooseRouteItem("")}>Change Route item</Button>
+        </div>
+      ) : (
+        <div className="space-y-2 rounded-lg border border-gray-200 bg-white p-3">
+          <Label htmlFor="route-shipment">Route item</Label>
+          <select id="route-shipment" value="" disabled={loadingRouteItems || Boolean(routeItemsError)}
+            onChange={(event) => chooseRouteItem(event.target.value)}
+            className="w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm">
+            <option value="">{loadingRouteItems ? "Loading Route items…" : "Choose a shipment…"}</option>
+            {routeItems.filter((item) => !item.session?.finalizedAt).map((item) => (
+              <option key={item.id} value={item.id}>
+                {item.name}{item.session ? " · Draft" : " · Not started"}
+              </option>
+            ))}
+          </select>
+          {!loadingRouteItems && !routeItemsError && !routeItems.some((item) => !item.session?.finalizedAt) && (
+            <Muted>No available shipments. Create a Route item first, then return here.</Muted>
+          )}
+          {routeItemsError && <ErrorText>{routeItemsError}</ErrorText>}
+          <div className="flex flex-wrap items-center gap-3">
+            <Link href="/items/new" className="text-sm font-semibold text-primary underline">
+              Create a Route item
+            </Link>
+            <Button size="sm" variant="secondary" disabled={loadingRouteItems}
+              onClick={() => void refreshRouteItems()}>
+              {loadingRouteItems ? "Refreshing…" : "Refresh Route items"}
+            </Button>
+          </div>
+        </div>
+      )}
+      {active && selectedRouteItem && <figure className="flex flex-col items-center gap-3.5 overflow-hidden rounded-xl bg-gray-900 px-4 py-5">
         <p className="text-sm font-semibold text-white">
-          {pickingTruck ? "Scan a truck item" : routeId ? "Scan a bin or add another truck location" : "Start a route to scan truck locations"}
+          {pickingTruck ? "Scan a truck item" : routeId ? "Scan an item or add another truck location" : "Start the shipment by scanning a truck"}
         </p>
         <div className="h-52 w-full max-w-xs overflow-hidden rounded-lg bg-neutral-800">
           <ExpoQRScanner onScan={scan} />
         </div>
       </figure>}
-      {routeId ? (
+      {routeId && selectedRouteItem ? (
         <div className="flex flex-col gap-2">
           {trip && stop && <p className="text-sm font-medium">Current location · {stop.label}</p>}
-          <Button variant="secondary" onClick={chooseTruck} disabled={restoringRoute || pickingTruck || loadingTruck}>
-            {restoringRoute ? "Restoring route…" : loadingTruck ? "Loading truck…" : pickingTruck ? "Awaiting truck scan…" : "Add truck location"}
+          <Button variant="secondary" onClick={chooseTruck}
+            disabled={restoringRoute || sharedRouteLoading || pickingTruck || loadingTruck}>
+            {restoringRoute || sharedRouteLoading ? "Restoring route…" : loadingTruck ? "Loading truck…" : pickingTruck ? "Awaiting truck scan…" : "Add truck location"}
           </Button>
-          <Button variant="secondary" onClick={finishRoute} disabled={restoringRoute || finalizing || pickingTruck || loadingTruck}>
-            {finalizing ? "Finalizing route…" : "Finish route"}
+          <Button variant="secondary" onClick={finishRoute}
+            disabled={restoringRoute || sharedRouteLoading || finalizing || pickingTruck || loadingTruck}>
+            {finalizing ? "Finalizing…" : "Finalize shipment"}
           </Button>
         </div>
-      ) : (
-        <Button variant="secondary" onClick={chooseTruck} disabled={pickingTruck || loadingTruck}>
-          {loadingTruck ? "Loading truck…" : pickingTruck ? "Awaiting truck scan…" : "Start route"}
+      ) : selectedRouteItem ? (
+        <Button variant="secondary" onClick={chooseTruck}
+          disabled={loadingRouteItems || sharedRouteLoading || pickingTruck || loadingTruck}>
+          {loadingTruck ? "Loading truck…" : pickingTruck ? "Awaiting truck scan…" : "Start shipment"}
         </Button>
-      )}
+      ) : null}
       {pickingTruck && !loadingTruck && (
         <div className="flex gap-2">
           <Button variant="secondary" onClick={() => { lastTruckId.current = null; setError(""); }}>Retry truck scan</Button>
           <Button variant="secondary" onClick={cancelTruckSelection}>Cancel truck scan</Button>
         </div>
       )}
-      {routeId && (
+      {routeId && selectedRouteItem && (
         <>
           <p className="text-center text-sm font-bold">{scans.length} {scans.length === 1 ? "Scan" : "Scans"}</p>
-          {scans.length > 0 && (
-            <Button onClick={saveScans} disabled={saving}>{saving ? "Saving…" : "Save scans"}</Button>
-          )}
+          <Button onClick={saveDraft} disabled={saving || restoringRoute || sharedRouteLoading}>
+            {saving ? "Saving…" : "Save route draft"}
+          </Button>
           <details>
             <summary className="cursor-pointer text-center text-sm font-semibold text-primary">Enter item ID manually</summary>
             <div className="mt-2 flex gap-2">
@@ -521,7 +746,7 @@ export default function TruckRouteScanner({
       {error && <ErrorText>{error}</ErrorText>}
       {syncError && <ErrorText>{syncError}</ErrorText>}
       {notice && <p role="status" className="text-center text-sm font-medium text-green-800">{notice}</p>}
-      <Muted className="text-center text-xs">{online ? "Online" : "Offline"} · {pendingCount ? `${pendingCount} scans waiting to sync` : "All route scans synced"}</Muted>
+      <Muted className="text-center text-xs">{online ? "Online" : "Offline"} · {pendingCount ? `${pendingCount} scans waiting to sync` : "No scans waiting to sync"}</Muted>
     </section>
   );
 }

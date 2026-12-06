@@ -3,9 +3,9 @@ import { notFound } from "next/navigation";
 import TraceView from "@/components/TraceView";
 import { Muted } from "@/components/ui";
 import { loadTrace } from "@/lib/trace";
-import { getTraceMapStops, type TraceMapStop } from "@/lib/traceMap";
+import { getRouteTraceStops, getTraceMapStops, type TraceMapStop } from "@/lib/traceMap";
 
-// Consumer Web Application: public, no login. The QR code on a bin opens this page.
+// Consumer Web Application: public, no login. Item QR codes open this page.
 export default function TracePage({ params }: PageProps<"/trace/[itemId]">) {
   return (
     <Suspense fallback={<Message text="Loading…" />}>
@@ -21,15 +21,22 @@ async function ItemTrace({ params }: { params: PageProps<"/trace/[itemId]">["par
   if ("notFound" in result) notFound();
   if ("error" in result) return <Message text={result.error} />;
   let mapStops: TraceMapStop[] = [];
+  let routeFinalizedAt: string | null = null;
   let mapError: string | undefined;
   try {
-    const mapResult = await getTraceMapStops(itemId);
-    mapStops = mapResult.stops;
+    if (result.trace.item_type.trim().toLowerCase() === "route") {
+      const routeResult = await getRouteTraceStops(itemId);
+      mapStops = routeResult.stops;
+      routeFinalizedAt = routeResult.finalizedAt;
+    } else {
+      const mapResult = await getTraceMapStops(itemId);
+      mapStops = mapResult.stops;
+    }
   } catch (error) {
     console.error("Unable to load public trace stops.", error);
     mapError = "We couldn't load this item's recorded locations. Please try again.";
   }
-  return <TraceView trace={result.trace} mapStops={mapStops} mapError={mapError} />;
+  return <TraceView trace={result.trace} mapStops={mapStops} mapError={mapError} routeFinalizedAt={routeFinalizedAt} />;
 }
 
 function Message({ text }: { text: string }) {

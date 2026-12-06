@@ -28,6 +28,14 @@ export function pgliteClient(db: PGlite, userId: string | null = null) {
             [row.id, row.company_id, row.item_id, row.scanned_by, row.scanned_at]
           );
         },
+        update(row: { finalized_at?: string | null }) {
+          return {
+            eq: async (column: string, value: string) => {
+              if (table !== "route_sessions" || column !== "id") throw new Error("unsupported update");
+              return run("update route_sessions set finalized_at = $1 where id = $2", [row.finalized_at, value]);
+            },
+          };
+        },
         // registerItem: insert({ id, company_id, item_type_id, data, created_by })
         async insert(row: { id: string; company_id: string; item_type_id: string; data: unknown; created_by: string }) {
           if (table !== "items") throw new Error("unsupported insert");

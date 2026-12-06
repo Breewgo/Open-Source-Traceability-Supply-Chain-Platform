@@ -1,4 +1,4 @@
-import { getTraceMapStops, getTraceMapRoute } from "@/lib/traceMap";
+import { getTraceMapStops } from "@/lib/traceMap";
 import { createAdminClient } from "@/lib/supabaseAdmin";
 
 jest.mock("@/lib/supabaseAdmin", () => ({ createAdminClient: jest.fn() }));
@@ -46,37 +46,6 @@ it("uses the recorded stop label and coordinates without reading the current tru
   });
   expect(rpc).toHaveBeenCalledWith("trace_stops", { p_item_id: itemId });
   expect(from).not.toHaveBeenCalled();
-});
-
-it("keeps a stop with its recorded label and time when coordinates are unavailable", async () => {
-  const rpc = jest.fn().mockResolvedValue({
-    data: [
-      {
-        trip_id: "trip-1",
-        id: "stop-1",
-        label: "Recorded farm",
-        latitude: null,
-        longitude: null,
-        recorded_at: "2026-10-22T20:00:00Z",
-      },
-    ],
-    error: null,
-  });
-  jest.mocked(createAdminClient).mockReturnValue({ rpc } as never);
-
-  await expect(getTraceMapRoute("route-1")).resolves.toEqual({
-    stops: [
-      {
-        id: "stop-1",
-        tripId: "trip-1",
-        label: "Recorded farm",
-        latitude: null,
-        longitude: null,
-        recordedAt: "2026-10-22T20:00:00Z",
-      },
-    ],
-  });
-  expect(rpc).toHaveBeenCalledWith("trace_route_stops", { p_route_id: "route-1" });
 });
 
 it("surfaces errors from the trace-stops RPC", async () => {

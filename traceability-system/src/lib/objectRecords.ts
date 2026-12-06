@@ -65,7 +65,7 @@ export async function updateObjectRecord(
 export async function deleteObjectRecord(client: RecordsClient, typeId: string, id: string) {
   const { data, error } = await client.from("items").delete().eq("id", id).eq("item_type_id", typeId).select("id");
   if (error?.code === "23001" || error?.code === "23503") {
-    throw new Error("This instance is used by a trace record and cannot be deleted.");
+    throw new Error("This instance is used by a trace or shipment record and cannot be deleted.");
   }
   if (error) throw new Error(error.message);
   if (!data?.length) throw new Error("No instance was deleted. Refresh records to check whether it is still available.");

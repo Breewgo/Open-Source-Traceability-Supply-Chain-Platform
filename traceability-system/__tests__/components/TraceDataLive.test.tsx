@@ -3,30 +3,19 @@ import "../helpers/modalDialog";
 import "../helpers/jsdomGlobals";
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import type { SupabaseClient } from "@supabase/supabase-js";
-import TraceDataLive, { routesCsv } from "@/components/TraceDataLive";
+import TraceDataLive from "@/components/TraceDataLive";
 import { useTraceData } from "@/lib/useTraceData";
 import { fetchObjectRecords } from "@/lib/objectRecords";
 import { qrSvgDataUrl } from "@/lib/qrImage";
 import { CHILD_ID, PARENT_ID, PARENT_TYPE, childType, harvest, parentType, traceEvent } from "../helpers/traceFixtures";
 import type { TraceEvent, TraceType } from "@/lib/traceData";
-import type { RecentRoute } from "@/lib/recentRoutes";
 
-const mockPush = jest.fn();
-jest.mock("next/navigation", () => ({ useRouter: () => ({ push: mockPush }) }));
 jest.mock("@/lib/useTraceData", () => ({ useTraceData: jest.fn() }));
 jest.mock("@/lib/objectRecords", () => ({ ...jest.requireActual("@/lib/objectRecords"), fetchObjectRecords: jest.fn() }));
 jest.mock("@/lib/qrImage", () => ({ qrSvgDataUrl: jest.fn() }));
 const useData = jest.mocked(useTraceData);
 
-const routeId = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeee12345678";
-const route: RecentRoute = {
-  id: routeId,
-  finalizedAt: "2026-10-22T21:00:00Z",
-  createdBy: "employee-1",
-  createdByName: "Ana",
-};
-
-function setupClient(routes: RecentRoute[] = []) {
+function setupClient() {
   const query = {} as {
     select: jest.Mock;
     not: jest.Mock;
@@ -36,12 +25,7 @@ function setupClient(routes: RecentRoute[] = []) {
   query.select = jest.fn(() => query);
   query.not = jest.fn(() => query);
   query.order = jest.fn(() => query);
-  query.limit = jest.fn(async () => ({ data: routes.map((item) => ({
-      id: item.id,
-      finalized_at: item.finalizedAt,
-      created_by: item.createdBy,
-      creator: { full_name: item.createdByName },
-    })), error: null }));
+  query.limit = jest.fn(async () => ({ data: [], error: null }));
   const channel = {} as { on: jest.Mock; subscribe: jest.Mock };
   channel.on = jest.fn(() => channel);
   channel.subscribe = jest.fn(() => channel);
@@ -55,9 +39,8 @@ function setupClient(routes: RecentRoute[] = []) {
   return { client, rpc, query, channel };
 }
 
-function setup(events: TraceEvent[] = [traceEvent()], types: TraceType[] = [{ ...harvest, instance_count: events.length }],
-  routes: RecentRoute[] = []) {
-  const { client, rpc, query, channel } = setupClient(routes);
+function setup(events: TraceEvent[] = [traceEvent()], types: TraceType[] = [{ ...harvest, instance_count: events.length }]) {
+  const { client, rpc, query, channel } = setupClient();
   const reload = jest.fn().mockResolvedValue(undefined);
   const state = { data: { client, types, events, itemTypes: [parentType, childType], locations: [] },
     error: "", loading: false, live: true, reload };
@@ -74,7 +57,6 @@ function openDeleteConfirmation(name = "Harvest") {
 
 beforeEach(() => {
   jest.clearAllMocks();
-  mockPush.mockReset();
   window.print = jest.fn();
   jest.mocked(qrSvgDataUrl).mockResolvedValue("data:image/svg+xml,%3Csvg%2F%3E");
   jest.mocked(fetchObjectRecords).mockImplementation(async (_client, type) => [
@@ -280,32 +262,4 @@ it("keeps existing untyped links uncategorized and supports cancellation", () =>
   fireEvent.click(screen.getByRole("button", { name: /Add Trace/ }));
   fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
   expect(screen.queryByRole("form")).toBeNull();
-});
-
-it("lists only finalized routes in Shipping and opens the route trace", async () => {
-  const { query } = setup([], [harvest], [route]);
-  fireEvent.click(screen.getByRole("button", { name: "Shipping" }));
-  const row = (await screen.findByText("12345678")).closest("tr")!;
-  expect(within(row).getByText("Ana")).toBeTruthy();
-  expect(query.not).toHaveBeenCalledWith("finalized_at", "is", null);
-  expect(query.order).toHaveBeenCalledWith("finalized_at", { ascending: false });
-  expect(query.limit).toHaveBeenCalledWith(200);
-  fireEvent.click(within(row).getByRole("button", { name: `Actions for Shipping ${routeId}` }));
-  expect(mockPush).toHaveBeenCalledWith(`/trace/route/${routeId}`);
-});
-
-it("exports selected Shipping route rows and protects spreadsheet formulas", async () => {
-  const blobs: Blob[] = [];
-  URL.createObjectURL = jest.fn((blob: Blob) => (blobs.push(blob), "blob:routes"));
-  URL.revokeObjectURL = jest.fn();
-  const names: string[] = [];
-  jest.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (this: HTMLAnchorElement) { names.push(this.download); });
-  setup([], [harvest], [route]);
-  fireEvent.click(screen.getByRole("button", { name: "Shipping" }));
-  await screen.findByText("12345678");
-  fireEvent.click(screen.getByRole("checkbox", { name: `Select Shipping ${routeId}` }));
-  fireEvent.click(screen.getByRole("button", { name: "Export" }));
-  expect(names[0]).toMatch(/^shipping-routes-\d{4}-\d{2}-\d{2}\.csv$/);
-  expect(blobs).toHaveLength(1);
-  expect(routesCsv([{ ...route, createdByName: "=HYPERLINK(\"x\")" }])).toContain(`"'=HYPERLINK(""x"")"`);
 });

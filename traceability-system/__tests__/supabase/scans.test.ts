@@ -1,3 +1,5 @@
+import fs from "node:fs";
+import path from "node:path";
 import type { PGlite, Transaction } from "@electric-sql/pglite";
 import { ADMIN_ID, COMPANY_ID, EMPLOYEE_ID, TEST_BIN_ID, as, createDb } from "../helpers/pgdb";
 
@@ -90,6 +92,33 @@ describe("scans table", () => {
 });
 
 describe("trip company isolation", () => {
+  it("only starts shipments from same-company Route items with Truck as their child", async () => {
+    const invalidSessionId = "00000000-0000-4000-8000-00000000a908";
+    await expect(as(db, EMPLOYEE_ID, (tx) => tx.query(
+      `insert into route_sessions (id, company_id, route_item_id, created_by, started_at)
+       values ($1, $2, $3, $4, now())`,
+      [invalidSessionId, COMPANY_ID, TEST_BIN_ID, EMPLOYEE_ID]
+    ))).rejects.toThrow(/row-level security/i);
+  });
+
+  it("lets a coworker finalize a shared shipment draft", async () => {
+    const routeItemId = "00000000-0000-4000-8000-00000000a909";
+    const routeId = "00000000-0000-4000-8000-00000000a910";
+    await db.exec(`
+      insert into items (id, company_id, item_type_id, data, created_by)
+      values ('${routeItemId}', '${COMPANY_ID}', '00000000-0000-0000-0000-0000000000d1',
+        '{"route_name":"Shared draft"}', '${ADMIN_ID}');
+      insert into route_sessions (id, company_id, route_item_id, created_by, started_at)
+      values ('${routeId}', '${COMPANY_ID}', '${routeItemId}', '${ADMIN_ID}', now());
+    `);
+
+    const result = await as(db, EMPLOYEE_ID, (tx) => tx.query(
+      "update route_sessions set finalized_at = now() where id = $1",
+      [routeId]
+    ));
+    expect(result.affectedRows).toBe(1);
+  });
+
   it("accepts truck type names using the scanner's case-insensitive trimmed rule", async () => {
     const alternateTruckTypeId = "00000000-0000-0000-0000-0000000000a2";
     const alternateTruckId = "00000000-0000-4000-8000-00000000a904";
@@ -100,8 +129,11 @@ describe("trip company isolation", () => {
       values ('${alternateTruckTypeId}', '${COMPANY_ID}', ' tRuCk ');
       insert into items (id, company_id, item_type_id, data, created_by)
       values ('${alternateTruckId}', '${COMPANY_ID}', '${alternateTruckTypeId}', '{}', '${EMPLOYEE_ID}');
-      insert into route_sessions (id, company_id, created_by, started_at)
-      values ('${routeId}', '${COMPANY_ID}', '${EMPLOYEE_ID}', now());
+      insert into items (id, company_id, item_type_id, data, created_by)
+      values ('00000000-0000-4000-8000-00000000a907', '${COMPANY_ID}',
+        '00000000-0000-0000-0000-0000000000d1', '{"route_name":"Shared shipment"}', '${EMPLOYEE_ID}');
+      insert into route_sessions (id, company_id, route_item_id, created_by, started_at)
+      values ('${routeId}', '${COMPANY_ID}', '00000000-0000-4000-8000-00000000a907', '${EMPLOYEE_ID}', now());
     `);
 
     await as(db, EMPLOYEE_ID, (tx) =>
@@ -155,6 +187,43 @@ describe("trace_item() for the public consumer page", () => {
   });
 });
 
+it("applies the Route shipping migration and keeps its consumer lookup service-role only", async () => {
+  await db.exec(`
+    update field_definitions
+    set is_public = true
+    where item_type_id = '00000000-0000-0000-0000-0000000000d1'
+      and key = 'route_name'
+  `);
+  await db.exec(`
+    drop function public.trace_route_item_stops(uuid);
+    create function public.trace_route_item_stops(p_route_item_id uuid)
+    returns table (
+      trip_id uuid, id uuid, label text, latitude double precision, longitude double precision,
+      recorded_at timestamptz, finalized_at timestamptz, truck_label text, scans jsonb
+    )
+    language sql as $$
+      select null::uuid, null::uuid, null::text, null::double precision,
+        null::double precision, null::timestamptz, null::timestamptz, null::text, null::jsonb
+      where false
+    $$
+  `);
+  const migration = fs.readFileSync(
+    path.join(__dirname, "../../supabase/migrations/20261206000000_route_items_shipping.sql"),
+    "utf8"
+  );
+  await db.exec(migration);
+
+  const { rows } = await db.query<{ is_public: boolean; anon_can_execute: boolean; service_can_execute: boolean }>(
+    `select f.is_public,
+      has_function_privilege('anon', 'public.trace_route_item_stops(uuid)', 'execute') as anon_can_execute,
+      has_function_privilege('service_role', 'public.trace_route_item_stops(uuid)', 'execute') as service_can_execute
+     from field_definitions f
+     where f.item_type_id = '00000000-0000-0000-0000-0000000000d1'
+       and f.key = 'route_name'`
+  );
+  expect(rows).toEqual([{ is_public: false, anon_can_execute: false, service_can_execute: true }]);
+});
+
 describe("trace_stops() for the public consumer map", () => {
   it("returns only exact item scans from its latest route session", async () => {
     await as(db, EMPLOYEE_ID, async (tx) => {
@@ -168,10 +237,16 @@ describe("trace_stops() for the public consumer map", () => {
           ('00000000-0000-4000-8000-00000000a106', '${COMPANY_ID}', '00000000-0000-0000-0000-0000000000a1', '{}', '${EMPLOYEE_ID}')
       `);
       await tx.exec(`
-        insert into route_sessions (id, company_id, created_by, started_at, finalized_at) values
-          ('00000000-0000-4000-8000-00000000a301', '${COMPANY_ID}', '${EMPLOYEE_ID}', '2026-11-18T16:00:00Z', '2026-11-18T18:00:00Z'),
-          ('00000000-0000-4000-8000-00000000a302', '${COMPANY_ID}', '${EMPLOYEE_ID}', '2026-11-22T04:00:00Z', '2026-11-22T05:00:00Z'),
-          ('00000000-0000-4000-8000-00000000a303', '${COMPANY_ID}', '${EMPLOYEE_ID}', '2026-11-22T06:00:00Z', null)
+        insert into items (id, company_id, item_type_id, data, created_by) values
+          ('00000000-0000-4000-8000-00000000a601', '${COMPANY_ID}', '00000000-0000-0000-0000-0000000000d1', '{"route_name":"Old shipment"}', '${EMPLOYEE_ID}'),
+          ('00000000-0000-4000-8000-00000000a602', '${COMPANY_ID}', '00000000-0000-0000-0000-0000000000d1', '{"route_name":"Current shipment"}', '${EMPLOYEE_ID}'),
+          ('00000000-0000-4000-8000-00000000a603', '${COMPANY_ID}', '00000000-0000-0000-0000-0000000000d1', '{"route_name":"Draft shipment"}', '${EMPLOYEE_ID}')
+      `);
+      await tx.exec(`
+        insert into route_sessions (id, company_id, route_item_id, created_by, started_at, finalized_at) values
+          ('00000000-0000-4000-8000-00000000a301', '${COMPANY_ID}', '00000000-0000-4000-8000-00000000a601', '${EMPLOYEE_ID}', '2026-11-18T16:00:00Z', '2026-11-18T18:00:00Z'),
+          ('00000000-0000-4000-8000-00000000a302', '${COMPANY_ID}', '00000000-0000-4000-8000-00000000a602', '${EMPLOYEE_ID}', '2026-11-22T04:00:00Z', '2026-11-22T05:00:00Z'),
+          ('00000000-0000-4000-8000-00000000a303', '${COMPANY_ID}', '00000000-0000-4000-8000-00000000a603', '${EMPLOYEE_ID}', '2026-11-22T06:00:00Z', null)
       `);
       await tx.exec(`
         insert into trips (id, route_session_id, company_id, truck_item_id, created_by, started_at) values
@@ -247,23 +322,42 @@ describe("trace_stops() for the public consumer map", () => {
         recorded_at: "2026-11-22 04:20:00+00",
       },
     ]);
-  });
 
-  it("returns ordered stops only for a finalized route id", async () => {
-    const { rows } = await db.query<{ trip_id: string; id: string }>(
-      `select trip_id::text, id::text
-       from public.trace_route_stops('00000000-0000-4000-8000-00000000a302')
-       order by recorded_at`
+    const routeItemId = "00000000-0000-4000-8000-00000000a602";
+    const routeStops = await db.query<{ label: string }>(
+      `select label from public.trace_route_item_stops($1) order by recorded_at`,
+      [routeItemId]
     );
-    expect(rows.map((row) => row.trip_id)).toEqual([
-      "00000000-0000-4000-8000-00000000a203",
-      "00000000-0000-4000-8000-00000000a204",
-      "00000000-0000-4000-8000-00000000a205",
+    expect(routeStops.rows.map(({ label }) => label)).toEqual([
+      "Current home",
+      "Pickup location",
+      "UCSC",
+      "UCLA",
     ]);
 
-    const unfinished = await db.query(
-      `select * from public.trace_route_stops('00000000-0000-4000-8000-00000000a303')`
+    const routeDetails = await db.query<{
+      finalized_at: string;
+      scans: { id: string; label: string; scanned_at: string }[];
+    }>(
+      `select finalized_at::text, scans
+       from public.trace_route_item_stops($1)
+       where label = 'Pickup location'`,
+      [routeItemId]
     );
-    expect(unfinished.rows).toEqual([]);
+    expect(routeDetails.rows[0]).toMatchObject({
+      finalized_at: expect.any(String),
+      scans: [{
+        id: "00000000-0000-4000-8000-00000000a503",
+        label: "North Orchard Bin 01",
+        scanned_at: expect.any(String),
+      }],
+    });
+
+    const draftStops = await db.query(
+      `select id from public.trace_route_item_stops($1)`,
+      ["00000000-0000-4000-8000-00000000a603"]
+    );
+    expect(draftStops.rows).toEqual([]);
   });
+
 });

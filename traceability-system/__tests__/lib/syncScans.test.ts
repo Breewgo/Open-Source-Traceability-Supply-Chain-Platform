@@ -5,7 +5,7 @@ import "../helpers/jsdomGlobals";
 import "fake-indexeddb/auto";
 import { clearTraces } from "../../lib/database.js";
 import { newRouteSession, newScan, newTrip, newTripStop, scanQueue as queue, type QueuedScan } from "@/lib/scanQueue";
-import { syncScans, syncScansOnce, toRow, toTripRow } from "@/lib/syncScans";
+import { syncScans, syncScansOnce, toRow, toTripRow, toRouteSessionRow } from "@/lib/syncScans";
 import { fakeSupabase } from "../helpers/fakeSupabase";
 
 const online = () => true;
@@ -53,9 +53,30 @@ it("includes the route session on synced trips", () => {
   });
 });
 
+it("syncs a route session's Route item but omits device-only queue ownership", () => {
+  const route = {
+    ...newRouteSession({
+      userId: "user-1",
+      companyId: "co-1",
+      routeItemId: "route-item-1",
+      now: new Date("2026-10-22T20:00:00Z"),
+    }),
+    queued_by: "user-2",
+  };
+
+  expect(toRouteSessionRow(route)).toEqual({
+    id: route.id,
+    company_id: "co-1",
+    route_item_id: "route-item-1",
+    created_by: "user-1",
+    started_at: "2026-10-22T20:00:00.000Z",
+    finalized_at: null,
+  });
+});
+
 describe("syncScans", () => {
   it("keeps active route sessions local and uploads finalization after their stops and scans", async () => {
-    const route = newRouteSession({ userId: "user-1", companyId: "co-1" });
+    const route = newRouteSession({ userId: "user-1", companyId: "co-1", routeItemId: "route-item-1" });
     const trip = newTrip({
       truckItemId: "truck-1",
       userId: "user-1",
@@ -104,8 +125,48 @@ describe("syncScans", () => {
     expect(await queue.listRouteSessions()).toHaveLength(0);
   });
 
+  it("syncs coworker trips and finalizes an existing shared session without reinserting it", async () => {
+    const route = {
+      ...newRouteSession({ userId: "user-1", companyId: "co-1", routeItemId: "route-item-1" }),
+      queued_by: "user-2",
+    };
+    const trip = newTrip({
+      truckItemId: "truck-1",
+      userId: "user-2",
+      companyId: "co-1",
+      routeSessionId: route.id,
+    });
+    const stop = newTripStop({ tripId: trip.id, order: 1, label: "Farm", userId: "user-2" });
+    const scan = newScan({
+      itemId: "bin-1",
+      userId: "user-2",
+      companyId: "co-1",
+      tripStopId: stop.id,
+    });
+    await queue.enqueueRouteSession(route);
+    await queue.enqueueTrip(trip);
+    await queue.enqueueStop(stop);
+    await queue.enqueue(scan);
+    const finalizedAt = new Date().toISOString();
+    await queue.finalizeRouteSession(route.id, finalizedAt);
+    const client = fakeSupabase();
+    client.rows.set(route.id, toRouteSessionRow(route));
+
+    await syncScans({ queue, client, isOnline: online });
+
+    expect(client.calls.map(({ table, operation }) => [table, operation])).toEqual([
+      ["trips", "upsert"],
+      ["trip_stops", "upsert"],
+      ["scans", "upsert"],
+      ["route_sessions", "update"],
+    ]);
+    expect(client.calls.at(-1)?.row).toMatchObject({ id: route.id, finalized_at: finalizedAt });
+    expect(client.rows.get(route.id)).toMatchObject({ finalized_at: finalizedAt, created_by: "user-1" });
+    expect(await queue.listRouteSessions()).toHaveLength(0);
+  });
+
   it("keeps a finalized route unpublished when trip upload loses its connection", async () => {
-    const route = newRouteSession({ userId: "user-1", companyId: "co-1" });
+    const route = newRouteSession({ userId: "user-1", companyId: "co-1", routeItemId: "route-item-1" });
     const trip = newTrip({
       truckItemId: "truck-1",
       userId: "user-1",

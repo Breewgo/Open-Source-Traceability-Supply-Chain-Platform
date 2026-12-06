@@ -1,6 +1,6 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 
-// Reports: problems consumers report from a product's trace page (#16) and help
+// Reports: problems consumers report from an item's trace page (#16) and help
 // requests employees send from the field app (#11). Both land in the admin
 // dashboard's Reports section. The database functions in schema.sql
 // ("Reports") do the real checks; the ones here give quick feedback first.

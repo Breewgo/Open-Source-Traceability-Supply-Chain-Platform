@@ -53,17 +53,22 @@ create table items (
   item_type_id uuid not null references item_types(id) on delete restrict,
   data jsonb not null default '{}'::jsonb,
   created_by uuid references auth.users(id),
-  created_at timestamptz not null default now()
+  created_at timestamptz not null default now(),
+  unique (id, company_id)
 );
 
--- A trip groups one Truck's journey; ordered stops are shared by all bins scanned there.
+-- One route item represents one shipment. Trips and stops retain the detailed itinerary.
 create table route_sessions (
   id uuid primary key,
   company_id uuid not null references companies(id) on delete cascade,
+  route_item_id uuid,
   created_by uuid not null references profiles(id),
   started_at timestamptz not null,
   finalized_at timestamptz,
-  unique (id, company_id)
+  unique (id, company_id),
+  constraint route_sessions_route_item_id_key unique (route_item_id),
+  constraint route_sessions_route_item_company_fkey foreign key (route_item_id, company_id)
+    references items(id, company_id) on delete restrict
 );
 
 create table trips (
@@ -212,11 +217,39 @@ create policy "read company route sessions" on route_sessions
   for select to authenticated using (company_id = my_company_id());
 create policy "create company route sessions" on route_sessions
   for insert to authenticated
-  with check (company_id = my_company_id() and created_by = auth.uid());
-create policy "finalize own route sessions" on route_sessions
+  with check (
+    company_id = my_company_id()
+    and created_by = auth.uid()
+    and route_item_id is not null
+    and exists (
+      select 1
+      from items i
+      join item_types route_type on route_type.id = i.item_type_id
+      join item_types truck_type on truck_type.id = route_type.child_type_id
+      where i.id = route_sessions.route_item_id
+        and i.company_id = route_sessions.company_id
+        and lower(btrim(route_type.name)) = 'route'
+        and lower(btrim(truck_type.name)) = 'truck'
+    )
+  );
+
+create policy "finalize company route sessions" on route_sessions
   for update to authenticated
-  using (company_id = my_company_id() and created_by = auth.uid())
-  with check (company_id = my_company_id() and created_by = auth.uid() and finalized_at is not null);
+  using (company_id = my_company_id() and finalized_at is null)
+  with check (
+    company_id = my_company_id()
+    and finalized_at is not null
+    and exists (
+      select 1
+      from items i
+      join item_types route_type on route_type.id = i.item_type_id
+      join item_types truck_type on truck_type.id = route_type.child_type_id
+      where i.id = route_sessions.route_item_id
+        and i.company_id = route_sessions.company_id
+        and lower(btrim(route_type.name)) = 'route'
+        and lower(btrim(truck_type.name)) = 'truck'
+    )
+  );
 
 create policy "read company trips" on trips
   for select to authenticated using (company_id = my_company_id());
@@ -348,7 +381,18 @@ returns table (trip_id uuid, trip_started_at timestamptz, truck_item_id uuid,
                id uuid, label text, latitude double precision,
                longitude double precision, recorded_at timestamptz)
 language sql stable security definer set search_path = public as $$
-  with latest_route as (
+  with route_item_session as (
+    select r.id as route_session_id
+    from route_sessions r
+    join items i on i.id = r.route_item_id and i.company_id = r.company_id
+    join item_types it on it.id = i.item_type_id
+    where r.route_item_id = p_item_id
+      and r.finalized_at is not null
+      and lower(btrim(it.name)) = 'route'
+    order by r.finalized_at desc, r.id desc
+    limit 1
+  ),
+  latest_route as (
     select r.id as route_session_id
     from scans sc
     join trip_stops s on s.id = sc.trip_stop_id
@@ -363,11 +407,21 @@ language sql stable security definer set search_path = public as $$
     select distinct on (t.id)
            t.id as trip_id, t.started_at as trip_started_at, t.truck_item_id,
            s.id, s.label, s.latitude, s.longitude, s.recorded_at
-    from scans sc
-    join trip_stops s on s.id = sc.trip_stop_id
-    join trips t on t.id = s.trip_id
-    where t.route_session_id = (select route_session_id from latest_route)
-      and sc.item_id = p_item_id
+    from route_sessions r
+    join trips t on t.route_session_id = r.id and t.company_id = r.company_id
+    join trip_stops s on s.trip_id = t.id
+    where r.finalized_at is not null
+      and (
+        r.id = (select route_session_id from route_item_session)
+        or (
+          not exists (select 1 from route_item_session)
+          and r.id = (select route_session_id from latest_route)
+          and exists (
+            select 1 from scans sc
+            where sc.item_id = p_item_id and sc.trip_stop_id = s.id
+          )
+        )
+      )
     order by t.id, s.stop_order
   )
   select trip_id, trip_started_at, truck_item_id, id, label,
@@ -379,31 +433,76 @@ $$;
 revoke all on function public.trace_stops(uuid) from public, anon, authenticated;
 grant execute on function public.trace_stops(uuid) to service_role;
 
-create or replace function public.trace_route_stops(p_route_id uuid)
-returns table (trip_id uuid, trip_started_at timestamptz, truck_item_id uuid,
-               id uuid, label text, latitude double precision,
-               longitude double precision, recorded_at timestamptz)
+-- Public Route QR details. Return only recorded stop and display-label data for
+-- finalized Route items; never expose drafts or complete item field payloads.
+drop function if exists public.trace_route_item_stops(uuid);
+
+create function public.trace_route_item_stops(p_route_item_id uuid)
+returns table (
+  trip_id uuid,
+  id uuid,
+  label text,
+  latitude double precision,
+  longitude double precision,
+  recorded_at timestamptz,
+  finalized_at timestamptz,
+  scans jsonb
+)
 language sql stable security definer set search_path = public as $$
-  with route_stops as (
-    select distinct on (t.id)
-           t.id as trip_id, t.started_at as trip_started_at, t.truck_item_id,
-           s.id, s.label, s.latitude, s.longitude, s.recorded_at
+  with shipment as (
+    select r.id, r.finalized_at, r.company_id
     from route_sessions r
-    join trips t on t.route_session_id = r.id and t.company_id = r.company_id
-    join trip_stops s on s.trip_id = t.id
-    join items truck on truck.id = t.truck_item_id and truck.company_id = r.company_id
-    where r.id = p_route_id
+    join items route_item on route_item.id = r.route_item_id and route_item.company_id = r.company_id
+    join item_types route_type on route_type.id = route_item.item_type_id
+    where r.route_item_id = p_route_item_id
       and r.finalized_at is not null
-    order by t.id, s.stop_order
+      and lower(btrim(route_type.name)) = 'route'
+    order by r.finalized_at desc, r.id desc
+    limit 1
   )
-  select trip_id, trip_started_at, truck_item_id, id, label,
-         latitude, longitude, recorded_at
-  from route_stops
-  order by recorded_at, trip_id
+  select
+    t.id as trip_id,
+    s.id,
+    s.label,
+    s.latitude,
+    s.longitude,
+    s.recorded_at,
+    shipment.finalized_at,
+    coalesce((
+      select jsonb_agg(
+        jsonb_build_object(
+          'id', sc.id,
+          'label', coalesce(
+            nullif(btrim(scanned_item.data ->> 'name'), ''),
+            nullif(btrim(scanned_item.data ->> 'bin_name'), ''),
+            nullif(btrim(scanned_item.data ->> 'truck_name'), ''),
+            nullif(btrim(scanned_item.data ->> 'location'), ''),
+            nullif(btrim(scanned_item.data ->> 'location_name'), ''),
+            nullif(btrim(scanned_item.data ->> 'Name'), ''),
+            nullif(btrim(scanned_item.data ->> 'Bin Name'), ''),
+            nullif(btrim(scanned_item.data ->> 'Location Name'), ''),
+            scanned_type.name,
+            'Item'
+          ),
+          'scanned_at', sc.scanned_at
+        ) order by sc.scanned_at
+      )
+      from scans sc
+      join items scanned_item on scanned_item.id = sc.item_id
+      join item_types scanned_type on scanned_type.id = scanned_item.item_type_id
+      where sc.trip_stop_id = s.id
+        and sc.company_id = shipment.company_id
+        and scanned_item.company_id = shipment.company_id
+    ), '[]'::jsonb) as scans
+  from shipment
+  join trips t on t.route_session_id = shipment.id and t.company_id = shipment.company_id
+  join trip_stops s on s.trip_id = t.id
+  order by t.started_at, s.stop_order
 $$;
 
-revoke all on function public.trace_route_stops(uuid) from public, anon, authenticated;
-grant execute on function public.trace_route_stops(uuid) to service_role;
+revoke all on function public.trace_route_item_stops(uuid) from public, anon, authenticated;
+grant execute on function public.trace_route_item_stops(uuid) to service_role;
+
 -- ============================================================================
 -- Form builder (Sprint 2). Safe to run again on an existing project.
 -- ============================================================================
@@ -986,7 +1085,7 @@ grant execute on function public.team_members() to authenticated;
 -- Reports (#16 customer reports, #11 employee help). Safe to run again.
 -- ============================================================================
 
--- One inbox for admins: problems consumers report from a product's trace page,
+-- One inbox for admins: problems consumers report from an item's trace page,
 -- and help requests employees send from the field app (e.g. "I scanned the wrong
 -- bin"). Nobody writes this table directly: the two submit functions below check
 -- and fill in every column, and set_report_status() handles resolving.
@@ -1016,8 +1115,8 @@ create index if not exists reports_submitted_by_created on reports (submitted_by
 alter table reports enable row level security;
 revoke all on reports from anon, authenticated;
 
--- Anyone who scanned a product's QR code (no account needed) can report a problem
--- with it. Limited to 5 reports per product per hour so the inbox can't be flooded.
+-- Anyone who scanned an item's QR code (no account needed) can report a problem
+-- with it. Limited to 5 reports per item per hour so the inbox can't be flooded.
 create or replace function public.submit_customer_report(p_item_id uuid, p_category text, p_message text, p_contact text default null)
 returns uuid language plpgsql volatile security definer set search_path = public as $$
 declare
@@ -1028,7 +1127,7 @@ declare
 begin
   select company_id into v_company from items where id = p_item_id;
   if v_company is null then
-    raise exception 'That product wasn''t found.' using errcode = 'P0002';
+    raise exception 'That item wasn''t found.' using errcode = 'P0002';
   end if;
   if p_category is null or p_category not in ('quality', 'damaged', 'label', 'other') then
     raise exception 'Choose what went wrong.' using errcode = '22023';
@@ -1045,7 +1144,7 @@ begin
   -- One at a time per product, so a burst of calls can't all slip under the limit.
   perform pg_advisory_xact_lock(hashtext('report:' || p_item_id::text));
   if (select count(*) from reports where item_id = p_item_id and source = 'customer' and created_at > now() - interval '1 hour') >= 5 then
-    raise exception 'This product has had a lot of reports in the last hour. Please try again later.' using errcode = 'PT429';
+    raise exception 'This item has had a lot of reports in the last hour. Please try again later.' using errcode = 'PT429';
   end if;
   insert into reports (company_id, source, item_id, category, message, contact)
   values (v_company, 'customer', p_item_id, p_category, v_message, lower(v_contact))

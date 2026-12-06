@@ -15,6 +15,9 @@ export type ScansClient = {
       row: object,
       options: { onConflict: string; ignoreDuplicates: boolean }
     ): PromiseLike<{ error: SyncError | null }>;
+    update(row: object): {
+      eq(column: string, value: string): PromiseLike<{ error: SyncError | null }>;
+    };
   };
 };
 export type ScanRow = Pick<QueuedScan, "id" | "company_id" | "item_id" | "scanned_by" | "scanned_at" | "trip_stop_id">;
@@ -39,11 +42,12 @@ export function toTripRow({
 export function toRouteSessionRow({
   id,
   company_id,
+  route_item_id,
   created_by,
   started_at,
   finalized_at,
 }: QueuedRouteSession) {
-  return { id, company_id, created_by, started_at, finalized_at };
+  return { id, company_id, route_item_id, created_by, started_at, finalized_at };
 }
 
 export function toStopRow({
@@ -121,11 +125,37 @@ export async function syncScans({
     return succeeded;
   }
 
+  async function finalizeSharedRouteSessions(rows: QueuedRouteSession[]) {
+    for (const route of rows) {
+      let error: SyncError | null;
+      try {
+        ({ error } = await api.from("route_sessions")
+          .update({ finalized_at: route.finalized_at })
+          .eq("id", route.id));
+      } catch (cause) {
+        error = { message: cause instanceof Error ? cause.message : String(cause) };
+      }
+
+      if (!error) {
+        await queue.remove(route.id);
+        result.synced++;
+        continue;
+      }
+      await queue.recordFailure(route.id, error.message);
+      result.failed++;
+      if (isConnectionError(error)) return false;
+    }
+    return true;
+  }
+
   // Keep the route private until all of its dependent rows have reached the server.
   const routeSessions = await queue.listRouteSessions();
+  const creatorSessions = routeSessions.filter(
+    (route) => (route.queued_by ?? route.created_by) === route.created_by
+  );
   const routeSessionsReady = await push(
     "route_sessions",
-    routeSessions,
+    creatorSessions,
     (route) => ({ ...toRouteSessionRow(route), finalized_at: null }),
     true,
     () => false
@@ -139,10 +169,15 @@ export async function syncScans({
         if (scansSynced) {
           await push(
             "route_sessions",
-            routeSessions.filter((route) => route.finalized_at !== null),
+            creatorSessions.filter((route) => route.finalized_at !== null),
             toRouteSessionRow,
             false
           );
+          await finalizeSharedRouteSessions(routeSessions.filter(
+            (route) =>
+              route.finalized_at !== null &&
+              (route.queued_by ?? route.created_by) !== route.created_by
+          ));
         }
       }
     }
