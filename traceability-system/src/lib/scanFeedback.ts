@@ -19,6 +19,8 @@ const TONE: Record<ScanOutcome, { hz: number; ms: number } | null> = {
   rejected: { hz: 220, ms: 220 },
 };
 const QUIET_MS = 1500; // how long a code must be out of view before it gives feedback again
+const GAP_MS = 120; // pause between two queued vibrations so they feel separate
+const MAX_WAIT_MS = 1500; // an "already added" buzz that would wait longer than this is dropped
 const SOUND_KEY = "traceability.scanSound";
 
 /** Whether scans beep on this device. On unless turned off in Settings. */
@@ -58,6 +60,8 @@ type AudioLike = {
 };
 type Env = {
   vibrate?: (pattern: number[]) => boolean;
+  /** Runs fn after ms; returns a function that cancels it. */
+  later?: (fn: () => void, ms: number) => () => void;
   makeAudio?: () => AudioLike;
   soundOn?: () => boolean;
   now?: () => number;
@@ -75,6 +79,10 @@ function browserEnv(): Env {
     makeAudio: AudioCtor ? () => new AudioCtor() : undefined,
     soundOn: scanSoundOn,
     now: () => Date.now(),
+    later: (fn, ms) => {
+      const timer = setTimeout(fn, ms);
+      return () => clearTimeout(timer);
+    },
   };
 }
 
@@ -82,6 +90,14 @@ function browserEnv(): Env {
  * vibration or sound simply get nothing. */
 export function createScanFeedback(env: Env = browserEnv()) {
   const { vibrate, makeAudio, soundOn = scanSoundOn, now = Date.now } = env;
+  const later = env.later ?? ((fn: () => void, ms: number) => {
+    const timer = setTimeout(fn, ms);
+    return () => clearTimeout(timer);
+  });
+  // A new vibrate() call cancels one that's still playing, so patterns are queued one after
+  // another; otherwise a quick good scan could cut off a rejection's long buzz.
+  let buzzingUntil = -Infinity;
+  const queued = new Map<() => void, ScanOutcome>(); // cancel function -> what it will buzz
   // Per code: when it was last reported, and the last result it gave.
   const last = new Map<string, { at: number; outcome: ScanOutcome }>();
   let audio: AudioLike | null = null;
@@ -115,6 +131,33 @@ export function createScanFeedback(env: Env = browserEnv()) {
     osc.stop(start + tone.ms / 1000);
   }
 
+  function buzz(outcome: ScanOutcome, at: number) {
+    if (!vibrate) return;
+    const pattern = VIBRATION[outcome];
+    const wait = Math.max(0, buzzingUntil - at);
+    // Keep the queue short: one waiting rejection already says "something was wrong", and
+    // "already added" is the least important. Good scans and the first rejection always play.
+    if (outcome === "rejected" && [...queued.values()].includes("rejected")) return;
+    if (outcome === "duplicate" && wait > MAX_WAIT_MS) return;
+    buzzingUntil = at + wait + pattern.reduce((sum, ms) => sum + ms, 0) + GAP_MS;
+    const play = () => {
+      try {
+        vibrate(pattern);
+      } catch {
+        // Some browsers throw instead of returning false.
+      }
+    };
+    if (!wait) return play();
+    let done = false;
+    let cancel = () => {};
+    cancel = later(() => {
+      done = true;
+      queued.delete(cancel);
+      play();
+    }, wait);
+    if (!done) queued.set(cancel, outcome);
+  }
+
   function feedback(outcome: ScanEvent, code = "") {
     if (outcome === "seen") {
       const entry = last.get(code);
@@ -131,11 +174,7 @@ export function createScanFeedback(env: Env = browserEnv()) {
     // next frame), except "already added" straight after "added", which is the same scan.
     const changed = entry && entry.outcome !== outcome && !(entry.outcome === "added" && outcome === "duplicate");
     if (entry && at - entry.at < QUIET_MS && !changed) return;
-    try {
-      vibrate?.(VIBRATION[outcome]);
-    } catch {
-      // Some browsers throw instead of returning false.
-    }
+    buzz(outcome, at);
     try {
       beep(outcome);
     } catch {
@@ -152,8 +191,11 @@ export function createScanFeedback(env: Env = browserEnv()) {
   };
   /** Forget which codes were just felt, e.g. after removing an item or switching what's scanned. */
   feedback.reset = () => last.clear();
-  /** Release the audio when the scanner closes; it's created again on the next beep. */
+  /** Release the audio and drop queued buzzes when the scanner closes; audio is created again on the next beep. */
   feedback.close = () => {
+    queued.forEach((_, cancel) => cancel());
+    queued.clear();
+    buzzingUntil = -Infinity;
     const current = audio;
     audio = null;
     try {

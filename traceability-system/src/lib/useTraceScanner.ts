@@ -175,7 +175,10 @@ class TraceScanner {
       const saving = this.persist(next);
       if (phase === "parent" && this.state.phase === "parent") this.emit({ phase: "children" });
       await saving;
-      if (this.active && epoch === this.epoch) this.outcome("added", id);
+      // Saved: tell the worker even if they tapped a scan button meanwhile (that starts
+      // a new epoch but doesn't undo this item).
+      const kept = this.state.batch?.parent?.id === id || this.state.batch?.children.some((child) => child.id === id);
+      if (this.active && kept) this.outcome("added", id); // not if it was removed while saving
       return true;
     } catch (cause) {
       if (this.active && epoch === this.epoch) { this.emit({ error: message(cause) }); this.outcome("rejected", id); }

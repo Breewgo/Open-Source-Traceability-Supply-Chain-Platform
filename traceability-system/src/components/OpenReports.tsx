@@ -11,8 +11,8 @@ import { useOpenReportCount } from "@/lib/useOpenReportCount";
 type Client = Parameters<typeof useOpenReportCount>[0];
 const OpenReports = createContext<ReturnType<typeof useOpenReportCount>>({ count: null, set: () => {} });
 
-export function OpenReportsProvider({ client, paused, children }: { client: Client | null; paused?: boolean; children: ReactNode }) {
-  return <OpenReports.Provider value={useOpenReportCount(client, { paused })}>{children}</OpenReports.Provider>;
+export function OpenReportsProvider({ client, refreshKey, children }: { client: Client | null; refreshKey?: string; children: ReactNode }) {
+  return <OpenReports.Provider value={useOpenReportCount(client, { refreshKey })}>{children}</OpenReports.Provider>;
 }
 
 export const useOpenReports = () => useContext(OpenReports);

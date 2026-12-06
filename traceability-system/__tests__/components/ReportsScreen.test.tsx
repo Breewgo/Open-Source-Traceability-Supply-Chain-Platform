@@ -227,3 +227,15 @@ it("keeps the pages you loaded when you resolve a report further down", async ()
   expect(screen.queryByText("Customer 2")).toBeNull();
   expect(screen.getByText("Customer 0")).toBeTruthy();
 });
+
+it("doesn't pass on counts from a load that finishes after you've left the screen", async () => {
+  let answer: (counts: { customer: number; employee: number }) => void = () => {};
+  fetchOpenCounts.mockImplementationOnce(() => new Promise((resolve) => (answer = resolve)));
+  const onOpenCounts = jest.fn();
+  const { unmount } = render(<ReportsScreen client={client} onOpenCounts={onOpenCounts} />);
+  await act(() => new Promise((resolve) => setTimeout(resolve, 10))); // the load starts
+  expect(fetchOpenCounts).toHaveBeenCalled();
+  unmount(); // switched to another section
+  await act(async () => answer({ customer: 9, employee: 9 }));
+  expect(onOpenCounts).not.toHaveBeenCalled();
+});

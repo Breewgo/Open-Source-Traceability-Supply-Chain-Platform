@@ -30,22 +30,42 @@ function fakeAudio() {
   return { audio, tones, resumed: () => resumed };
 }
 
-function setup(soundOn = true) {
+/** A fake clock whose queued callbacks (later) run as time passes. */
+function fakeTime() {
   let clock = 0;
-  const vibrate = jest.fn(() => true);
+  const jobs: { due: number; fn: () => void }[] = [];
+  const later = (fn: () => void, ms: number) => {
+    const job = { due: clock + ms, fn };
+    jobs.push(job);
+    return () => void jobs.splice(jobs.indexOf(job), 1);
+  };
+  const tick = (ms: number) => {
+    clock += ms;
+    for (const job of jobs.filter((j) => j.due <= clock).sort((a, b) => a.due - b.due)) {
+      jobs.splice(jobs.indexOf(job), 1);
+      job.fn();
+    }
+  };
+  return { now: () => clock, later, tick, waiting: () => jobs.length };
+}
+
+function setup(soundOn = true) {
+  const time = fakeTime();
+  const vibrate = jest.fn<boolean, [number[]]>(() => true);
   const sound = fakeAudio();
   const makeAudio = jest.fn(() => sound.audio);
-  const feedback = createScanFeedback({ vibrate, makeAudio, soundOn: () => soundOn, now: () => clock });
-  return { feedback, vibrate, makeAudio, tones: sound.tones, resumed: sound.resumed, tick: (ms: number) => (clock += ms) };
+  const feedback = createScanFeedback({ vibrate, makeAudio, soundOn: () => soundOn, now: time.now, later: time.later });
+  return { feedback, vibrate, makeAudio, tones: sound.tones, resumed: sound.resumed, tick: time.tick, waiting: time.waiting };
 }
 
 beforeEach(() => localStorage.clear());
 
 it("gives each outcome its own buzz and tone", () => {
-  const { feedback, vibrate, tones, resumed } = setup();
+  const { feedback, vibrate, tones, resumed, tick } = setup();
   feedback("added", "a");
   feedback("duplicate", "b");
   feedback("rejected", "c");
+  tick(1000); // quick scans' buzzes play one after another
   expect(vibrate.mock.calls).toEqual([[[70]], [[35, 60, 35]], [[250]]]);
   expect(tones).toEqual([
     { hz: 1046, seconds: 0.09 }, // high beep for a good scan
@@ -75,6 +95,7 @@ it("feels a code again straight after a reset, and releases audio on close", () 
   feedback.reset(); // e.g. the item was removed from the batch
   tick(10);
   feedback("added", "a");
+  tick(500); // after the first buzz finishes
   expect(vibrate).toHaveBeenCalledTimes(2);
 
   const closed = jest.fn(async () => {});
@@ -206,4 +227,49 @@ it("always gives feedback when a code's result changes, but not for 'already add
   tick(150);
   feedback("rejected", "c");
   expect(vibrate.mock.calls).toEqual([[[250]], [[70]], [[250]]]);
+});
+
+it("plays quick buzzes one after another instead of cutting each other off", () => {
+  const { feedback, vibrate, tick, waiting } = setup();
+  feedback("rejected", "wrong"); // 250 ms buzz
+  tick(50);
+  feedback("added", "good"); // would cancel the rejection if played now
+  expect(vibrate.mock.calls).toEqual([[[250]]]);
+  tick(199);
+  expect(vibrate).toHaveBeenCalledTimes(1); // still buzzing, plus a short gap
+  tick(150);
+  expect(vibrate.mock.calls).toEqual([[[250]], [[70]]]);
+
+  // A burst of wrong codes doesn't pile up, and never hides a good scan.
+  for (let i = 0; i < 12; i++) feedback("rejected", `bad${i}`);
+  feedback("added", "late");
+  for (let i = 0; i < 12; i++) feedback("duplicate", `again${i}`);
+  tick(10_000);
+  const felt = (first: number) => vibrate.mock.calls.filter(([pattern]) => pattern[0] === first).length;
+  expect(felt(70)).toBe(2); // the earlier good scan and "late"
+  expect(felt(250)).toBe(2); // the first test's rejection, plus one for the whole burst
+  expect(felt(35)).toBeLessThan(12); // "already added" taps that would wait too long are dropped
+
+  feedback("rejected", "x");
+  feedback("rejected", "y");
+  expect(waiting()).toBe(1);
+  feedback.close(); // leaving the scanner drops what's queued
+  expect(waiting()).toBe(0);
+  tick(10_000);
+  expect(felt(250)).toBe(3); // only "x" played; the queued "y" was dropped
+});
+
+it("queues with real timers by default", () => {
+  jest.useFakeTimers();
+  try {
+    const vibrate = jest.fn(() => true);
+    const feedback = createScanFeedback({ vibrate, now: () => Date.now() });
+    feedback("rejected", "a");
+    feedback("added", "b");
+    expect(vibrate).toHaveBeenCalledTimes(1);
+    jest.advanceTimersByTime(1000);
+    expect(vibrate).toHaveBeenCalledTimes(2);
+  } finally {
+    jest.useRealTimers();
+  }
 });

@@ -89,6 +89,10 @@ export default function ReportsScreen({
     return () => clearTimeout(t);
   }, [load]);
 
+  // Leaving the screen drops any load still in flight, so it can't overwrite a newer
+  // badge count afterwards.
+  useEffect(() => () => void latest.current++, []);
+
   async function loadMore() {
     const last = reports?.[reports.length - 1];
     const filter = shownFilter.current;

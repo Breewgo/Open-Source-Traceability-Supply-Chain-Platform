@@ -122,8 +122,8 @@ export default function QRViewPage({ client, queue, pendingCount, online, onQueu
         </Card>}
         {batch && <TraceScanSummary batch={batch} phase={scanner.phase} disabled={locked || !scanner.configured}
             checking={scanner.checking} saving={scanner.saving}
-            onScanParent={() => { feedback.reset(); setManual(null); scanner.setPhase("parent"); }}
-            onScanChildren={() => { feedback.reset(); setManual(null); scanner.setPhase("children"); }}
+            onScanParent={() => { if (scanner.phase !== "parent") feedback.reset(); setManual(null); scanner.setPhase("parent"); }}
+            onScanChildren={() => { if (scanner.phase !== "children") feedback.reset(); setManual(null); scanner.setPhase("children"); }}
             onRemove={(id) => { feedback.reset(); scanner.removeChild(id); }}
             onManualAdd={() => { scanner.setPhase(null); setManual(batch.parent ? "children" : "parent"); }}
             onProceed={() => scanner.setPhase(null)} onSubmit={() => setConfirming(true)}>

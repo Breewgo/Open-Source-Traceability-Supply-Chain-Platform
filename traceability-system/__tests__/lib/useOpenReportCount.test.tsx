@@ -76,23 +76,22 @@ it("hides an old number when a later check fails", async () => {
   expect(result.current.count).toBeNull();
 });
 
-it("doesn't check while paused, and checks again when unpaused", async () => {
+it("checks again straight away when the section changes, and keeps polling on every section", async () => {
   jest.useFakeTimers();
-  const client = rpcReturning({ customer: 1, employee: 1 });
-  const { result, rerender } = renderHook(({ paused }) => useOpenReportCount(client as never, { paused }), { initialProps: { paused: true } });
-  await act(async () => jest.advanceTimersByTimeAsync(120_000));
-  expect(client.rpc).not.toHaveBeenCalled();
-  rerender({ paused: false });
+  const client = rpcReturning({ customer: 1, employee: 0 }, { customer: 2, employee: 0 }, { customer: 3, employee: 0 });
+  const { result, rerender } = renderHook(({ section }) => useOpenReportCount(client as never, { refreshKey: section }), {
+    initialProps: { section: "Object Data" },
+  });
+  await act(async () => jest.advanceTimersByTimeAsync(0));
+  expect(result.current.count).toBe(1);
+  rerender({ section: "Users" }); // no waiting for the next minute
   await act(async () => jest.advanceTimersByTimeAsync(0));
   expect(result.current.count).toBe(2);
-});
-
-it("still checks when you come back to the tab while paused", async () => {
-  const client = rpcReturning({ customer: 3, employee: 0 });
-  const { result } = renderHook(() => useOpenReportCount(client as never, { paused: true }));
-  await act(async () => {});
-  expect(client.rpc).not.toHaveBeenCalled();
-  setVisibility("hidden");
-  await act(async () => setVisibility("visible"));
-  await waitFor(() => expect(result.current.count).toBe(3));
+  rerender({ section: "Reports" });
+  await act(async () => jest.advanceTimersByTimeAsync(0));
+  await act(async () => jest.advanceTimersByTimeAsync(60_000)); // still updating while the inbox is open
+  expect(client.rpc).toHaveBeenCalledTimes(4);
+  rerender({ section: "Reports" }); // same section: no extra check
+  await act(async () => jest.advanceTimersByTimeAsync(0));
+  expect(client.rpc).toHaveBeenCalledTimes(4);
 });

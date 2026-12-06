@@ -99,7 +99,7 @@ function AdminDashboard() {
   return (
     <RequireRole role="admin">
       {({ profile }) => (
-        <OpenReportsProvider key={profile.id} client={supabase} paused={!showSettings && section === "Reports"}>
+        <OpenReportsProvider key={profile.id} client={supabase} refreshKey={showSettings ? "Settings" : section}>
           <div className={`flex min-h-dvh flex-col bg-gray-100 text-gray-900 md:flex-row`}>
               <aside className={`shrink-0 bg-primary p-4 text-tertiary md:w-64`}>
                   <div className={`border-b border-white/30 px-3 py-4 text-4xl font-bold`}>

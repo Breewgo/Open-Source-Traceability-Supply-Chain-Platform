@@ -18,6 +18,7 @@ const lookup = jest.mocked(lookupScannedItem);
 const readCatalog = jest.mocked(readScanCatalog);
 const refreshCatalog = jest.mocked(refreshScanCatalog);
 const client = {} as SupabaseClient;
+const playNow = (fn: () => void) => { fn(); return () => {}; }; // queued buzzes play straight away here
 const CHILD2 = "bbbbbbbb-0000-4000-8000-000000000002";
 const TRUCK = "cccccccc-0000-4000-8000-000000000001";
 const shipping = { ...harvest, id: "shipping", name: "Truck loading", parent_name: "Truck", parent_type_id: "truck-type" };
@@ -348,7 +349,7 @@ it("doesn't let an outdated lookup unmark a child that's still saving", async ()
 it("is felt again when a code comes back after a while, even on a slow lookup", async () => {
   let clock = 0;
   const vibrate = jest.fn(() => true);
-  const feedback = createScanFeedback({ vibrate, now: () => clock, soundOn: () => false });
+  const feedback = createScanFeedback({ vibrate, now: () => clock, soundOn: () => false, later: playNow });
   const queue = linkQueueFor(scope.userId, scope.companyId);
   const onQueued = jest.fn();
   const { result } = renderHook(() => useTraceScanner({ client, queue, online: true, onQueued, onOutcome: feedback }));
@@ -378,7 +379,7 @@ it("is felt again when a code comes back after a while, even on a slow lookup", 
 it("buzzes for a child that was read too early in the parent step once it's really added", async () => {
   let clock = 0;
   const vibrate = jest.fn(() => true);
-  const feedback = createScanFeedback({ vibrate, now: () => clock, soundOn: () => false });
+  const feedback = createScanFeedback({ vibrate, now: () => clock, soundOn: () => false, later: playNow });
   const queue = linkQueueFor(scope.userId, scope.companyId);
   const onQueued = jest.fn();
   const { result } = renderHook(() => useTraceScanner({ client, queue, online: true, onQueued, onOutcome: feedback }));
@@ -390,4 +391,44 @@ it("buzzes for a child that was read too early in the parent step once it's real
   await scan(result, CHILD_ID); // same bin, now really added
   expect(result.current.batch!.children).toHaveLength(1);
   expect(vibrate.mock.calls).toEqual([[[250]], [[70]], [[70]]]);
+});
+
+it("still reports a saved scan when a scan button is tapped while it's saving", async () => {
+  const outcomes: string[] = [];
+  const queue = linkQueueFor(scope.userId, scope.companyId);
+  const onQueued = jest.fn();
+  const onOutcome = (outcome: string) => outcomes.push(outcome);
+  const { result } = renderHook(() => useTraceScanner({ client, queue, online: true, onQueued, onOutcome }));
+  await waitFor(() => expect(result.current.loading).toBe(false));
+  await scan(result, PARENT_ID);
+  outcomes.length = 0;
+  let finishSave: () => void = () => {};
+  jest.mocked(drafts.saveTraceScanDraft).mockImplementationOnce(() => new Promise<void>((resolve) => (finishSave = resolve)));
+  let adding: Promise<boolean> = Promise.resolve(false);
+  act(() => { adding = result.current.scan(CHILD_ID); });
+  await waitFor(() => expect(result.current.batch!.children).toHaveLength(1));
+  act(() => result.current.setPhase("children")); // "Add Bins" tapped again mid-save
+  await act(async () => { finishSave(); await adding; });
+  await scan(result, CHILD_ID); // still in frame: "already added", which the feedback keeps quiet right after "added"
+  expect(outcomes.filter((o) => o !== "seen")).toEqual(["added", "duplicate"]);
+});
+
+it("doesn't report an item as added if it was removed while saving", async () => {
+  const outcomes: string[] = [];
+  const queue = linkQueueFor(scope.userId, scope.companyId);
+  const onQueued = jest.fn();
+  const onOutcome = (outcome: string) => outcomes.push(outcome);
+  const { result } = renderHook(() => useTraceScanner({ client, queue, online: true, onQueued, onOutcome }));
+  await waitFor(() => expect(result.current.loading).toBe(false));
+  await scan(result, PARENT_ID);
+  outcomes.length = 0;
+  let finishSave: () => void = () => {};
+  jest.mocked(drafts.saveTraceScanDraft).mockImplementationOnce(() => new Promise<void>((resolve) => (finishSave = resolve)));
+  let adding: Promise<boolean> = Promise.resolve(false);
+  act(() => { adding = result.current.scan(CHILD_ID); });
+  await waitFor(() => expect(result.current.batch!.children).toHaveLength(1));
+  await act(async () => result.current.removeChild(CHILD_ID));
+  await act(async () => { finishSave(); await adding; });
+  expect(result.current.batch!.children).toHaveLength(0);
+  expect(outcomes.filter((o) => o !== "seen")).toEqual([]);
 });

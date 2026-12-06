@@ -11,9 +11,9 @@ const EVERY_MS = 60_000;
  * the tab is visible, and whenever the tab comes back into view. `set` lets the
  * Reports screen pass on counts it just loaded, so the badge never lags behind it.
  * Null until known, and again if a check fails (so the badge hides rather than showing
- * an old number). `paused` stops the first check and the timer, e.g. while the Reports
- * screen is open and passing on its own counts; coming back to the tab still checks. */
-export function useOpenReportCount(client: Client | null, { paused = false }: { paused?: boolean } = {}) {
+ * an old number). Changing `refreshKey` (e.g. the dashboard section) checks again
+ * straight away and restarts the minute timer. */
+export function useOpenReportCount(client: Client | null, { refreshKey }: { refreshKey?: string } = {}) {
   const [count, setCount] = useState<number | null>(null);
   const latest = useRef(0);
 
@@ -30,21 +30,20 @@ export function useOpenReportCount(client: Client | null, { paused = false }: { 
   }, [client]);
 
   useEffect(() => {
-    const onVisible = () => {
-      if (document.visibilityState === "visible") void check();
-    };
-    document.addEventListener("visibilitychange", onVisible); // even while paused: a tab left open for an hour
-    if (paused) return () => document.removeEventListener("visibilitychange", onVisible);
-    const first = setTimeout(check, 0);
+    const first = setTimeout(check, 0); // on open, and on every section change
     const timer = setInterval(() => {
       if (document.visibilityState !== "hidden") void check();
     }, EVERY_MS);
+    const onVisible = () => {
+      if (document.visibilityState === "visible") void check();
+    };
+    document.addEventListener("visibilitychange", onVisible);
     return () => {
       clearTimeout(first);
       clearInterval(timer);
       document.removeEventListener("visibilitychange", onVisible);
     };
-  }, [check, paused]);
+  }, [check, refreshKey]);
 
   const set = useCallback((open: { customer: number; employee: number }) => {
     latest.current++; // newer than any check still in flight

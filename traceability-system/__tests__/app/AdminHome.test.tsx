@@ -40,12 +40,12 @@ jest.mock("@/components/ItemTypesScreen", () => ({
 }));
 let mockOpenReports: number | null = null;
 const mockSetOpen = jest.fn();
-const mockPaused: boolean[] = [];
+const mockRefreshKeys: (string | undefined)[] = [];
 let mockMounts = 0;
 jest.mock("@/lib/useOpenReportCount", () => ({
-  useOpenReportCount: (_client: unknown, options?: { paused?: boolean }) => {
+  useOpenReportCount: (_client: unknown, options?: { refreshKey?: string }) => {
     jest.requireActual<typeof import("react")>("react").useState(() => ++mockMounts);
-    mockPaused.push(Boolean(options?.paused));
+    mockRefreshKeys.push(options?.refreshKey);
     return { count: mockOpenReports, set: mockSetOpen };
   },
 }));
@@ -295,17 +295,18 @@ it("shows no badge when nothing is open", () => {
   }
 });
 
-it("pauses the badge's own checks only while the Reports screen is showing", () => {
+it("checks the count again on every section change, including Settings", () => {
   render(<AdminHome />);
-  const last = () => mockPaused[mockPaused.length - 1];
-  expect(last()).toBe(false);
+  const last = () => mockRefreshKeys[mockRefreshKeys.length - 1];
+  fireEvent.click(screen.getByRole("button", { name: "Object Data" }));
+  expect(last()).toBe("Object Data");
+  fireEvent.click(screen.getByRole("button", { name: "Users" }));
+  expect(last()).toBe("Users");
   fireEvent.click(screen.getByRole("button", { name: "Reports" }));
-  expect(last()).toBe(true);
+  expect(last()).toBe("Reports");
   openAccount();
   fireEvent.click(screen.getByRole("button", { name: "Settings" }));
-  expect(last()).toBe(false); // the Reports screen isn't mounted behind Settings
-  fireEvent.click(screen.getByRole("button", { name: "Trace Data" }));
-  expect(last()).toBe(false);
+  expect(last()).toBe("Settings");
 });
 
 it("starts the count fresh for a different account", () => {
