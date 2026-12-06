@@ -1,4 +1,5 @@
 /** @jest-environment jsdom */
+import "../helpers/modalDialog";
 import "../helpers/jsdomGlobals";
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import type { SupabaseClient } from "@supabase/supabase-js";

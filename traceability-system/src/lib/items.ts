@@ -68,16 +68,22 @@ export function validateItemData(definitions: FieldDefinition[], values: Record<
   return { errors, data };
 }
 
-// Saves a new item and returns its id. The id is made here so the QR code can be
-// printed with it; it's the same id the consumer page (/trace/<id>) and scans use.
+// Keep the same id when retrying a registration whose response may have been lost.
 export async function registerItem(
   client: DbClient,
-  { itemTypeId, data, userId, companyId }: { itemTypeId: string; data: Record<string, unknown>; userId: string; companyId: string }
+  { id = newId(), itemTypeId, data, userId, companyId }: {
+    id?: string; itemTypeId: string; data: Record<string, unknown>; userId: string; companyId: string;
+  }
 ): Promise<string> {
-  const id = newId();
   const { error } = await client
     .from("items")
     .insert({ id, company_id: companyId, item_type_id: itemTypeId, data, created_by: userId });
+  if (error?.code === "23505") {
+    const existing = await client.from("items").select("id")
+      .eq("id", id).eq("company_id", companyId).eq("item_type_id", itemTypeId).eq("created_by", userId).maybeSingle();
+    if (existing.error) throw new Error(existing.error.message);
+    if (existing.data) return id;
+  }
   if (error) throw new Error(error.message);
   return id;
 }

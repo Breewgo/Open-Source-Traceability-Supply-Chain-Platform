@@ -39,6 +39,11 @@ export async function removeTraceType(client: DbClient, id: string): Promise<voi
   if (error) throw new Error(error.message);
 }
 
+export async function deleteTraceInstance(client: DbClient, linkId: string): Promise<void> {
+  const { error } = await client.rpc("delete_trace_instance", { p_link_id: linkId });
+  if (error) throw new Error(error.message);
+}
+
 export async function fetchTraceTypes(client: DbClient): Promise<TraceType[]> {
   const { data, error } = await client.rpc("list_trace_types");
   if (error) throw new Error(error.message);

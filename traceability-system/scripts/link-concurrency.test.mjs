@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { after, before, beforeEach, test } from "node:test";
-import { LinkDatabase, event, ids, quote, saveSql } from "./link-concurrency-db.mjs";
+import { LinkDatabase, event, ids, quote, saveSql, until } from "./link-concurrency-db.mjs";
 
 // These checks use distinct PostgreSQL backends, not multiplexed PGlite calls.
 // A lock barrier proves the requests overlap before any is allowed to save.
@@ -185,5 +185,35 @@ test("removing a trace while its first instance saves cannot orphan or erase his
     assert.ok(results[0].stderr.includes("not available to your company"));
     assert.equal(await db.sql(`select count(*) from trace_types where id = ${quote(type)};`), "0");
     assert.equal(await db.sql("select count(*) from links;"), "0");
+  }
+});
+
+test("an offline retry waiting for a trace deletion cannot recreate the instance", { timeout: 30_000 }, async () => {
+  const type = await traceType();
+  const draft = event();
+  const syncSql = saveSql(draft).replace("public.create_link(",
+    `public.sync_trace_link(${quote(ids.employee)}, ${quote(ids.company)}, ${quote(type)},`);
+  saved(await db.session(syncSql, { user: ids.employee }).done);
+
+  const deletion = db.session(`select delete_trace_instance(${quote(draft.link_id)}); select 'delete-ready';`,
+    { user: ids.admin, open: true });
+  try {
+    await until(() => {
+      assert.equal(deletion.result.exited, false, deletion.result.stderr);
+      return deletion.result.stdout.includes("delete-ready");
+    }, "the deletion to execute before committing");
+    const retry = db.session(syncSql, { user: ids.employee });
+    await db.blocked([retry]);
+    deletion.child.stdin.end("commit;\n");
+    const removed = await deletion.done;
+    assert.equal(removed.code, 0, removed.stderr);
+    const replay = await retry.done;
+    assert.notEqual(replay.code, 0, replay.stdout);
+    assert.match(replay.stderr, /trace instance was deleted/);
+    assert.equal(await db.sql(`select count(*) from links where link_id = ${quote(draft.link_id)};`), "0");
+    assert.equal(await db.sql(`select count(*) from link_items where link_id = ${quote(draft.link_id)};`), "0");
+  } finally {
+    if (!deletion.child.stdin.writableEnded) deletion.child.stdin.end("rollback;\n");
+    await deletion.done;
   }
 });

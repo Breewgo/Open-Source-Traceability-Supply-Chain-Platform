@@ -223,7 +223,7 @@ function AdminDashboard() {
                       <TraceDataLive client={supabase!} />
                   )}
                   {!showSettings && section === "Object Data" && (
-                      <ItemTypesScreen client={supabase!} onBack={() => router.push("/admin")} />
+                      <ItemTypesScreen client={supabase!} companyId={profile.company_id} userId={profile.id} />
                   )}
                   {!showSettings && section == "Production Pipeline" && (
                       <ProductionPipelineScreen client={supabase!} onBack={() => router.push("/admin")} />

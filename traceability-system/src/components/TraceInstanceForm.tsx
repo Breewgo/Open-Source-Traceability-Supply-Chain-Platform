@@ -2,7 +2,8 @@
 
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { Button, Card, ErrorText, Input, Label, Muted } from "@/components/ui";
+import AdminFormDialog from "@/components/AdminFormDialog";
+import { Button, ErrorText, Input, Label, Muted } from "@/components/ui";
 import TraceItemPicker from "@/components/TraceItemPicker";
 import { newLinkDraft, newLocationDraft, saveLink, saveLocation, type Location } from "@/lib/links";
 import type { TraceType } from "@/lib/traceData";
@@ -56,9 +57,8 @@ export default function TraceInstanceForm({ client, traceType, locations, onSave
 
   const choices = [...locations, ...(createdLocation && !locations.some((l) => l.location_id === createdLocation.location_id) ? [createdLocation] : [])];
   return (
-    <Card>
+    <AdminFormDialog title={`Create ${traceType.name} instance`} wide busy={saving} onClose={onCancel}>
       <form aria-label="Create trace instance" onSubmit={submit}>
-        <h2 className="text-xl font-bold">Create {traceType.name} instance</h2>
         <Muted>Link registered items. The event time is captured when this form opens.</Muted>
         <fieldset disabled={saving}>
           <TraceItemPicker client={client} typeId={traceType.parent_type_id} typeName={traceType.parent_name}
@@ -96,6 +96,6 @@ export default function TraceInstanceForm({ client, traceType, locations, onSave
           </div>
         </fieldset>
       </form>
-    </Card>
+    </AdminFormDialog>
   );
 }

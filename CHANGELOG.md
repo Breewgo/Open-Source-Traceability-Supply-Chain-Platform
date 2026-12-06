@@ -1,5 +1,47 @@
 # Changelog
 
+## [0.3.0](https://github.com/cse120-ucm/F26-CSE-407/compare/v0.2.0...v0.3.0) (2026-11-22)
+
+
+### Features
+
+* add PWA application icons ([a79af36](https://github.com/cse120-ucm/F26-CSE-407/commit/a79af368ec568c57b00780812a976dfc23d6857c))
+* Add PWA Application Icons ([7bf9771](https://github.com/cse120-ucm/F26-CSE-407/commit/7bf97711c16213be63cac0dbeb6db1a931021f47))
+* add QR batch scanning, trace record management, updated trace schema ([#82](https://github.com/cse120-ucm/F26-CSE-407/issues/82)) ([58cc2d5](https://github.com/cse120-ucm/F26-CSE-407/commit/58cc2d57d825cf269e97737bc9d153744289fa53))
+* **admin logout:** added created_at for objectRecords.ts ([19c62e2](https://github.com/cse120-ucm/F26-CSE-407/commit/19c62e2d023daadd1064cca84167ca88722424fc))
+* **admin logout:** reimplemented logout as a dropdown for the top right icon for Administrator User. ([d9cb64b](https://github.com/cse120-ucm/F26-CSE-407/commit/d9cb64b1759fb91eb6e9a1ce5cf6f3fa6b583bb2))
+* **admin object page:** updated ItemTypesScreen and provided a lot of tests. Redid styling for Object data to match High Fidelity Framework. Developed QR Printing. ([9ff2f26](https://github.com/cse120-ucm/F26-CSE-407/commit/9ff2f26f59fc167253125338684b6bce10704f95))
+* **admin:** updated admin page styling ([36dc0da](https://github.com/cse120-ucm/F26-CSE-407/commit/36dc0da8cae483e3c724e2c4b74c01ae2d4dda92))
+* **admin:** updated test functionality for created_at new column and added the AdminHome tests. ([7e2d04f](https://github.com/cse120-ucm/F26-CSE-407/commit/7e2d04f879e838b51daa07323b92eacc89080af3))
+* **auth:** add set password, forgot password and reset pages ([9e6a5af](https://github.com/cse120-ucm/F26-CSE-407/commit/9e6a5af659a094c1ce11da57bc1572212f2d4956))
+* **auth:** invite employees by email and add password reset ([0a67c03](https://github.com/cse120-ucm/F26-CSE-407/commit/0a67c0395fa335968943ec1c3740778c5adae94a))
+* **auth:** let admins invite employees by email, resend and cancel invites ([cd8bbc2](https://github.com/cse120-ucm/F26-CSE-407/commit/cd8bbc24b0fa4084f6c2700b87da492f9ac9f6c8))
+* **auth:** show passwords while setting one ([0615e97](https://github.com/cse120-ucm/F26-CSE-407/commit/0615e97061294eedc8b51e0c6a7d445dc842712e))
+* Integrated Serwist and configured PWA support ([025a33e](https://github.com/cse120-ucm/F26-CSE-407/commit/025a33e6c237b19da11da694eb796462572e3d98))
+* Integrated Serwist and configured PWA support ([b005406](https://github.com/cse120-ucm/F26-CSE-407/commit/b0054064d6e27de6c570111b44f3cd678cfe1322))
+* **links:** add item linking schema and backend ([9f1186e](https://github.com/cse120-ucm/F26-CSE-407/commit/9f1186e5d4b1b0c80af75aa9acad35e1c82826ab))
+* **nav:** add back buttons between management screens ([1f213b6](https://github.com/cse120-ucm/F26-CSE-407/commit/1f213b69db596915902190103e639f85e2e34d51))
+* **reports:** customer problem reports and employee help requests ([56eca31](https://github.com/cse120-ucm/F26-CSE-407/commit/56eca3188d91da584ef6c24fc52e80642cb79927))
+* **reports:** customer problem reports and employee help requests ([d2b0581](https://github.com/cse120-ucm/F26-CSE-407/commit/d2b058121dba314aec9cf892089075a8934320e3))
+* **team:** let admins remove people, keeping their scan history ([11e1bd0](https://github.com/cse120-ucm/F26-CSE-407/commit/11e1bd0a1df028d4706c59f24224398f01912250))
+* **team:** view and search users ([21ed980](https://github.com/cse120-ucm/F26-CSE-407/commit/21ed98047b1839673b54d8e6e76b1ae01597d005))
+* **team:** view and search users ([774c627](https://github.com/cse120-ucm/F26-CSE-407/commit/774c627a63a632b6de60ca83090e93d05613b063))
+* **trace data:** created trace data screen for admin page, functions unimplemented ([567015f](https://github.com/cse120-ucm/F26-CSE-407/commit/567015f31a411d9d50e38675c42369db5526cdf5))
+
+
+### Bug Fixes
+
+* add missing esbuild dependency ([df701cc](https://github.com/cse120-ucm/F26-CSE-407/commit/df701cc06d50964580d731b938ac5db4478bb4eb))
+* **auth:** only show the set-password form for a link Supabase verified ([67a713b](https://github.com/cse120-ucm/F26-CSE-407/commit/67a713be9eb8f557b694d5f151d1860726dcd5d4))
+* **auth:** only show the set-password form for a link Supabase verified ([a144e24](https://github.com/cse120-ucm/F26-CSE-407/commit/a144e24e220eb94e91715dce72692ed7194c3368))
+* fixed camera permission request issues ([f7e91ff](https://github.com/cse120-ucm/F26-CSE-407/commit/f7e91ffaa35733b6d9372576304123eaea59d04a))
+* fixed camera permissions issues ([d98be24](https://github.com/cse120-ucm/F26-CSE-407/commit/d98be24c3c54f182dff62518e42a8315a1b2bea1))
+* **invites:** only delete an account this request created ([0a178b5](https://github.com/cse120-ucm/F26-CSE-407/commit/0a178b5e84bae584988aa8d0098826ddf9126a88))
+* **invites:** only delete an account this request created ([2044e00](https://github.com/cse120-ucm/F26-CSE-407/commit/2044e00058df230317f99c10d06c8ce0e7290214))
+* **reports:** filter inbox in the database, server-only report writer, scoped help items, keep scanner type ([84f5d38](https://github.com/cse120-ucm/F26-CSE-407/commit/84f5d38c5fed66cfbb623dbcf76acaf54f1e451a))
+* **reports:** merge main, adapt help to batch scanning, apply review fixes ([77e2848](https://github.com/cse120-ucm/F26-CSE-407/commit/77e28487f395cf5639c3d7c3662fe5da181dde8b))
+* **team:** block removed admins, keep invites and removals consistent, backfill emails ([a15ff3d](https://github.com/cse120-ucm/F26-CSE-407/commit/a15ff3d24dd9353ba10377d23d04c89f04a83a77))
+
 ## [0.2.0](https://github.com/cse120-ucm/F26-CSE-407/compare/v0.1.0...v0.2.0) (2026-11-04)
 
 

@@ -7,10 +7,10 @@ import { traceUrl } from "@/lib/items";
 import { qrSvgDataUrl } from "@/lib/qrImage";
 import { shortObjectId, type ObjectRecord } from "@/lib/objectRecords";
 
-type Props = { records: Pick<ObjectRecord, "id">[]; name: string; origin?: string };
+type Props = { records: Pick<ObjectRecord, "id">[]; name: string; origin?: string; buttonLabel?: string };
 type Label = { id: string; qr: string };
 
-export default function ObjectQrPrint({ records, name, origin }: Props) {
+export default function ObjectQrPrint({ records, name, origin, buttonLabel = "Print QR" }: Props) {
   const [labels, setLabels] = useState<Label[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -90,7 +90,7 @@ export default function ObjectQrPrint({ records, name, origin }: Props) {
     <>
       <div>
         <Button variant="secondary" onClick={print} disabled={busy || records.length === 0}>
-          {busy ? "Printing QR labels…" : "Print QR"}
+          {busy ? "Printing QR labels…" : buttonLabel}
         </Button>
         <ErrorText>{error}</ErrorText>
       </div>
