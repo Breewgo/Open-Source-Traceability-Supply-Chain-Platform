@@ -178,7 +178,8 @@ export default function TruckRouteScanner({
   const [selectedRouteItem, setSelectedRouteItem] = useState<RouteItemOption | null>(null);
   const [loadingRouteItems, setLoadingRouteItems] = useState(true);
   const [routeItemsError, setRouteItemsError] = useState("");
-  const [sharedRouteLoading, setSharedRouteLoading] = useState(false);
+  const [sharedRouteLoadingId, setSharedRouteLoadingId] = useState<string | null>(null);
+  const sharedRouteLoading = selectedRouteItem?.session?.id === sharedRouteLoadingId;
   const [trip, setTrip] = useState<QueuedTrip | null>(null);
   const [stop, setStop] = useState<QueuedTripStop | null>(null);
   const [scans, setScans] = useState<QueuedScan[]>([]);
@@ -250,15 +251,17 @@ export default function TruckRouteScanner({
     } finally {
       setLoadingRouteItems(false);
     }
-  }, [client, queue, selectedItemStorageKey, storageKey]);
+  }, [client, queue, selectedItemCacheKey, selectedItemStorageKey, storageKey]);
 
   useEffect(() => {
-    void refreshRouteItems();
+    const timer = window.setTimeout(() => void refreshRouteItems(), 0);
+    return () => window.clearTimeout(timer);
   }, [refreshRouteItems]);
 
   function chooseRouteItem(routeItemId: string) {
     const routeItem = routeItems.find((item) => item.id === routeItemId) ?? null;
     setSelectedRouteItem(routeItem);
+    setSharedRouteLoadingId(null);
     setError("");
     setNotice("");
     setTrip(null);
@@ -377,11 +380,9 @@ export default function TruckRouteScanner({
   useEffect(() => {
     const session = selectedRouteItem?.session;
     if (!selectedRouteItem || !session || session.finalizedAt) {
-      setSharedRouteLoading(false);
       return;
     }
     let cancelled = false;
-    setSharedRouteLoading(true);
     queue.enqueueRouteSession({
       id: session.id,
       company_id: companyId,
@@ -392,7 +393,10 @@ export default function TruckRouteScanner({
       finalized_at: null,
       attempts: 0,
       last_error: null,
-    }).then(() => fetchRouteShipment(client, selectedRouteItem.id)).then((shipment) => {
+    }).then(() => {
+      if (!cancelled) setSharedRouteLoadingId(session.id);
+      return fetchRouteShipment(client, selectedRouteItem.id);
+    }).then((shipment) => {
       if (cancelled || shipment.session?.id !== session.id) return;
       const latestStop = shipment.stops.at(-1);
       if (!latestStop) return;
@@ -427,7 +431,7 @@ export default function TruckRouteScanner({
         setError(`Couldn't restore the shared route: ${cause instanceof Error ? cause.message : String(cause)}`);
       }
     }).finally(() => {
-      if (!cancelled) setSharedRouteLoading(false);
+      if (!cancelled) setSharedRouteLoadingId(null);
     });
     return () => { cancelled = true; };
   }, [client, companyId, queue, selectedRouteItem, userId]);

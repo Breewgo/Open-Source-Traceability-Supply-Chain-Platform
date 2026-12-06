@@ -39,7 +39,7 @@ it("won't let anonymous visitors register items", async () => {
 
 it("lets employees read their company's item types and fields (the form needs them)", async () => {
   const types = await as(db, EMPLOYEE_ID, (tx) => tx.query<{ name: string }>("select name from item_types order by name"));
-  expect(types.rows.map((r) => r.name)).toEqual(["Bin", "Field", "Juice Batch", "Truck"]);
+  expect(types.rows.map((r) => r.name)).toEqual(["Bin", "Field", "Juice Batch", "Route", "Truck"]);
   const anon = await as(db, null, (tx) => tx.query("select name from item_types"));
   expect(anon.rows).toEqual([]);
 });
