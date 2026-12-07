@@ -6,6 +6,46 @@ begin;
 create unique index if not exists items_id_company_id_key
   on public.items (id, company_id);
 
+do $$
+begin
+  if exists (
+    select 1
+    from public.trips t
+    join public.items i on i.id = t.truck_item_id
+    where t.company_id <> i.company_id
+  ) then
+    raise exception
+      'Cannot upgrade Route shipping: existing trips and trucks belong to different companies.';
+  end if;
+
+  if not exists (
+    select 1 from pg_constraint
+    where conrelid = 'public.trips'::regclass
+      and conname = 'trips_truck_item_company_fkey'
+  ) then
+    alter table public.trips
+      add constraint trips_truck_item_company_fkey
+      foreign key (truck_item_id, company_id)
+      references public.items(id, company_id) on delete restrict;
+  end if;
+
+  if not exists (
+    select 1 from pg_constraint
+    where conrelid = 'public.trips'::regclass
+      and conname = 'trips_route_session_company_fkey'
+  ) then
+    alter table public.trips
+      add constraint trips_route_session_company_fkey
+      foreign key (route_session_id, company_id)
+      references public.route_sessions(id, company_id) on delete cascade;
+  end if;
+
+  alter table public.trips
+    drop constraint if exists trips_truck_item_id_fkey;
+  alter table public.trips
+    drop constraint if exists trips_route_session_id_fkey;
+end $$;
+
 alter table public.route_sessions
   add column if not exists route_item_id uuid;
 

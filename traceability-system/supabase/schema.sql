@@ -73,12 +73,18 @@ create table route_sessions (
 
 create table trips (
   id uuid primary key,
-  route_session_id uuid not null references route_sessions(id) on delete cascade,
+  route_session_id uuid not null,
   company_id uuid not null references companies(id) on delete cascade,
-  truck_item_id uuid not null references items(id) on delete restrict,
+  truck_item_id uuid not null,
   created_by uuid not null references profiles(id),
   started_at timestamptz not null,
-  ended_at timestamptz
+  ended_at timestamptz,
+  constraint trips_route_session_company_fkey
+    foreign key (route_session_id, company_id)
+    references route_sessions(id, company_id) on delete cascade,
+  constraint trips_truck_item_company_fkey
+    foreign key (truck_item_id, company_id)
+    references items(id, company_id) on delete restrict
 );
 
 alter table trips add column if not exists route_session_id uuid;
@@ -100,19 +106,20 @@ begin
   if not exists (
     select 1 from pg_constraint
     where conrelid = 'public.trips'::regclass
-      and conname = 'trips_route_session_id_fkey'
-  ) then
-    alter table trips add constraint trips_route_session_id_fkey
-      foreign key (route_session_id) references route_sessions(id) on delete cascade;
-  end if;
-  if not exists (
-    select 1 from pg_constraint
-    where conrelid = 'public.trips'::regclass
       and conname = 'trips_route_session_company_fkey'
   ) then
     alter table trips add constraint trips_route_session_company_fkey
       foreign key (route_session_id, company_id)
       references route_sessions(id, company_id) on delete cascade;
+  end if;
+  if not exists (
+    select 1 from pg_constraint
+    where conrelid = 'public.trips'::regclass
+      and conname = 'trips_truck_item_company_fkey'
+  ) then
+    alter table trips add constraint trips_truck_item_company_fkey
+      foreign key (truck_item_id, company_id)
+      references items(id, company_id) on delete restrict;
   end if;
 end $$;
 

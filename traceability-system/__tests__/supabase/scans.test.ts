@@ -150,7 +150,8 @@ describe("trip company isolation", () => {
 
   it("rejects trips whose route session belongs to another company", async () => {
     await db.exec(`
-      insert into companies (id, name) values ('${OTHER_COMPANY_ID}', 'Other Company');
+      insert into companies (id, name) values ('${OTHER_COMPANY_ID}', 'Other Company')
+      on conflict (id) do nothing;
       insert into route_sessions (id, company_id, created_by, started_at)
       values ('${OTHER_ROUTE_ID}', '${OTHER_COMPANY_ID}', '${EMPLOYEE_ID}', now());
       insert into items (id, company_id, item_type_id, data, created_by)
@@ -161,6 +162,33 @@ describe("trip company isolation", () => {
       `insert into trips (id, route_session_id, company_id, truck_item_id, created_by, started_at)
        values ('00000000-0000-4000-8000-00000000a903', $1, $2, $3, $4, now())`,
       [OTHER_ROUTE_ID, COMPANY_ID, OWN_TRUCK_ID, EMPLOYEE_ID]
+    );
+
+    await expect(db.transaction(insertMismatchedTrip)).rejects.toThrow(/foreign key/i);
+    await expect(as(db, EMPLOYEE_ID, insertMismatchedTrip)).rejects.toThrow(/row-level security/i);
+  });
+
+  it("rejects trips whose truck belongs to another company", async () => {
+    const otherCompanyTruckId = "00000000-0000-4000-8000-00000000a911";
+    const routeItemId = "00000000-0000-4000-8000-00000000a912";
+    const routeId = "00000000-0000-4000-8000-00000000a913";
+    await db.exec(`
+      insert into companies (id, name) values ('${OTHER_COMPANY_ID}', 'Other Company')
+      on conflict (id) do nothing;
+      insert into items (id, company_id, item_type_id, data, created_by)
+      values ('${otherCompanyTruckId}', '${OTHER_COMPANY_ID}',
+        '00000000-0000-0000-0000-0000000000a1', '{}', '${EMPLOYEE_ID}');
+      insert into items (id, company_id, item_type_id, data, created_by)
+      values ('${routeItemId}', '${COMPANY_ID}', '00000000-0000-0000-0000-0000000000d1',
+        '{"route_name":"Company A shipment"}', '${EMPLOYEE_ID}');
+      insert into route_sessions (id, company_id, route_item_id, created_by, started_at)
+      values ('${routeId}', '${COMPANY_ID}', '${routeItemId}', '${EMPLOYEE_ID}', now());
+    `);
+
+    const insertMismatchedTrip = (tx: Transaction) => tx.query(
+      `insert into trips (id, route_session_id, company_id, truck_item_id, created_by, started_at)
+       values ('00000000-0000-4000-8000-00000000a914', $1, $2, $3, $4, now())`,
+      [routeId, COMPANY_ID, otherCompanyTruckId, EMPLOYEE_ID]
     );
 
     await expect(db.transaction(insertMismatchedTrip)).rejects.toThrow(/foreign key/i);
