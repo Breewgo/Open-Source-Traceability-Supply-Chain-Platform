@@ -253,6 +253,39 @@ it("applies the Route shipping migration and keeps its consumer lookup service-r
 });
 
 describe("trace_stops() for the public consumer map", () => {
+  it("returns only the second stop where the item was scanned, not earlier route stops", async () => {
+    const routeItemId = "00000000-0000-4000-8000-00000000a915";
+    const truckId = "00000000-0000-4000-8000-00000000a916";
+    const routeId = "00000000-0000-4000-8000-00000000a917";
+    const tripId = "00000000-0000-4000-8000-00000000a918";
+    const firstStopId = "00000000-0000-4000-8000-00000000a919";
+    const secondStopId = "00000000-0000-4000-8000-00000000a920";
+    await db.exec(`
+      insert into items (id, company_id, item_type_id, data, created_by) values
+        ('${routeItemId}', '${COMPANY_ID}', '00000000-0000-0000-0000-0000000000d1',
+          '{"route_name":"Two-stop delivery"}', '${EMPLOYEE_ID}'),
+        ('${truckId}', '${COMPANY_ID}', '00000000-0000-0000-0000-0000000000a1',
+          '{}', '${EMPLOYEE_ID}');
+      insert into route_sessions (id, company_id, route_item_id, created_by, started_at, finalized_at)
+      values ('${routeId}', '${COMPANY_ID}', '${routeItemId}', '${EMPLOYEE_ID}',
+        '2026-10-01T09:00:00Z', '2026-10-01T12:00:00Z');
+      insert into trips (id, route_session_id, company_id, truck_item_id, created_by, started_at)
+      values ('${tripId}', '${routeId}', '${COMPANY_ID}', '${truckId}', '${EMPLOYEE_ID}', '2026-10-01T09:00:00Z');
+      insert into trip_stops (id, trip_id, stop_order, label, latitude, longitude, recorded_at, created_by) values
+        ('${firstStopId}', '${tripId}', 1, 'Before pickup', null, null, '2026-10-01T10:00:00Z', '${EMPLOYEE_ID}'),
+        ('${secondStopId}', '${tripId}', 2, 'Pickup stop', null, null, '2026-10-01T11:00:00Z', '${EMPLOYEE_ID}');
+      insert into scans (id, company_id, item_id, trip_stop_id, scanned_by, scanned_at)
+      values ('00000000-0000-4000-8000-00000000a921', '${COMPANY_ID}', '${TEST_BIN_ID}',
+        '${secondStopId}', '${EMPLOYEE_ID}', '2026-10-01T11:05:00Z');
+    `);
+
+    const { rows } = await db.query<{ id: string; label: string }>(
+      `select id::text, label from public.trace_stops($1)`,
+      [TEST_BIN_ID]
+    );
+    expect(rows).toEqual([{ id: secondStopId, label: "Pickup stop" }]);
+  });
+
   it("returns only exact item scans from its latest route session", async () => {
     await as(db, EMPLOYEE_ID, async (tx) => {
       await tx.exec(`

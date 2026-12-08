@@ -26,6 +26,14 @@ it("uses the recorded stop label and coordinates without reading the current tru
         longitude: -120.42,
         recorded_at: "2026-10-22T20:00:00Z",
       },
+      {
+        trip_id: "trip-1",
+        id: "stop-2",
+        label: "Delivery at scan time",
+        latitude: 37.4,
+        longitude: -120.4,
+        recorded_at: "2026-10-22T21:00:00Z",
+      },
     ],
     error: null,
   });
@@ -41,6 +49,14 @@ it("uses the recorded stop label and coordinates without reading the current tru
         latitude: 37.36,
         longitude: -120.42,
         recordedAt: "2026-10-22T20:00:00Z",
+      },
+      {
+        id: "stop-2",
+        tripId: "trip-1",
+        label: "Delivery at scan time",
+        latitude: 37.4,
+        longitude: -120.4,
+        recordedAt: "2026-10-22T21:00:00Z",
       },
     ],
   });

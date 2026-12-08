@@ -388,48 +388,31 @@ returns table (trip_id uuid, trip_started_at timestamptz, truck_item_id uuid,
                id uuid, label text, latitude double precision,
                longitude double precision, recorded_at timestamptz)
 language sql stable security definer set search_path = public as $$
-  with route_item_session as (
-    select r.id as route_session_id
-    from route_sessions r
-    join items i on i.id = r.route_item_id and i.company_id = r.company_id
-    join item_types it on it.id = i.item_type_id
-    where r.route_item_id = p_item_id
-      and r.finalized_at is not null
-      and lower(btrim(it.name)) = 'route'
-    order by r.finalized_at desc, r.id desc
-    limit 1
-  ),
-  latest_route as (
+  with latest_route as (
     select r.id as route_session_id
     from scans sc
     join trip_stops s on s.id = sc.trip_stop_id
     join trips t on t.id = s.trip_id
-    join route_sessions r on r.id = t.route_session_id
+    join route_sessions r on r.id = t.route_session_id and r.company_id = t.company_id
     where sc.item_id = p_item_id
+      and sc.company_id = r.company_id
       and r.finalized_at is not null
     order by r.finalized_at desc, r.id desc
     limit 1
   ),
   route_stops as (
-    select distinct on (t.id)
+    select distinct on (s.id)
            t.id as trip_id, t.started_at as trip_started_at, t.truck_item_id,
            s.id, s.label, s.latitude, s.longitude, s.recorded_at
-    from route_sessions r
-    join trips t on t.route_session_id = r.id and t.company_id = r.company_id
-    join trip_stops s on s.trip_id = t.id
+    from scans sc
+    join trip_stops s on s.id = sc.trip_stop_id
+    join trips t on t.id = s.trip_id
+    join route_sessions r on r.id = t.route_session_id and r.company_id = t.company_id
     where r.finalized_at is not null
-      and (
-        r.id = (select route_session_id from route_item_session)
-        or (
-          not exists (select 1 from route_item_session)
-          and r.id = (select route_session_id from latest_route)
-          and exists (
-            select 1 from scans sc
-            where sc.item_id = p_item_id and sc.trip_stop_id = s.id
-          )
-        )
-      )
-    order by t.id, s.stop_order
+      and r.id = (select route_session_id from latest_route)
+      and sc.item_id = p_item_id
+      and sc.company_id = r.company_id
+    order by s.id
   )
   select trip_id, trip_started_at, truck_item_id, id, label,
          latitude, longitude, recorded_at

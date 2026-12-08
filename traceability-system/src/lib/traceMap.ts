@@ -65,10 +65,10 @@ export async function getRouteTraceStops(itemID: string): Promise<RouteTraceResu
 
 function mapTraceRows(rows: StopRow[]): TraceMapResult {
   const stops: TraceMapStop[] = [];
-  const seenTripIds = new Set<string>();
+  const seenStopIds = new Set<string>();
   for (const stop of rows) {
-    if (seenTripIds.has(stop.trip_id)) continue;
-    seenTripIds.add(stop.trip_id);
+    if (seenStopIds.has(stop.id)) continue;
+    seenStopIds.add(stop.id);
 
     stops.push({
       id: stop.id,
