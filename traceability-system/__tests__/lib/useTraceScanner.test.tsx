@@ -7,6 +7,7 @@ import { clearTraces } from "../../lib/database.js";
 import { linkQueueFor } from "@/lib/linkQueue";
 import { useTraceScanner } from "@/lib/useTraceScanner";
 import * as drafts from "@/lib/traceScanDrafts";
+import { createScanFeedback } from "@/lib/scanFeedback";
 import { lookupScannedItem, readScanCatalog, refreshScanCatalog } from "@/lib/scanCatalog";
 import { CHILD_ID, CHILD_TYPE, PARENT_ID, PARENT_TYPE, harvest } from "../helpers/traceFixtures";
 import { scope } from "../helpers/traceScanFixtures";
@@ -17,6 +18,7 @@ const lookup = jest.mocked(lookupScannedItem);
 const readCatalog = jest.mocked(readScanCatalog);
 const refreshCatalog = jest.mocked(refreshScanCatalog);
 const client = {} as SupabaseClient;
+const playNow = (fn: () => void) => { fn(); return () => {}; }; // queued buzzes play straight away here
 const CHILD2 = "bbbbbbbb-0000-4000-8000-000000000002";
 const TRUCK = "cccccccc-0000-4000-8000-000000000001";
 const shipping = { ...harvest, id: "shipping", name: "Truck loading", parent_name: "Truck", parent_type_id: "truck-type" };
@@ -105,6 +107,78 @@ it("starts on the first type when the device can't remember", async () => {
   await waitFor(() => expect(result.current.batch!.traceType.id).toBe(harvest.id));
   act(() => result.current.selectType(shipping.id)); // can't save the choice, but switching still works
   await waitFor(() => expect(result.current.batch!.traceType.id).toBe(shipping.id));
+});
+
+it("reports how each scan went, for vibration and sound", async () => {
+  const queue = linkQueueFor(scope.userId, scope.companyId);
+  const onQueued = jest.fn();
+  const outcomes: string[] = [];
+  const onOutcome = (outcome: string, code: string) => outcomes.push(`${outcome} ${code.slice(-4)}`);
+  const { result } = renderHook(() => useTraceScanner({ client, queue, online: true, onQueued, onOutcome }));
+  await waitFor(() => expect(result.current.loading).toBe(false));
+  await scan(result, "restaurant-menu"); // not an item code
+  await scan(result, CHILD_ID); // wrong type for the parent
+  await scan(result, PARENT_ID);
+  await scan(result, CHILD_ID);
+  await scan(result, CHILD_ID); // already in the batch
+  await scan(result, PARENT_ID); // the parent still in frame: no buzz
+  expect(outcomes.filter((o) => !o.startsWith("seen"))).toEqual(["rejected menu", "rejected 0001", "added 0001", "added 0001", "duplicate 0001"]);
+  expect(result.current.batch!.children).toHaveLength(1);
+});
+
+it("stays quiet about a child the camera keeps seeing while it's still being saved", async () => {
+  const queue = linkQueueFor(scope.userId, scope.companyId);
+  const onQueued = jest.fn();
+  const outcomes: string[] = [];
+  const onOutcome = (outcome: string) => outcomes.push(outcome);
+  const { result } = renderHook(() => useTraceScanner({ client, queue, online: true, onQueued, onOutcome }));
+  await waitFor(() => expect(result.current.loading).toBe(false));
+  await scan(result, PARENT_ID);
+  outcomes.length = 0;
+
+  let finishSave: () => void = () => {};
+  jest.mocked(drafts.saveTraceScanDraft).mockImplementationOnce(() => new Promise<void>((resolve) => (finishSave = resolve)));
+  let adding: Promise<boolean> = Promise.resolve(false);
+  act(() => { adding = result.current.scan(CHILD_ID); });
+  await waitFor(() => expect(result.current.batch!.children).toHaveLength(1)); // on screen, save still running
+  await act(async () => { await result.current.scan(CHILD_ID); await result.current.scan(CHILD_ID); }); // more camera frames
+  expect(outcomes.filter((o) => o !== "seen")).toEqual([]); // still in view, no buzz
+  await act(async () => { finishSave(); await adding; });
+  expect(outcomes.filter((o) => o !== "seen")).toEqual(["added"]);
+});
+
+it("says nothing once the scanner has closed, and reports a scan whose draft couldn't be saved", async () => {
+  const queue = linkQueueFor(scope.userId, scope.companyId);
+  const onQueued = jest.fn();
+  const outcomes: string[] = [];
+  const onOutcome = (outcome: string) => outcomes.push(outcome);
+  const first = renderHook(() => useTraceScanner({ client, queue, online: true, onQueued, onOutcome }));
+  await waitFor(() => expect(first.result.current.loading).toBe(false));
+  let finishSave: () => void = () => {};
+  jest.mocked(drafts.saveTraceScanDraft).mockImplementationOnce(() => new Promise<void>((resolve) => (finishSave = resolve)));
+  let adding: Promise<boolean> = Promise.resolve(false);
+  act(() => { adding = first.result.current.scan(PARENT_ID); });
+  await waitFor(() => expect(first.result.current.batch!.parent).toBeTruthy());
+  first.unmount(); // e.g. switched to the History tab mid-save
+  await act(async () => { finishSave(); await adding; });
+  expect(outcomes.filter((o) => o !== "seen")).toEqual([]);
+
+  const again = renderHook(() => useTraceScanner({ client, queue, online: true, onQueued, onOutcome }));
+  await waitFor(() => expect(again.result.current.loading).toBe(false));
+  jest.mocked(drafts.saveTraceScanDraft).mockRejectedValueOnce(new Error("Disk full"));
+  await scan(again.result, again.result.current.batch?.parent ? CHILD_ID : PARENT_ID);
+  expect(again.result.current.storageError).toBe(true);
+  expect(outcomes.filter((o) => o !== "seen")).toEqual(["rejected"]); // the long buzz: it wasn't kept
+});
+
+it("keeps scanning even if the feedback itself fails", async () => {
+  const queue = linkQueueFor(scope.userId, scope.companyId);
+  const onQueued = jest.fn();
+  const onOutcome = () => { throw new Error("no vibration motor"); };
+  const { result } = renderHook(() => useTraceScanner({ client, queue, online: true, onQueued, onOutcome }));
+  await waitFor(() => expect(result.current.loading).toBe(false));
+  await scan(result, PARENT_ID);
+  expect(result.current.batch!.parent!.id).toBe(PARENT_ID);
 });
 
 it("rejects malformed codes, prevents a different parent replacing a populated batch, and removes children", async () => {
@@ -222,4 +296,139 @@ it("does not show or mutate another account's batch after an account change", as
   await waitFor(() => expect(result.current.loading).toBe(false));
   expect(result.current.batch!.parent).toBeNull();
   expect(result.current.batch!.userId).toBe("other-user");
+});
+
+it("keeps a scan quiet while it's still being looked up, so a slow network doesn't repeat the buzz", async () => {
+  const outcomes: string[] = [];
+  const onOutcome = (outcome: string, code: string) => outcomes.push(`${outcome} ${code.slice(0, 4)}`);
+  const queue = linkQueueFor(scope.userId, scope.companyId);
+  const onQueued = jest.fn();
+  const { result } = renderHook(() => useTraceScanner({ client, queue, online: true, onQueued, onOutcome }));
+  await waitFor(() => expect(result.current.loading).toBe(false));
+  let answer: () => void = () => {};
+  lookup.mockImplementationOnce(async () => {
+    await new Promise<void>((resolve) => (answer = resolve));
+    throw new Error("Expected a Field QR code.");
+  });
+  let first: Promise<boolean> = Promise.resolve(false);
+  act(() => { first = result.current.scan(CHILD_ID); });
+  await scan(result, CHILD_ID); // the next camera frame, while the lookup is still running
+  await act(async () => { answer(); await first; });
+  expect(outcomes).toEqual(["seen bbbb", "seen bbbb", "rejected bbbb"]); // starting the lookup, then the next frame
+});
+
+it("doesn't let an outdated lookup unmark a child that's still saving", async () => {
+  const outcomes: string[] = [];
+  const queue = linkQueueFor(scope.userId, scope.companyId);
+  const onQueued = jest.fn();
+  const onOutcome = (outcome: string) => outcomes.push(outcome);
+  const { result } = renderHook(() => useTraceScanner({ client, queue, online: true, onQueued, onOutcome }));
+  await waitFor(() => expect(result.current.loading).toBe(false));
+  await scan(result, PARENT_ID);
+  outcomes.length = 0;
+  let releaseStale: () => void = () => {};
+  const real = lookup.getMockImplementation()!;
+  lookup.mockImplementationOnce(async (...args) => {
+    await new Promise<void>((resolve) => (releaseStale = resolve));
+    return real(...args);
+  });
+  let stale: Promise<boolean> = Promise.resolve(false);
+  act(() => { stale = result.current.scan(CHILD_ID); }); // slow lookup
+  act(() => result.current.setPhase("children")); // "Scan children" tapped again
+  let finishSave: () => void = () => {};
+  jest.mocked(drafts.saveTraceScanDraft).mockImplementationOnce(() => new Promise<void>((resolve) => (finishSave = resolve)));
+  let adding: Promise<boolean> = Promise.resolve(false);
+  act(() => { adding = result.current.scan(CHILD_ID); });
+  await waitFor(() => expect(result.current.batch!.children).toHaveLength(1));
+  await act(async () => { releaseStale(); await stale; });
+  await scan(result, CHILD_ID); // next camera frame, save still running
+  await act(async () => { finishSave(); await adding; });
+  expect(outcomes.filter((o) => o !== "seen")).toEqual(["added"]);
+});
+
+it("is felt again when a code comes back after a while, even on a slow lookup", async () => {
+  let clock = 0;
+  const vibrate = jest.fn(() => true);
+  const feedback = createScanFeedback({ vibrate, now: () => clock, soundOn: () => false, later: playNow });
+  const queue = linkQueueFor(scope.userId, scope.companyId);
+  const onQueued = jest.fn();
+  const { result } = renderHook(() => useTraceScanner({ client, queue, online: true, onQueued, onOutcome: feedback }));
+  await waitFor(() => expect(result.current.loading).toBe(false));
+  await scan(result, PARENT_ID);
+  vibrate.mockClear();
+  clock = 1000;
+  lookup.mockRejectedValueOnce(new Error("Failed to fetch"));
+  await scan(result, CHILD_ID); // network blip: long buzz
+  clock = 10_000; // moved away, came back 9 s later
+  let answer: () => void = () => {};
+  const real = lookup.getMockImplementation()!;
+  lookup.mockImplementationOnce(async (...args) => {
+    await new Promise<void>((resolve) => (answer = resolve));
+    return real(...args);
+  });
+  let adding: Promise<boolean> = Promise.resolve(false);
+  act(() => { adding = result.current.scan(CHILD_ID); });
+  clock = 10_100;
+  await scan(result, CHILD_ID); // next frame while it's looked up
+  clock = 10_300;
+  await act(async () => { answer(); await adding; });
+  expect(result.current.batch!.children).toHaveLength(1);
+  expect(vibrate.mock.calls).toEqual([[[250]], [[70]]]);
+});
+
+it("buzzes for a child that was read too early in the parent step once it's really added", async () => {
+  let clock = 0;
+  const vibrate = jest.fn(() => true);
+  const feedback = createScanFeedback({ vibrate, now: () => clock, soundOn: () => false, later: playNow });
+  const queue = linkQueueFor(scope.userId, scope.companyId);
+  const onQueued = jest.fn();
+  const { result } = renderHook(() => useTraceScanner({ client, queue, online: true, onQueued, onOutcome: feedback }));
+  await waitFor(() => expect(result.current.loading).toBe(false));
+  await scan(result, CHILD_ID); // the bin is in frame before the field: rejected
+  clock += 150;
+  await scan(result, PARENT_ID); // field added, moves on to children by itself
+  clock += 150;
+  await scan(result, CHILD_ID); // same bin, now really added
+  expect(result.current.batch!.children).toHaveLength(1);
+  expect(vibrate.mock.calls).toEqual([[[250]], [[70]], [[70]]]);
+});
+
+it("still reports a saved scan when a scan button is tapped while it's saving", async () => {
+  const outcomes: string[] = [];
+  const queue = linkQueueFor(scope.userId, scope.companyId);
+  const onQueued = jest.fn();
+  const onOutcome = (outcome: string) => outcomes.push(outcome);
+  const { result } = renderHook(() => useTraceScanner({ client, queue, online: true, onQueued, onOutcome }));
+  await waitFor(() => expect(result.current.loading).toBe(false));
+  await scan(result, PARENT_ID);
+  outcomes.length = 0;
+  let finishSave: () => void = () => {};
+  jest.mocked(drafts.saveTraceScanDraft).mockImplementationOnce(() => new Promise<void>((resolve) => (finishSave = resolve)));
+  let adding: Promise<boolean> = Promise.resolve(false);
+  act(() => { adding = result.current.scan(CHILD_ID); });
+  await waitFor(() => expect(result.current.batch!.children).toHaveLength(1));
+  act(() => result.current.setPhase("children")); // "Add Bins" tapped again mid-save
+  await act(async () => { finishSave(); await adding; });
+  await scan(result, CHILD_ID); // still in frame: "already added", which the feedback keeps quiet right after "added"
+  expect(outcomes.filter((o) => o !== "seen")).toEqual(["added", "duplicate"]);
+});
+
+it("doesn't report an item as added if it was removed while saving", async () => {
+  const outcomes: string[] = [];
+  const queue = linkQueueFor(scope.userId, scope.companyId);
+  const onQueued = jest.fn();
+  const onOutcome = (outcome: string) => outcomes.push(outcome);
+  const { result } = renderHook(() => useTraceScanner({ client, queue, online: true, onQueued, onOutcome }));
+  await waitFor(() => expect(result.current.loading).toBe(false));
+  await scan(result, PARENT_ID);
+  outcomes.length = 0;
+  let finishSave: () => void = () => {};
+  jest.mocked(drafts.saveTraceScanDraft).mockImplementationOnce(() => new Promise<void>((resolve) => (finishSave = resolve)));
+  let adding: Promise<boolean> = Promise.resolve(false);
+  act(() => { adding = result.current.scan(CHILD_ID); });
+  await waitFor(() => expect(result.current.batch!.children).toHaveLength(1));
+  await act(async () => result.current.removeChild(CHILD_ID));
+  await act(async () => { finishSave(); await adding; });
+  expect(result.current.batch!.children).toHaveLength(0);
+  expect(outcomes.filter((o) => o !== "seen")).toEqual([]);
 });
