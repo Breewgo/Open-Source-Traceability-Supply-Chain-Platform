@@ -30,7 +30,7 @@ it("quietly drops reports from bots that fill the hidden field", async () => {
   expect(submit).not.toHaveBeenCalled();
 });
 
-it("refuses a missing or malformed product, and bad JSON", async () => {
+it("refuses a missing or malformed item, and bad JSON", async () => {
   expect((await post({ itemId: "not-an-id", category: "quality", message: "x" })).status).toBe(404);
   expect((await post("{oops")).status).toBe(404);
   expect(submit).not.toHaveBeenCalled();
@@ -45,7 +45,7 @@ it("refuses an oversized body before reading it", async () => {
 });
 
 it("passes on the reason and status when a report is refused", async () => {
-  submit.mockRejectedValue(new reports.ReportError("This product has had a lot of reports in the last hour.", 429));
+  submit.mockRejectedValue(new reports.ReportError("This item has had a lot of reports in the last hour.", 429));
   const res = await post({ itemId: BIN, category: "quality", message: "x" });
   expect(res.status).toBe(429);
   expect((await res.json()).message).toMatch(/a lot of reports/);

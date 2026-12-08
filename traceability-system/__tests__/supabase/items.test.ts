@@ -39,7 +39,7 @@ it("won't let anonymous visitors register items", async () => {
 
 it("lets employees read their company's item types and fields (the form needs them)", async () => {
   const types = await as(db, EMPLOYEE_ID, (tx) => tx.query<{ name: string }>("select name from item_types order by name"));
-  expect(types.rows.map((r) => r.name)).toEqual(["Bin", "Field", "Juice Batch", "Truck"]);
+  expect(types.rows.map((r) => r.name)).toEqual(["Bin", "Field", "Juice Batch", "Route", "Truck"]);
   const anon = await as(db, null, (tx) => tx.query("select name from item_types"));
   expect(anon.rows).toEqual([]);
 });
@@ -62,7 +62,7 @@ it("rejects deletion of either end of a recorded trace without removing its hist
   const admin = pgliteRest(db, ADMIN_ID) as never;
   const parent = await registerItem(admin, { itemTypeId: FIELD_TYPE, data: {}, userId: ADMIN_ID, companyId: COMPANY_ID });
   const link = await saveLink(admin, newLinkDraft({ parentItemId: parent, childItemIds: [TEST_BIN_ID] }));
-  await expect(deleteObjectRecord(admin, FIELD_TYPE, parent)).rejects.toThrow("used by a trace record");
-  await expect(deleteObjectRecord(admin, BIN_TYPE, TEST_BIN_ID)).rejects.toThrow("used by a trace record");
+  await expect(deleteObjectRecord(admin, FIELD_TYPE, parent)).rejects.toThrow("used by a trace or shipment record");
+  await expect(deleteObjectRecord(admin, BIN_TYPE, TEST_BIN_ID)).rejects.toThrow("used by a trace or shipment record");
   expect((await db.query("select link_id from links where link_id = $1", [link.link_id])).rows).toEqual([{ link_id: link.link_id }]);
 });

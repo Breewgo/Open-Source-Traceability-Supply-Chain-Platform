@@ -285,6 +285,22 @@ it("shows names by default, searches hidden values, and saves each account's cho
   expect(screen.queryByRole("columnheader", { name: "Weight" })).toBeNull();
 });
 
+it("prints consumer QR labels and links Route records to their consumer page", async () => {
+  const routeRecord = { ...record(1), data: { route_name: "Merced delivery" } };
+  fetchRecords.mockResolvedValue([routeRecord]);
+  render(<ObjectRecordsTable {...tableProps} typeId="routes" name="Route"
+    fields={[{ key: "route_name", label: "Route Name" }]} />);
+
+  const action = await screen.findByRole("button", { name: "Actions for Merced delivery" });
+  const printQr = screen.getByRole("button", { name: "Print QR" });
+  expect(printQr).toBeTruthy();
+  fireEvent.click(await screen.findByRole("checkbox", { name: "Select Merced delivery" }));
+  expect((screen.getByRole("button", { name: "Print QR" }) as HTMLButtonElement).disabled).toBe(false);
+  fireEvent.click(action);
+  expect(screen.getByRole("link", { name: "View consumer page" }).getAttribute("href"))
+    .toBe(`/trace/${routeRecord.id}`);
+});
+
 it("applies column choices for the visit if the browser blocks permanent storage", async () => {
   jest.spyOn(Storage.prototype, "getItem").mockImplementation(() => { throw new DOMException("Blocked", "SecurityError"); });
   jest.spyOn(Storage.prototype, "setItem").mockImplementation(() => { throw new DOMException("Blocked", "SecurityError"); });

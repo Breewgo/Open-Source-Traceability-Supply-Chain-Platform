@@ -3,7 +3,7 @@ import { parseItemId } from "@/lib/qr";
 import { createAdminClient } from "@/lib/supabaseAdmin";
 
 // POST /api/reports  { itemId, category, message, contact?, leave_blank? }
-// A consumer reports a problem with a product from its trace page (#16). No login.
+// A consumer reports a problem with an item or shipment from its trace page (#16). No login.
 // Only this route can submit (the database function is granted to the service role
 // alone), so the checks here can't be skipped; the function still checks every field
 // and limits how many reports one product can get. "leave_blank" is a hidden field people never fill
@@ -32,7 +32,7 @@ export async function POST(request: Request) {
   if (text("leave_blank")) return Response.json({ message: "Thanks, we got your report." }, { status: 201 });
 
   const itemId = parseItemId(text("itemId"));
-  if (!itemId) return Response.json({ message: "That product wasn't found." }, { status: 404 });
+  if (!itemId) return Response.json({ message: "That item wasn't found." }, { status: 404 });
   const client = createAdminClient();
   if (!client) return Response.json({ message: "Reporting isn't available right now." }, { status: 503 });
   try {

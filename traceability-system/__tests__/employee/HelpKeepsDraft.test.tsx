@@ -28,7 +28,10 @@ jest.mock("@/lib/supabase", () => ({
     return mockClient;
   },
 }));
-jest.mock("@/lib/useScanSync", () => ({ useOnline: () => true }));
+jest.mock("@/lib/useScanSync", () => ({
+  useOnline: () => true,
+  useScanSync: () => ({ pending: [], syncing: false, lastResult: null, syncNow: jest.fn() }),
+}));
 jest.mock("@/lib/useLinkSync", () => ({ useLinkSync: () => ({ pending: [], syncing: false, lastError: null, syncNow: jest.fn() }) }));
 jest.mock("@/app/employee/HelpView", () => ({
   __esModule: true,

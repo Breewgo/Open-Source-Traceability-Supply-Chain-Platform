@@ -10,9 +10,12 @@ type Props = {
   busy?: boolean;
   wide?: boolean;
   confirmation?: boolean;
+  returnFocusTo?: HTMLElement | null;
 };
 
-export default function AdminFormDialog({ title, onClose, children, description, busy, wide, confirmation }: Props) {
+export default function AdminFormDialog({
+  title, onClose, children, description, busy, wide, confirmation, returnFocusTo,
+}: Props) {
   const titleId = useId();
   const descriptionId = `${titleId}-description`;
   const dialog = useRef<HTMLDialogElement>(null);
@@ -20,14 +23,14 @@ export default function AdminFormDialog({ title, onClose, children, description,
 
   useLayoutEffect(() => {
     const element = dialog.current!;
-    const opener = document.activeElement;
+    const opener = returnFocusTo ?? document.activeElement;
     element.showModal();
     heading.current?.focus();
     return () => {
       element.close();
       if (opener instanceof HTMLElement && opener.isConnected) opener.focus({ preventScroll: true });
     };
-  }, []);
+  }, [returnFocusTo]);
 
   return (
     <dialog ref={dialog} aria-labelledby={titleId} aria-modal="true" role={confirmation ? "alertdialog" : undefined}

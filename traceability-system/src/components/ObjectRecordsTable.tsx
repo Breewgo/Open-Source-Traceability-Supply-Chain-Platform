@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import Link from "next/link";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { Button, ErrorText, Input, Muted } from "@/components/ui";
 import ObjectQrPrint from "@/components/ObjectQrPrint";
@@ -179,6 +180,12 @@ export default function ObjectRecordsTable({ client, typeId, name, fields, userI
                             expanded: previous.expanded === record.id ? null : record.id }))}>⋮</Button>
                         {state.expanded === record.id && (
                           <div className="mt-1 grid min-w-20 rounded-lg border border-gray-200 bg-white p-1 shadow-sm">
+                            {name.trim().toLowerCase() === "route" && (
+                              <Link href={`/trace/${record.id}`}
+                                className="rounded px-2 py-1.5 text-left hover:bg-gray-100">
+                                View consumer page
+                              </Link>
+                            )}
                             {(["edit", "delete"] as const).map((kind) => (
                               <button key={kind} type="button"
                                 className={`rounded px-2 py-1.5 text-left hover:bg-gray-100 ${kind === "delete" ? "text-red-700" : ""}`}

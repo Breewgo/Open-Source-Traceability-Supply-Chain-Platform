@@ -1,4 +1,6 @@
-﻿/** @jest-environment jsdom */
+/**
+ * @jest-environment jsdom
+ */
 import "../helpers/jsdomGlobals";
 import "fake-indexeddb/auto";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
@@ -13,12 +15,17 @@ let mockCode = "";
 jest.mock("next/dynamic", () => () => function FakeScanner({ onScan }: { onScan: (value: string) => void }) {
   return <button onClick={() => onScan(mockCode)}>fake camera</button>;
 });
+
 beforeAll(() => {
   HTMLDialogElement.prototype.showModal = function () { this.open = true; };
   HTMLDialogElement.prototype.close = function () { this.open = false; };
 });
+
 beforeEach(() => clearTraces());
-afterEach(() => jest.restoreAllMocks());
+afterEach(() => {
+  cleanup();
+  jest.restoreAllMocks();
+});
 
 async function setup(online = true) {
   const client = fakeLinkScannerClient();
@@ -31,11 +38,13 @@ async function setup(online = true) {
   }
   return { ...view, client, queue, onQueued };
 }
+
 async function scan(code: string) {
   mockCode = code;
   await act(async () => fireEvent.click(screen.getByRole("button", { name: "fake camera" })));
   await waitFor(() => expect(screen.queryByText(/Checking \d+ QR code/)).toBeNull());
 }
+
 async function batch() {
   await scan(PARENT_ID);
   await scan(CHILD_ID);
@@ -72,13 +81,18 @@ it("reviews and confirms one atomic batch with its location and notes", async ()
   await act(async () => fireEvent.click(within(dialog).getByRole("button", { name: "Confirm submission" })));
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   const [record] = await queue.list();
-  expect(record.batch.link).toMatchObject({ trace_type_id: harvest.id, parent_item_id: PARENT_ID,
-    child_item_ids: [CHILD_ID, SECOND_BIN], location_id: "location-1", details: { note: "Morning batch" } });
+  expect(record.batch.link).toMatchObject({
+    trace_type_id: harvest.id,
+    parent_item_id: PARENT_ID,
+    child_item_ids: [CHILD_ID, SECOND_BIN],
+    location_id: "location-1",
+    details: { note: "Morning batch" },
+  });
   expect(onQueued).toHaveBeenCalledTimes(1);
   expect(screen.getByRole("status").textContent).toContain("saved on this device");
 });
 
-it("removes wrong children, manually adds damaged labels, and can resume scanning", async () => {
+it("removes wrong children, manually adds damaged labels, and resumes scanning", async () => {
   await setup();
   await batch();
   fireEvent.click(screen.getByRole("button", { name: "Remove Bin 1" }));

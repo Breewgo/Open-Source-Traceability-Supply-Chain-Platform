@@ -10,6 +10,7 @@ describe("fetchRecentScans", () => {
       table: "scans",
       select: RECENT_SCANS_SELECT,
       order: ["received_at", { ascending: false }],
+      not: null,
       limit: 20,
     });
     expect(scans).toEqual([

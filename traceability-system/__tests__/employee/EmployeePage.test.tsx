@@ -18,7 +18,10 @@ jest.mock("@/components/RequireRole", () => ({ __esModule: true,
 }));
 const signOut = jest.fn(() => Promise.resolve());
 jest.mock("@/lib/session", () => ({ signOut: () => signOut() }));
-jest.mock("@/lib/useScanSync", () => ({ useOnline: () => true }));
+jest.mock("@/lib/useScanSync", () => ({
+  useOnline: () => true,
+  useScanSync: () => ({ pending: [], syncing: false, lastResult: null, syncNow: jest.fn() }),
+}));
 jest.mock("@/lib/useLinkSync", () => ({ useLinkSync: jest.fn() }));
 jest.mock("@/lib/linkQueue", () => ({ linkQueueFor: jest.fn() }));
 let mockSupabase: unknown = { rpc: jest.fn() };

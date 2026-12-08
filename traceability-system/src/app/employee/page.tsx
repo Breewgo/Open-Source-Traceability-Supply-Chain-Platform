@@ -6,8 +6,10 @@ import RequireRole from "@/components/RequireRole";
 import { supabase } from "@/lib/supabase";
 import { signOut, type Profile } from "@/lib/session";
 import { linkQueueFor } from "@/lib/linkQueue";
+import { scanQueueFor } from "@/lib/scanQueue";
+import type { ScansClient } from "@/lib/syncScans";
 import { useLinkSync } from "@/lib/useLinkSync";
-import { useOnline } from "@/lib/useScanSync";
+import { useOnline, useScanSync } from "@/lib/useScanSync";
 import HelpView from "./HelpView";
 import HistoryView from "./HistoryView";
 import QRView from "./QRView";
@@ -93,6 +95,8 @@ function EmployeeApp({ userId, profile }: { userId: string; profile: Profile }) 
     // One sync loop for the whole app; every tab reads the same queue state.
     const queue = useMemo(() => linkQueueFor(userId, profile.company_id), [userId, profile.company_id]);
     const sync = useLinkSync({ queue, client: supabase });
+    const routeQueue = useMemo(() => scanQueueFor(userId), [userId]);
+    const routeSync = useScanSync({ queue: routeQueue, client: supabase as unknown as ScansClient | null });
     const online = useOnline();
     const initials = initialsOf(profile.full_name);
 
@@ -180,6 +184,10 @@ function EmployeeApp({ userId, profile }: { userId: string; profile: Profile }) 
                         onQueued={sync.syncNow}
                         queue={queue}
                         syncError={sync.lastError}
+                        routeQueue={routeQueue}
+                        routePendingCount={routeSync.pending.length}
+                        routeSyncError={routeSync.lastResult?.error}
+                        onRouteQueued={routeSync.syncNow}
                     />
                 )}
                 {tab === "settings" && (

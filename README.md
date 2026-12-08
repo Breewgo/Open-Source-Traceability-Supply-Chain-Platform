@@ -46,6 +46,10 @@ The goal of this traceability system is to develop a web application that farm c
 - Backend/Authentication: Supabase
 - Local Storage: IndexedDB
 - Service Worker: Serwist
+- Map Data: OpenStreetMap
+- Routing: OSRM
+- Map Rendering: Leaflet
+- Geocoding: Nominatim
 
 ## Quickstart
 
@@ -249,6 +253,19 @@ One-time setup in the Supabase dashboard:
 
 The Supabase session is saved in localStorage and the profile (role and company) is cached too.
 After one online login, reopening the app with no signal still signs you in.
+
+## Traceability route
+
+Trucks are registered with the location that they will arrive at and are scanned upon arrival. 
+Within the QR code scanning screen there is an option to start a trip. Upon starting a trip, the employee may scan any number of trucks to add their locations to the trip. When a trip ends a new route is added to shipments where the traceability route can be observed within the consumer page.
+Upon scanning a truck, the arrival location's address, name, and a timestamp of when the scan occured are taken. The location's address is then converted into geocoordinates, longitude and latitude, through Nominatim. These coordinates are accessed by Leaflet and OSRM to place designated markers on the traceability route and draw the route on the consumer page. 
+
+## Consumer page
+
+Upon scanning the QR code of a unique item ID, the consumer is taken to a page with the traceability route and a description of what happened at each step of the process.
+The consumer is able to see and access multiple features which include the following:
+1. The consumer is able to view and interact with a map with stops labeled in the order that they traveled and a route that is drawn between each stop. These labels can be clicked on to give the locations name and a time stamp of when the truck arrived at it's location.
+2. The consumer can see of a list with a short description of what process happened at each location(To be implemented in a future PR). Within this list includes a timestamp of when said processes ocurred.
 
 ## Structure
 

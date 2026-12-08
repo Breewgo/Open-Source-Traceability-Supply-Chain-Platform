@@ -4,9 +4,16 @@ import AdminFormDialog from "@/components/AdminFormDialog";
 import { Button } from "@/components/ui";
 import type { TraceEvent } from "@/lib/traceData";
 
-export default function TraceInstanceDetails({ record, name, onClose }: { record: TraceEvent; name: string; onClose: () => void }) {
+export default function TraceInstanceDetails({
+  record, name, onClose, returnFocusTo,
+}: {
+  record: TraceEvent;
+  name: string;
+  onClose: () => void;
+  returnFocusTo?: HTMLElement | null;
+}) {
   return (
-    <AdminFormDialog title={`${name} instance`} onClose={onClose}>
+    <AdminFormDialog title={`${name} instance`} onClose={onClose} returnFocusTo={returnFocusTo}>
       <section aria-label="Trace details">
         <dl className="grid gap-2 break-words text-sm">
           <dt className="font-semibold">Trace ID</dt><dd className="break-all font-mono">{record.link_id}</dd>
