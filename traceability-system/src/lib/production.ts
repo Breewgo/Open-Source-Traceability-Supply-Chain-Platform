@@ -3,6 +3,7 @@ import type { SupabaseClient } from "@supabase/supabase-js"
 // Configurable production stages
 export type ProductionStage = {
     id: string;
+    trace_type_id: string;
     name: string;
     sort_order: number;
     max_duration_hours: number | null;
@@ -39,6 +40,23 @@ export type ProductionStatus = {
     overdue_count: number;
 };
 
+export type ProductionTraceType = {
+    id: string;
+    name: string;
+    parent_type_id: string;
+    parent_name: string;
+    child_type_id: string | null;
+    child_name: string | null;
+    instance_count: number;
+}
+
+export type ProductionStageInput = {
+    trace_type_id: string;
+    name: string;
+    sort_order: number;
+    max_duration_hours: number | null;
+}
+
 // Fetches row; has max row limit with many items
 async function getAllRows<T>(
     query: any,
@@ -66,8 +84,7 @@ async function getAllRows<T>(
 export async function getProductionStatus(
     client: SupabaseClient,
 ): Promise<ProductionStatus> {
-    const { data: authData, error: authError } =
-        await client.auth.getUser();
+    const { data: authData, error: authError } = await client.auth.getUser();
 
     if (authError) throw authError;
 
@@ -94,7 +111,7 @@ export async function getProductionStatus(
     // Retrieve production stages
     const { data: stages, error: stageError } = await client
         .from("production_stages")
-        .select("id, name, sort_order, max_duration_hours")
+        .select("id, trace_type_id, name, sort_order, max_duration_hours")
         .eq("company_id", companyId)
         .order("sort_order", { ascending: true });
     
@@ -233,4 +250,68 @@ export async function getProductionStatus(
             (item) => item.overdue,
         ).length,
     };
+}
+
+export async function getProductionTraceTypes(
+    client: SupabaseClient,
+): Promise<ProductionTraceType[]> {
+    const { data, error } = await client.rpc("list_trace_types");
+
+    if (error) throw error;
+
+    return (data ?? []) as ProductionTraceType[];
+}
+
+export async function getProductionStages(
+    client: SupabaseClient,
+) {
+    const { data, error } = await client
+        .from("production_stages")
+        .select("id, company_id, trace_type_id, name, sort_order, max_duration_hours")
+        .order("sort_order", { ascending: true });
+    
+        if (error) throw error;
+
+        return data ?? [];
+}
+
+export async function createProductionStage(
+    client: SupabaseClient,
+    input: ProductionStageInput,
+) {
+    const { data: authData, error: authError } = await client.auth.getUser();
+
+    if (authError) throw authError;
+
+    if (!authData.user) {
+        throw new Error("You must be signed in.");
+    }
+
+    const { data: profile, error: profileError } = await client
+        .from("profiles")
+        .select("company_id, role")
+        .eq("id", authData.user.id)
+        .single();
+
+    if (profileError) throw profileError;
+
+    if (profile.role !== "admin") {
+        throw new Error("Only admins can manage production stages.");
+    }
+
+    const { data, error } = await client
+        .from("production_stages")
+        .insert({
+            company_id: profile.company_id,
+            trace_type_id: input.trace_type_id,
+            name: input.name.trim(),
+            sort_order: input.sort_order,
+            max_duration_hours: input.max_duration_hours,
+        })
+        .select()
+        .single();
+    
+    if (error) throw error;
+
+    return data;
 }

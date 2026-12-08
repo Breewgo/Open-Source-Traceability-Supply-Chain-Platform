@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { Button, ErrorText, Muted } from "@/components/ui";
-
+import ProductionStageManager from "@/components/ProductionStageManager";
 import {
     getProductionStatus,
     type ProductionStatus,
@@ -61,6 +61,7 @@ export default function ProductionPipelineScreen({ client, onBack }: { client: S
     const [loaded, setLoaded] = useState<LoadedStatus | null>(null);
     const [revision, setRevision] = useState(0);
     const [selectedStage, setSelectedStage] = useState<string>("all");
+    const [showStageManager, setShowStageManager] = useState(false);
 
     const lifecycle = useRef(0);
 
@@ -135,6 +136,10 @@ export default function ProductionPipelineScreen({ client, onBack }: { client: S
                 </div>
 
                 <div className="flex gap-2">
+                    <Button variant="secondary" onClick={() => setShowStageManager(true)}>
+                        Manage Production Stages
+                    </Button>
+
                     <Button variant="secondary" onClick={refresh}>
                         Refresh
                     </Button>
@@ -245,7 +250,7 @@ export default function ProductionPipelineScreen({ client, onBack }: { client: S
 
                                             <div className="mt-4 border-t border-gray-100 pt-3">
                                                 <p className="text-xs text-gray-500">
-                                                    Maximum duration
+                                                    Expected completion time
                                                 </p>
                                                 <p className="text-sm font-medium">
                                                     {stage.max_duration_hours === null
@@ -371,6 +376,17 @@ export default function ProductionPipelineScreen({ client, onBack }: { client: S
                         )}
                     </section>
                 </>
+            )}
+
+            {showStageManager && (
+                <ProductionStageManager
+                    client={client}
+                    onClose={() => setShowStageManager(false)}
+                    onSaved={() => {
+                        setShowStageManager(false)
+                        refresh();
+                    }}
+                />
             )}
         </main>
     );

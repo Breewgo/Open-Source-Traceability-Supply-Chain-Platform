@@ -54,35 +54,42 @@ create table items (
   data jsonb not null default '{}'::jsonb,
   created_by uuid references auth.users(id),
   created_at timestamptz not null default now()
+  unique (id, company_id)
 );
 
 -- Tracks production stage that is in process
 -- An expected time can be set to check tardiness
 create table production_stages (
   id uuid primary key default gen_random_uuid(),
-  company_id uuid not null references companies(id),
-  name text not null,
-  sort_order int not null default 0,
-  max_duration_hours int,
-  unique (company_id, name)
+  company_id uuid not null references companies(id) on delete cascade,
+  trace_type_id uuid not null references trace_types(id) on delete restrict,
+  name text not null check (length(btrim(name)) > 0),
+  sort_order int not null default 0 check (sort_order >= 0),
+  max_duration_hours int
+    check (max_duration_hours is null or max_duration_hours >= 0),
+  unique (company_id, trace_type_id, name),
+  unique (id, company_id)
 );
 
 -- Records every time an item moves to a new production stage
 create table item_stage_history (
   id uuid primary key default gen_random_uuid(),
-  company_id uuid not null references companies(id),
-  item_id uuid not null references items(id),
-  stage_id uuid not null references production_stages(id),
+  company_id uuid not null references companies(id) on delete cascade,
+  item_id uuid not null,
+  stage_id uuid not null,
   entered_at timestamptz not null default now(),
-  changed_by uuid references profiles(id)
+  changed_by uuid references profiles(id),
+  foreign key (item_id, company_id) references items(id, company_id),
+  foreign key (stage_id, company_id) references production_stages(id, company_id)
 );
 
 create index on item_types (company_id);
 create index on field_definitions (item_type_id, sort_order);
 create index on items (company_id, item_type_id);
 
-create index on production_stages (company_id, sort_order);
-create index on item_stage_history (company_id, item_id, entered_at desc);
+create index idx_production_stages_company_order on production_stages (company_id, trace_type_id, sort_order);
+create index idx_item_stage_history_latest on item_stage_history (company_id, item_id, entered_at desc, id desc);
+create index idx_item_stage_history_stage on item_stage_history (company_id, stage_id);
 
 -- ---------- Helper functions (used by RLS) ----------
 -- security definer so they can read profiles without recursing through RLS.
@@ -152,18 +159,15 @@ create policy "admins delete items" on items
   for delete to authenticated
   using (company_id = my_company_id() and is_admin());
 
--- production stages: admins can read production stages
-create policy "admins read production stages"
-on production_stages
-for select
-to authenticated
-using (company_id = my_company_id() and is_admin());
+-- production stages: admins can manage production stages
+create policy "admins manage production stages" on production_stages
+for all to authenticated
+using (company_id = my_company_id() and is_admin())
+with check (company_id = my_company_id() and is_admin());
 
 -- stage history: admins can read stage history
-create policy "admins read item stage history"
-on item_stage_history
-for select
-to authenticated
+create policy "admins read item stage history" on item_stage_history
+for select to authenticated
 using (company_id = my_company_id() and is_admin());
 
 -- =====================================================================
