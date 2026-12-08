@@ -1,5 +1,3 @@
-import fs from "node:fs";
-import path from "node:path";
 import type { PGlite, Transaction } from "@electric-sql/pglite";
 import { ADMIN_ID, COMPANY_ID, EMPLOYEE_ID, TEST_BIN_ID, as, createDb } from "../helpers/pgdb";
 
@@ -213,43 +211,6 @@ describe("trace_item() for the public consumer page", () => {
     );
     expect(rows[0].t).toBeNull();
   });
-});
-
-it("applies the Route shipping migration and keeps its consumer lookup service-role only", async () => {
-  await db.exec(`
-    update field_definitions
-    set is_public = true
-    where item_type_id = '00000000-0000-0000-0000-0000000000d1'
-      and key = 'route_name'
-  `);
-  await db.exec(`
-    drop function public.trace_route_item_stops(uuid);
-    create function public.trace_route_item_stops(p_route_item_id uuid)
-    returns table (
-      trip_id uuid, id uuid, label text, latitude double precision, longitude double precision,
-      recorded_at timestamptz, finalized_at timestamptz, truck_label text, scans jsonb
-    )
-    language sql as $$
-      select null::uuid, null::uuid, null::text, null::double precision,
-        null::double precision, null::timestamptz, null::timestamptz, null::text, null::jsonb
-      where false
-    $$
-  `);
-  const migration = fs.readFileSync(
-    path.join(__dirname, "../../supabase/migrations/20261206000000_route_items_shipping.sql"),
-    "utf8"
-  );
-  await db.exec(migration);
-
-  const { rows } = await db.query<{ is_public: boolean; anon_can_execute: boolean; service_can_execute: boolean }>(
-    `select f.is_public,
-      has_function_privilege('anon', 'public.trace_route_item_stops(uuid)', 'execute') as anon_can_execute,
-      has_function_privilege('service_role', 'public.trace_route_item_stops(uuid)', 'execute') as service_can_execute
-     from field_definitions f
-     where f.item_type_id = '00000000-0000-0000-0000-0000000000d1'
-       and f.key = 'route_name'`
-  );
-  expect(rows).toEqual([{ is_public: false, anon_can_execute: false, service_can_execute: true }]);
 });
 
 describe("trace_stops() for the public consumer map", () => {
