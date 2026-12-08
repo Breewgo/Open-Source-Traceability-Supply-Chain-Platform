@@ -10,6 +10,7 @@ import TruckRouteScanner from "@/components/TruckRouteScanner";
 import { Card, ErrorText, Input, Label, Muted } from "@/components/ui";
 import type { LinkQueue } from "@/lib/linkQueue";
 import { scanQueueFor, type ScanQueue } from "@/lib/scanQueue";
+import { createScanFeedback } from "@/lib/scanFeedback";
 import { useTraceScanner, type ScanPhase } from "@/lib/useTraceScanner";
 
 const ExpoQRScanner = dynamic(() => import("@/components/ExpoQRScanner"), { ssr: false });
@@ -103,7 +104,21 @@ export default function QRViewPage({
 }: Props) {
   const fallbackRouteQueue = useMemo(() => scanQueueFor(queue.scope.userId), [queue.scope.userId]);
   const activeRouteQueue = routeQueue ?? fallbackRouteQueue;
-  const scanner = useTraceScanner({ client, queue, online, onQueued });
+
+  // A buzz (and beep, unless turned off in Settings) for each scan, so you can keep
+  // your eyes on the bins instead of the screen.
+  const [feedback] = useState(() => createScanFeedback());
+  useEffect(() => {
+    // Any tap or key press on the page unlocks sound (iOS counts touchend/click, not every pointerdown).
+    const unlock = ["pointerdown", "touchend", "click", "keydown"] as const;
+    for (const type of unlock) document.addEventListener(type, feedback.prime, true);
+    return () => {
+      for (const type of unlock) document.removeEventListener(type, feedback.prime, true);
+      feedback.close(); // release the audio when the scanner closes
+    };
+  }, [feedback]);
+
+  const scanner = useTraceScanner({ client, queue, online, onQueued, onOutcome: feedback });
   const [manual, setManual] = useState<ScanPhase | null>(null);
   const [manualCode, setManualCode] = useState("");
   const [confirming, setConfirming] = useState(false);
@@ -120,6 +135,7 @@ export default function QRViewPage({
   }
   function choose(id: string) {
     setManual(null); setManualCode(""); setConfirming(false);
+    feedback.reset();
     scanner.selectType(id);
   }
   function chooseMode(route: boolean) {
@@ -127,6 +143,8 @@ export default function QRViewPage({
     setConfirming(false);
   }
 
+  // Phones only allow sound after a tap, and camera scans aren't taps, so any tap on
+  // the scanner (choosing a type, Scan, Manual add…) unlocks the beep.
   return (
     <div className="flex min-w-0 flex-col gap-4">
       <div role="group" aria-label="QR workflow" className="flex gap-2">
@@ -166,9 +184,10 @@ export default function QRViewPage({
           }}>Start new batch</Button>
         </Card>}
         {batch && <TraceScanSummary batch={batch} phase={scanner.phase} disabled={locked || !scanner.configured}
-          checking={scanner.checking} saving={scanner.saving}
-          onScanParent={() => { setManual(null); scanner.setPhase("parent"); }}
-          onScanChildren={() => { setManual(null); scanner.setPhase("children"); }} onRemove={scanner.removeChild}
+            checking={scanner.checking} saving={scanner.saving}
+          onScanParent={() => { if (scanner.phase !== "parent") feedback.reset(); setManual(null); scanner.setPhase("parent"); }}
+          onScanChildren={() => { if (scanner.phase !== "children") feedback.reset(); setManual(null); scanner.setPhase("children"); }}
+          onRemove={(id) => { feedback.reset(); scanner.removeChild(id); }}
           onManualAdd={() => { scanner.setPhase(null); setManual(batch.parent ? "children" : "parent"); }}
           onProceed={() => scanner.setPhase(null)} onSubmit={() => setConfirming(true)}>
           {scanner.phase && scanner.configured && !locked && <figure className="flex flex-col items-center gap-3 overflow-hidden rounded-xl bg-gray-900 px-4 py-5">

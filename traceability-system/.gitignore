@@ -48,3 +48,5 @@ qr-*.svg
 
 # SWC compiler cache
 .swc/
+
+certificates

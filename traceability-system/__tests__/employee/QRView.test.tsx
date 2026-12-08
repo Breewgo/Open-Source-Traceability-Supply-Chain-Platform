@@ -158,3 +158,52 @@ it("cancels confirmation without queuing and reports a blocking server conflict"
   rerender(<QRView client={client} queue={queue} pendingCount={1} online onQueued={onQueued} syncError="Bin is already linked to Truck A." />);
   expect(screen.getByRole("alert").textContent).toBe("Bin is already linked to Truck A.");
 });
+
+it("vibrates when a scan is added, and differently when it's rejected", async () => {
+  const vibrate = jest.fn(() => true);
+  Object.defineProperty(navigator, "vibrate", { value: vibrate, configurable: true });
+  try {
+    await setup();
+    await scan(PARENT_ID);
+    await scan(CHILD_ID);
+    mockCode = "not-a-code";
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "fake camera" })));
+    await waitFor(() => expect(vibrate.mock.calls).toEqual([[[70]], [[70]], [[250]]])); // queued one after another
+  } finally {
+    delete (navigator as unknown as { vibrate?: unknown }).vibrate;
+  }
+});
+
+it("buzzes once for a code the camera keeps seeing", async () => {
+  const vibrate = jest.fn(() => true);
+  Object.defineProperty(navigator, "vibrate", { value: vibrate, configurable: true });
+  try {
+    await setup();
+    await scan(PARENT_ID);
+    await scan(CHILD_ID);
+    await scan(CHILD_ID);
+    await scan(CHILD_ID);
+    await waitFor(() => expect(vibrate).toHaveBeenCalledTimes(2));
+    await new Promise((resolve) => setTimeout(resolve, 400)); // nothing else queued
+    expect(vibrate.mock.calls).toEqual([[[70]], [[70]]]);
+  } finally {
+    delete (navigator as unknown as { vibrate?: unknown }).vibrate;
+  }
+});
+
+it("doesn't buzz 'already added' when Add is tapped again with the item still in view", async () => {
+  const vibrate = jest.fn(() => true);
+  Object.defineProperty(navigator, "vibrate", { value: vibrate, configurable: true });
+  try {
+    await setup();
+    await scan(PARENT_ID);
+    await scan(CHILD_ID);
+    await waitFor(() => expect(vibrate).toHaveBeenCalledTimes(2)); // saved and felt
+    fireEvent.click(screen.getByRole("button", { name: /^Add / })); // already adding: same mode
+    await scan(CHILD_ID);
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    expect(vibrate.mock.calls).toEqual([[[70]], [[70]]]);
+  } finally {
+    delete (navigator as unknown as { vibrate?: unknown }).vibrate;
+  }
+});

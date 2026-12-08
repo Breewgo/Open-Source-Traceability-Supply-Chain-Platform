@@ -88,6 +88,15 @@ it("lists open customer reports, with the item and how to reply", async () => {
   expect(screen.getByRole("button", { name: /Employees/ }).textContent).toContain("1");
 });
 
+it("passes the open counts on, e.g. to the dashboard's badge", async () => {
+  const onOpenCounts = jest.fn();
+  render(<ReportsScreen client={client} onOpenCounts={onOpenCounts} />);
+  await screen.findByText("Brown arils");
+  expect(onOpenCounts).toHaveBeenLastCalledWith({ customer: 1, employee: 1 });
+  await click(screen.getByRole("button", { name: /^Mark resolved: Damaged or spoiled/ }));
+  expect(onOpenCounts).toHaveBeenLastCalledWith({ customer: 0, employee: 1 });
+});
+
 it("asks the database for each inbox, status and search", async () => {
   render(<ReportsScreen client={client} />);
   await screen.findByText("Brown arils");
@@ -217,4 +226,16 @@ it("keeps the pages you loaded when you resolve a report further down", async ()
   expect(rows()).toHaveLength(59); // only the resolved one left the Open list
   expect(screen.queryByText("Customer 2")).toBeNull();
   expect(screen.getByText("Customer 0")).toBeTruthy();
+});
+
+it("doesn't pass on counts from a load that finishes after you've left the screen", async () => {
+  let answer: (counts: { customer: number; employee: number }) => void = () => {};
+  fetchOpenCounts.mockImplementationOnce(() => new Promise((resolve) => (answer = resolve)));
+  const onOpenCounts = jest.fn();
+  const { unmount } = render(<ReportsScreen client={client} onOpenCounts={onOpenCounts} />);
+  await act(() => new Promise((resolve) => setTimeout(resolve, 10))); // the load starts
+  expect(fetchOpenCounts).toHaveBeenCalled();
+  unmount(); // switched to another section
+  await act(async () => answer({ customer: 9, employee: 9 }));
+  expect(onOpenCounts).not.toHaveBeenCalled();
 });

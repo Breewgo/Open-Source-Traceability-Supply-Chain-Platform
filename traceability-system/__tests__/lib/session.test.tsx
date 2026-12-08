@@ -66,10 +66,11 @@ describe("useSession", () => {
   });
 });
 
-it("signOut clears the cached profile", async () => {
+it("signOut clears the cached profile and only signs out this browser", async () => {
   writeCachedProfile(employee);
   const { client, state } = fakeAuthClient({ session: { user: { id: "user-1" } } });
   await signOut(client);
   expect(state.signedOut).toBe(true);
+  expect(state.signOutScope).toBe("local"); // other browsers on the same account stay signed in
   expect(readCachedProfile("user-1")).toBeNull();
 });
