@@ -88,16 +88,20 @@ npm run dev        # http://localhost:3000
 
 ### Deployment notes for existing databases
 
-Before deploying an app version with Trace Data’s **Delete** action, follow
+Before deploying an app version with Trace Data’s **Edit** and **Delete** actions, follow
 these steps in the existing project’s Supabase **SQL Editor**.
 
 1. If **Offline link sync** is missing, apply that section first.
-2. Run the complete **Trace Instance Deletion** section of
+2. If **Trace Instance Deletion** is missing, run that complete section of
    [`schema.sql`](traceability-system/supabase/schema.sql) once, including `begin` and `commit`.
+3. Run the complete **Trace Instance Editing** section, including `begin` and `commit`.
 
 The migration installs the delete operation and reserves deleted trace IDs so delayed
 offline uploads cannot recreate those traces. Keep the `deleted_trace_instances` table
 and the insert trigger in place if you roll back the application.
+Keep the editing functions in place on an app rollback. They recognize a device's
+original submission after an admin corrects the trace. The editing migration uses the
+existing tables and columns.
 
 ### Scripts
 
@@ -175,6 +179,11 @@ The backend supports linking parent and child items, saving locations, and readi
 item link history through `src/lib/links.ts`. Admin Dashboard → Trace Data lets admins
 add/remove named traces and create instances from registered parent and child items,
 with optional locations and notes. Search, export CSV, view details, and print child QR labels there.
+
+To correct a record, open its three-dot menu and choose **Edit**. The form shows the
+current **Parent Item**, **Linked Items**, location, and notes. Search and check a
+registered item to add it, or uncheck an item to remove it. **Save changes** keeps the
+same trace ID, original recorder, and event time.
 
 To delete an instance, open its three-dot menu, choose **Delete**, and confirm. This
 permanently removes that trace and the relationships it recorded. After the last

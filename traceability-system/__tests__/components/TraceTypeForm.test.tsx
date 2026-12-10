@@ -19,7 +19,7 @@ function setup() {
 }
 function fill() {
   fireEvent.change(screen.getByLabelText("Trace name"), { target: { value: "Harvest" } });
-  fireEvent.change(screen.getByLabelText("Parent item type"), { target: { value: parentType.id } });
+  fireEvent.change(screen.getByLabelText("Parent Item type"), { target: { value: parentType.id } });
 }
 
 it("validates the name and parent, offering only configured parent types", async () => {
@@ -73,6 +73,6 @@ it("allows cancellation and explains how to configure missing parent types", () 
 
 it("disables saving when no eligible parent type exists", () => {
   render(<TraceTypeForm client={client} itemTypes={[childType]} onSaved={jest.fn()} onCancel={jest.fn()} />);
-  expect(screen.getByText(/Add an object type with a child type/)).toBeTruthy();
+  expect(screen.getByText(/Add an object type that contains another type/)).toBeTruthy();
   expect((screen.getByRole("button", { name: "Save trace" }) as HTMLButtonElement).disabled).toBe(true);
 });

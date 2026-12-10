@@ -10,12 +10,15 @@ import TraceInstanceDetails from "@/components/TraceInstanceDetails";
 import ObjectQrPrint, { type QrRecord } from "@/components/ObjectQrPrint";
 import { Button, ErrorText, Muted } from "@/components/ui";
 import { fetchSelectedObjectRecordDetails } from "@/lib/objectRecords";
-import { deleteTraceInstance, removeTraceType, traceEventsCsv, traceItemLabel, type TraceEvent, type TraceType } from "@/lib/traceData";
+import {
+  deleteTraceInstance, removeTraceType, traceEventsCsv, traceItemLabel,
+  type TraceEvent, type TraceInstanceType, type TraceType,
+} from "@/lib/traceData";
 import { useTraceData } from "@/lib/useTraceData";
 
 type Panel = { kind: "add" } | { kind: "create"; type: TraceType } |
   { kind: "remove"; type: TraceType } | { kind: "details"; record: TraceEvent } |
-  { kind: "delete"; record: TraceEvent } | null;
+  { kind: "delete"; record: TraceEvent } | { kind: "edit"; record: TraceEvent; type: TraceInstanceType } | null;
 
 export default function TraceDataLive({ client, origin }: { client: SupabaseClient; origin?: string }) {
   const { data, error, loading, live, reload } = useTraceData(client);
@@ -57,6 +60,21 @@ export default function TraceDataLive({ client, origin }: { client: SupabaseClie
   function closeRecordPanel() {
     focusAfterPanelClose.current = recordActionOpener;
     open(null);
+  }
+
+  function openRecordPanel(kind: "details" | "edit" | "delete", record: TraceEvent, opener: HTMLElement | null) {
+    setRecordActionOpener(opener);
+    if (kind !== "edit") {
+      open({ kind, record });
+      return;
+    }
+    const parentType = data?.itemTypes.find(({ name }) => name === record.parent.type_name);
+    const childType = data?.itemTypes.find(({ id }) => id === parentType?.childTypeId);
+    const type = types.find(({ id }) => id === record.trace_type_id) ?? {
+      id: "", name: "Uncategorized", parent_type_id: parentType?.id ?? "", parent_name: record.parent.type_name,
+      child_type_id: childType?.id ?? null, child_name: childType?.name ?? null,
+    };
+    open({ kind, record, type });
   }
 
   async function remove() {
@@ -130,16 +148,11 @@ export default function TraceDataLive({ client, origin }: { client: SupabaseClie
         onDeleteTrace={available && selectedType ? () => open({ kind: "remove", type: selectedType }) : undefined}
         onCreateInstance={available && selectedType?.child_type_id ? () => open({ kind: "create", type: selectedType }) : undefined}
         onExport={exportCsv} renderPrintAction={printedItems}
-        onRecordAction={!panel ? (record, opener) => {
-          setRecordActionOpener(opener);
-          open({ kind: "details", record });
-        } : undefined}
-        onDeleteRecord={!panel ? (record, opener) => {
-          setRecordActionOpener(opener);
-          open({ kind: "delete", record });
-        } : undefined} />
+        onRecordAction={!panel ? (record, opener) => openRecordPanel("details", record, opener) : undefined}
+        onEditRecord={!panel ? (record, opener) => openRecordPanel("edit", record, opener) : undefined}
+        onDeleteRecord={!panel ? (record, opener) => openRecordPanel("delete", record, opener) : undefined} />
       {selectedType && !selectedType.child_type_id && <div className="px-4 md:px-6">
-        <Muted>Configure a child type for {selectedType.parent_name} in Object Data before creating instances.</Muted>
+        <Muted>Set what {selectedType.parent_name} contains in Object Data before creating instances.</Muted>
       </div>}
       <div className="flex flex-wrap items-center gap-3 px-4 pb-6 md:px-6">
         <Muted>{loading ? "Loading traces…" : live ? "Live: trace changes appear automatically." : "Not live. Press Refresh to see trace changes."}</Muted>
@@ -153,6 +166,9 @@ export default function TraceDataLive({ client, origin }: { client: SupabaseClie
         locations={data.locations} onCancel={() => open(null)} onSaved={() => {
           setPanel(null); setNotice("Trace instance created."); void reload();
         }} />}
+      {data && panel?.kind === "edit" && <TraceInstanceForm client={client} traceType={panel.type} record={panel.record}
+        locations={data.locations} onCancel={closeRecordPanel} returnFocusTo={recordActionOpener}
+        onSaved={() => { closeRecordPanel(); setNotice("Trace instance updated."); void reload(); }} />}
       {panel?.kind === "remove" && (
         <AdminFormDialog title={`Remove ${panel.type.name}?`} confirmation busy={removing} onClose={() => open(null)}
           description={panel.type.instance_count > 0 ? (
@@ -177,7 +193,7 @@ export default function TraceDataLive({ client, origin }: { client: SupabaseClie
         <AdminFormDialog title={`Delete ${instanceName} instance?`} confirmation busy={removing} onClose={closeRecordPanel}
           returnFocusTo={recordActionOpener}
           description={<p className="text-sm">
-            Permanently remove the trace linking {traceItemLabel(panel.record.parent)} to {panel.record.child_count} child {panel.record.child_count === 1 ? "item" : "items"}.
+            Permanently remove the trace for {traceItemLabel(panel.record.parent)} and {panel.record.child_count} linked {panel.record.child_count === 1 ? "item" : "items"}.
           </p>}>
           <p className="wrap-anywhere font-mono text-xs text-gray-600">{panel.record.link_id}</p>
           <ErrorText>{actionError}</ErrorText>

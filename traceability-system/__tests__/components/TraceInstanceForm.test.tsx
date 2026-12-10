@@ -37,7 +37,7 @@ async function fill() {
 it("validates selection before saving", () => {
   setup();
   fireEvent.submit(screen.getByRole("form"));
-  expect(screen.getByRole("alert").textContent).toBe("Select one parent and at least one child item.");
+  expect(screen.getByRole("alert").textContent).toBe("Select one parent item and at least one linked item.");
   expect(save).not.toHaveBeenCalled();
 });
 
@@ -103,4 +103,38 @@ it("cancels without saving", () => {
   fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
   expect(onCancel).toHaveBeenCalledTimes(1);
   expect(save).not.toHaveBeenCalled();
+});
+
+it("prefills an edit, replaces linked items, and retains the draft when saving fails", async () => {
+  const nextParent = "ffffffff-0000-4000-8000-000000000002";
+  const nextChild = "bbbbbbbb-0000-4000-8000-000000000002";
+  const record = traceEvent({ location_id: location.location_id, details: { note: "Original note", weight: 850 } });
+  const rpc = jest.fn().mockResolvedValueOnce({ error: { message: "Connection lost" } }).mockResolvedValue({ error: null });
+  const onSaved = jest.fn();
+  jest.mocked(fetchObjectRecords).mockImplementation(async (_client, type) => (
+    type === PARENT_TYPE ? [PARENT_ID, nextParent] : [CHILD_ID, nextChild]
+  ).map((id) => ({ id, created_at: "2026-11-01" })));
+  render(<TraceInstanceForm client={{ rpc } as unknown as SupabaseClient} traceType={harvest} record={record}
+    locations={[location]} onSaved={onSaved} onCancel={jest.fn()} />);
+  expect(await screen.findByRole("radio", { name: "Field " + PARENT_ID })).toHaveProperty("checked", true);
+  expect(await screen.findByRole("checkbox", { name: "Bin " + CHILD_ID })).toHaveProperty("checked", true);
+  expect(screen.getByLabelText("Location (optional)")).toHaveProperty("value", location.location_id);
+  expect(screen.getByLabelText("Notes (optional)")).toHaveProperty("value", "Original note");
+  fireEvent.click(screen.getByRole("radio", { name: "Field " + nextParent }));
+  fireEvent.click(screen.getByRole("checkbox", { name: "Bin " + nextChild }));
+  fireEvent.click(screen.getByRole("checkbox", { name: "Bin " + CHILD_ID }));
+  fireEvent.change(screen.getByLabelText("Location (optional)"), { target: { value: "" } });
+  fireEvent.change(screen.getByLabelText("Notes (optional)"), { target: { value: "Corrected" } });
+  await act(async () => fireEvent.click(screen.getByRole("button", { name: "Save changes" })));
+  expect(screen.getByRole("alert").textContent).toBe("Connection lost");
+  expect(screen.getByRole("checkbox", { name: "Bin " + nextChild })).toHaveProperty("checked", true);
+  expect(onSaved).not.toHaveBeenCalled();
+  await act(async () => fireEvent.click(screen.getByRole("button", { name: "Save changes" })));
+  expect(rpc.mock.calls).toEqual(Array.from({ length: 2 }, () => ["update_trace_instance", {
+    p_link_id: record.link_id,
+    p_expected: { parent_item_id: PARENT_ID, child_item_ids: [CHILD_ID], location_id: location.location_id, details: record.details },
+    p_parent_item_id: nextParent, p_child_item_ids: [nextChild], p_location_id: null, p_details: { note: "Corrected", weight: 850 },
+  }]));
+  expect(save).not.toHaveBeenCalled();
+  expect(onSaved).toHaveBeenCalledTimes(1);
 });

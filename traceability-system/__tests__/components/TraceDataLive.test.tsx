@@ -96,7 +96,7 @@ it("adds a named trace through the real data helper then refreshes", async () =>
   fireEvent.click(screen.getByRole("button", { name: /Add Trace/ }));
   expect(screen.getByRole("dialog", { name: "Add Trace" })).toBeTruthy();
   fireEvent.change(screen.getByLabelText("Trace name"), { target: { value: "Harvest" } });
-  fireEvent.change(screen.getByLabelText("Parent item type"), { target: { value: PARENT_TYPE } });
+  fireEvent.change(screen.getByLabelText("Parent Item type"), { target: { value: PARENT_TYPE } });
   await act(async () => fireEvent.click(screen.getByRole("button", { name: "Save trace" })));
   expect(rpc).toHaveBeenCalledWith("create_trace_type", {
     p_id: expect.any(String), p_name: "Harvest", p_parent_type_id: PARENT_TYPE,
@@ -211,6 +211,22 @@ it("creates an instance through the transactional typed-link helper", async () =
   expect(reload).toHaveBeenCalledTimes(1);
 });
 
+it("opens the edit action from an uncategorized row and reloads on save", async () => {
+  const record = traceEvent({ trace_type_id: null });
+  const { rpc, reload } = setup([record], []);
+  expect(screen.getByRole("columnheader", { name: "Parent Item" })).toBeTruthy();
+  expect(screen.getByRole("columnheader", { name: "Linked Items" })).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: /Actions for Uncategorized/ }));
+  fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+  const editor = within(screen.getByRole("dialog", { name: "Edit Uncategorized instance" }));
+  expect(await editor.findByRole("group", { name: "Linked Items (Bin)" })).toBeTruthy();
+  fireEvent.change(editor.getByLabelText("Notes (optional)"), { target: { value: "Revised" } });
+  await act(async () => fireEvent.click(editor.getByRole("button", { name: "Save changes" })));
+  expect(rpc).toHaveBeenCalledWith("update_trace_instance", expect.objectContaining({ p_link_id: record.link_id, p_details: { note: "Revised" } }));
+  expect(screen.getByRole("status").textContent).toBe("Trace instance updated.");
+  expect(reload).toHaveBeenCalledTimes(1);
+});
+
 it("loads fields for selected children, allows retry, and prints each child once with its item consumer URL", async () => {
   const bin = { ...childType, fields: [{ id: "bin-name", key: "bin_name", label: "Bin Name", field_type: "text" as const,
     required: true, is_public: true, options: [] }] };
@@ -255,7 +271,7 @@ it("exports full trace records as a dated CSV and releases its download URL", as
 it("shows refresh errors, loading/offline status, and blocks invalid trace creation", async () => {
   const { state, client, rerender, reload } = setup([], [{ ...harvest, child_type_id: null }]);
   expect((screen.getByRole("button", { name: /Create instance/ }) as HTMLButtonElement).disabled).toBe(true);
-  expect(screen.getByText(/Configure a child type for Field/)).toBeTruthy();
+  expect(screen.getByText(/Set what Field contains in Object Data/)).toBeTruthy();
   useData.mockReturnValue({ ...state, error: "JWT expired", loading: true, live: false });
   rerender(<TraceDataLive client={client} />);
   expect(screen.getByRole("alert").textContent).toBe("JWT expired");

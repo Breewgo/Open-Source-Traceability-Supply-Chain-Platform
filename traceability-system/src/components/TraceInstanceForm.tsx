@@ -6,13 +6,16 @@ import AdminFormDialog from "@/components/AdminFormDialog";
 import { Button, ErrorText, Input, Label, Muted } from "@/components/ui";
 import TraceItemPicker from "@/components/TraceItemPicker";
 import { newLinkDraft, newLocationDraft, saveLink, saveLocation, type Location } from "@/lib/links";
-import type { TraceType } from "@/lib/traceData";
+import { updateTraceInstance, type TraceEvent, type TraceInstanceType } from "@/lib/traceData";
 
-type Props = { client: SupabaseClient; traceType: TraceType; locations: Location[]; onSaved: () => void; onCancel: () => void };
+type Props = {
+  client: SupabaseClient; traceType: TraceInstanceType; locations: Location[];
+  record?: TraceEvent; returnFocusTo?: HTMLElement | null; onSaved: () => void; onCancel: () => void;
+};
 
-export default function TraceInstanceForm({ client, traceType, locations, onSaved, onCancel }: Props) {
-  const [draft, setDraft] = useState(() => newLinkDraft({ parentItemId: "", childItemIds: [], traceTypeId: traceType.id }));
-  const [locationChoice, setLocationChoice] = useState("");
+export default function TraceInstanceForm({ client, traceType, locations, record, returnFocusTo, onSaved, onCancel }: Props) {
+  const [draft, setDraft] = useState(() => record ?? newLinkDraft({ parentItemId: "", childItemIds: [], traceTypeId: traceType.id }));
+  const [locationChoice, setLocationChoice] = useState(record?.location_id ?? "");
   const [locationDraft, setLocationDraft] = useState(() => newLocationDraft(""));
   const [createdLocation, setCreatedLocation] = useState<Location | null>(null);
   const [error, setError] = useState("");
@@ -25,10 +28,10 @@ export default function TraceInstanceForm({ client, traceType, locations, onSave
     event.preventDefault();
     if (pending.current) return;
     if (!draft.parent_item_id || !draft.child_item_ids.length) {
-      setError("Select one parent and at least one child item.");
+      setError("Select one parent item and at least one linked item.");
       return;
     }
-    if (!traceType.child_type_id) { setError("This parent type no longer accepts child items."); return; }
+    if (!record && !traceType.child_type_id) { setError("This parent type no longer accepts linked items."); return; }
     if (locationChoice === "new" && !locationDraft.name.trim()) { setError("Give the location a name."); return; }
     pending.current = true;
     setSaving(true);
@@ -44,7 +47,8 @@ export default function TraceInstanceForm({ client, traceType, locations, onSave
       }
       const submitted = { ...draft, location_id: locationId };
       setDraft(submitted);
-      await saveLink(client, submitted);
+      if (record) await updateTraceInstance(client, record, submitted);
+      else await saveLink(client, submitted);
       if (active.current) onSaved();
     } catch (cause) {
       // Preserve all inputs and the event/location identities for an explicit retry.
@@ -56,17 +60,36 @@ export default function TraceInstanceForm({ client, traceType, locations, onSave
   }
 
   const choices = [...locations, ...(createdLocation && !locations.some((l) => l.location_id === createdLocation.location_id) ? [createdLocation] : [])];
+  const action = record ? "Edit" : "Create";
+  const canPickItems = Boolean(traceType.parent_type_id && traceType.child_type_id);
+  const oldLinkedItems = record?.children.filter((item) =>
+    item.type_name !== traceType.child_name && draft.child_item_ids.includes(item.id));
   return (
-    <AdminFormDialog title={`Create ${traceType.name} instance`} wide busy={saving} onClose={onCancel}>
-      <form aria-label="Create trace instance" onSubmit={submit}>
-        <Muted>Link registered items. The event time is captured when this form opens.</Muted>
+    <AdminFormDialog title={`${action} ${traceType.name} instance`} wide busy={saving} onClose={onCancel}
+      returnFocusTo={returnFocusTo}>
+      <form aria-label={`${action} trace instance`} onSubmit={submit}>
+        {!record && <Muted>Link registered items. The event time is captured when this form opens.</Muted>}
         <fieldset disabled={saving}>
-          <TraceItemPicker client={client} typeId={traceType.parent_type_id} typeName={traceType.parent_name}
-            label="Parent item" selected={draft.parent_item_id ? [draft.parent_item_id] : []}
-            onChange={([id]) => setDraft({ ...draft, parent_item_id: id })} />
-          {traceType.child_type_id && <TraceItemPicker key={traceType.child_type_id} client={client}
-            typeId={traceType.child_type_id} typeName={traceType.child_name ?? "Item"} label="Child items" multiple
-            selected={draft.child_item_ids} onChange={(ids) => setDraft({ ...draft, child_item_ids: ids })} />}
+          {(!record || canPickItems) && <TraceItemPicker client={client} typeId={traceType.parent_type_id} typeName={traceType.parent_name}
+            label="Parent Item" selected={draft.parent_item_id ? [draft.parent_item_id] : []}
+            onChange={([id]) => setDraft((previous) => ({ ...previous, parent_item_id: id }))} />}
+          {canPickItems && traceType.child_type_id && <TraceItemPicker key={traceType.child_type_id} client={client}
+            typeId={traceType.child_type_id} typeName={traceType.child_name ?? "Item"} label="Linked Items" multiple
+            selected={draft.child_item_ids} onChange={(ids) => setDraft((previous) => ({ ...previous, child_item_ids: ids }))} />}
+          {record && !canPickItems && <dl className="grid gap-2 break-all text-sm">
+            <dt className="font-semibold">Parent Item</dt><dd>{record.parent.type_name} {record.parent.id}</dd>
+            <dt className="font-semibold">Linked Items</dt>
+            {record.children.map((item) => <dd key={item.id}>{item.type_name} {item.id}</dd>)}
+          </dl>}
+          {canPickItems && Boolean(oldLinkedItems?.length) && <ul className="mt-2 grid gap-2 text-sm">
+            {oldLinkedItems?.map((item) => <li className="flex flex-wrap items-center justify-between gap-2 break-all" key={item.id}>
+              <span>{item.type_name} {item.id}</span>
+              <Button variant="secondary" aria-label={`Remove ${item.type_name} ${item.id}`}
+                onClick={() => setDraft((previous) => ({ ...previous, child_item_ids: previous.child_item_ids.filter((id) => id !== item.id) }))}>
+                Remove
+              </Button>
+            </li>)}
+          </ul>}
           <Label htmlFor="trace-location">Location (optional)</Label>
           <select id="trace-location" className="w-full rounded-lg border border-zinc-300 p-3" value={locationChoice}
             onChange={(event) => setLocationChoice(event.target.value)}>
@@ -88,10 +111,13 @@ export default function TraceInstanceForm({ client, traceType, locations, onSave
           </div>}
           <Label htmlFor="trace-notes">Notes (optional)</Label>
           <textarea id="trace-notes" className="w-full rounded-lg border border-zinc-300 p-3" rows={3}
-            value={String(draft.details.note ?? "")} onChange={(event) => setDraft({ ...draft, details: { note: event.target.value } })} />
+            value={String(draft.details.note ?? "")} onChange={(event) => {
+              const note = event.target.value;
+              setDraft((previous) => ({ ...previous, details: { ...previous.details, note } }));
+            }} />
           <ErrorText>{error}</ErrorText>
           <div className="mt-4 flex gap-3">
-            <Button type="submit">{saving ? "Saving…" : "Save instance"}</Button>
+            <Button type="submit">{saving ? "Saving…" : record ? "Save changes" : "Save instance"}</Button>
             <Button variant="secondary" onClick={onCancel}>Cancel</Button>
           </div>
         </fieldset>

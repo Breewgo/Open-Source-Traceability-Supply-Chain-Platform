@@ -17,9 +17,9 @@ export default function TraceInstanceDetails({
       <section aria-label="Trace details">
         <dl className="grid gap-2 break-words text-sm">
           <dt className="font-semibold">Trace ID</dt><dd className="break-all font-mono">{record.link_id}</dd>
-          <dt className="font-semibold">Parent</dt>
+          <dt className="font-semibold">Parent Item</dt>
           <dd className="break-all"><a className="text-green-800 underline" href={`/trace/${record.parent.id}`}>{record.parent.type_name} {record.parent.id}</a></dd>
-          <dt className="font-semibold">Children ({record.child_count})</dt>
+          <dt className="font-semibold">Linked Items ({record.child_count})</dt>
           <dd><ul className="space-y-1">{record.children.map((child) => <li key={child.id} className="break-all">
             <a className="text-green-800 underline" href={`/trace/${child.id}`}>{child.type_name} {child.id}</a>
           </li>)}</ul></dd>

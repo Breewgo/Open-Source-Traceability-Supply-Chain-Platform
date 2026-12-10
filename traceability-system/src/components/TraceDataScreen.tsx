@@ -15,6 +15,7 @@ type Props = {
   onExport?: (records: TraceEvent[]) => void;
   renderPrintAction?: (records: TraceEvent[]) => ReactNode;
   onRecordAction?: (record: TraceEvent, returnFocusTo: HTMLButtonElement | null) => void;
+  onEditRecord?: (record: TraceEvent, returnFocusTo: HTMLButtonElement | null) => void;
   onDeleteRecord?: (record: TraceEvent, returnFocusTo: HTMLButtonElement | null) => void;
   locked?: boolean;
 };
@@ -25,7 +26,7 @@ const cellClasses = "whitespace-nowrap px-4 py-4";
 // Categories are persisted trace definitions; each row is a complete linking event.
 export default function TraceDataScreen({
   records, types, selectedTypeId, onSelectType, onAddTrace, onDeleteTrace, onCreateInstance,
-  onExport, renderPrintAction, onRecordAction, onDeleteRecord, locked = false,
+  onExport, renderPrintAction, onRecordAction, onEditRecord, onDeleteRecord, locked = false,
 }: Props) {
   const traceType = types.find((type) => type.id === selectedTypeId)?.name ?? "Uncategorized";
   const categories = [
@@ -160,7 +161,7 @@ export default function TraceDataScreen({
                       ref={(input) => { if (input) input.indeterminate = someSelected && !allSelected; }}
                       onChange={togglePage} />
                   </th>
-                  {["Trace ID", "Parent", "Children", "User", "Timestamp", "Location", "Actions"].map((heading) => (
+                  {["Trace ID", "Parent Item", "Linked Items", "User", "Timestamp", "Location", "Actions"].map((heading) => (
                     <th key={heading} scope="col" className={cellClasses}>{heading}</th>
                   ))}
                 </tr>
@@ -195,12 +196,14 @@ export default function TraceDataScreen({
                         <Button variant="secondary" aria-label={`Actions for ${traceType} ${record.link_id}`}
                           aria-expanded={expandedId === record.link_id}
                           className="grid size-8 place-items-center text-lg" style={{ padding: 0 }}
-                          disabled={!onRecordAction && !onDeleteRecord}
+                          disabled={!onRecordAction && !onEditRecord && !onDeleteRecord}
                           onClick={() => setExpandedId(expandedId === record.link_id ? null : record.link_id)}>⋮</Button>
                         {expandedId === record.link_id && (
                           <div className="mt-1 grid min-w-20 rounded-lg border border-gray-200 bg-white p-1 shadow-sm">
                             {onRecordAction && <button type="button" className="rounded px-2 py-1.5 text-left hover:bg-gray-100"
                               onClick={(event) => chooseAction(event.currentTarget, (returnFocusTo) => onRecordAction(record, returnFocusTo))}>Details</button>}
+                            {onEditRecord && <button type="button" className="rounded px-2 py-1.5 text-left hover:bg-gray-100"
+                              onClick={(event) => chooseAction(event.currentTarget, (returnFocusTo) => onEditRecord(record, returnFocusTo))}>Edit</button>}
                             {onDeleteRecord && <button type="button" className="rounded px-2 py-1.5 text-left text-red-700 hover:bg-gray-100"
                               onClick={(event) => chooseAction(event.currentTarget, (returnFocusTo) => onDeleteRecord(record, returnFocusTo))}>Delete</button>}
                           </div>

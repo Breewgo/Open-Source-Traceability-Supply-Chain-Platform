@@ -26,7 +26,7 @@ export default function TraceTypeForm({ client, itemTypes, onSaved, onCancel }: 
       return;
     }
     if (!eligible.some((type) => type.id === draft.parent_type_id)) {
-      setError("Choose a parent item type that accepts child items.");
+      setError("Choose a parent item type that accepts linked items.");
       return;
     }
     pending.current = true;
@@ -52,7 +52,7 @@ export default function TraceTypeForm({ client, itemTypes, onSaved, onCancel }: 
           <Label htmlFor="trace-name">Trace name</Label>
           <Input id="trace-name" maxLength={64} value={draft.name}
             onChange={(event) => setDraft({ ...draft, name: event.target.value })} />
-          <Label htmlFor="trace-parent-type">Parent item type</Label>
+          <Label htmlFor="trace-parent-type">Parent Item type</Label>
           <select id="trace-parent-type" className="w-full rounded-lg border border-zinc-300 p-3"
             value={draft.parent_type_id} onChange={(event) => setDraft({ ...draft, parent_type_id: event.target.value })}>
             <option value="">Choose an item type</option>
@@ -60,7 +60,7 @@ export default function TraceTypeForm({ client, itemTypes, onSaved, onCancel }: 
               {type.name} → {itemTypes.find((child) => child.id === type.childTypeId)!.name}
             </option>)}
           </select>
-          {!eligible.length && <Muted>Add an object type with a child type in Object Data first.</Muted>}
+          {!eligible.length && <Muted>Add an object type that contains another type in Object Data first.</Muted>}
           <ErrorText>{error}</ErrorText>
           <div className="mt-4 flex gap-3">
             <Button type="submit" disabled={!eligible.length}>{saving ? "Saving…" : "Save trace"}</Button>
