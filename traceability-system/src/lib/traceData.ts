@@ -1,5 +1,5 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
-import type { ItemLink } from "./links";
+import type { ItemLink, LinkDraft } from "./links";
 import { newId } from "./uuid";
 
 type DbClient = Pick<SupabaseClient, "rpc">;
@@ -10,6 +10,8 @@ export type TraceType = TraceTypeDraft & {
   child_name: string | null;
   instance_count: number;
 };
+export type TraceInstanceType = Omit<TraceType, "instance_count">;
+type TraceInstanceValues = Pick<LinkDraft, "parent_item_id" | "child_item_ids" | "location_id" | "details">;
 export type TraceItem = { id: string; type_name: string };
 export type TraceEvent = ItemLink & {
   trace_type_id: string | null;
@@ -41,6 +43,21 @@ export async function removeTraceType(client: DbClient, id: string): Promise<voi
 
 export async function deleteTraceInstance(client: DbClient, linkId: string): Promise<void> {
   const { error } = await client.rpc("delete_trace_instance", { p_link_id: linkId });
+  if (error) throw new Error(error.message);
+}
+
+export async function updateTraceInstance(
+  client: DbClient, original: TraceInstanceValues & { link_id: string }, changes: TraceInstanceValues,
+): Promise<void> {
+  const { link_id, parent_item_id, child_item_ids, location_id, details } = original;
+  const { error } = await client.rpc("update_trace_instance", {
+    p_link_id: link_id,
+    p_expected: { parent_item_id, child_item_ids: [...child_item_ids].sort(), location_id, details },
+    p_parent_item_id: changes.parent_item_id,
+    p_child_item_ids: changes.child_item_ids,
+    p_location_id: changes.location_id,
+    p_details: changes.details,
+  });
   if (error) throw new Error(error.message);
 }
 

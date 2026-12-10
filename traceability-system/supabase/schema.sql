@@ -1012,6 +1012,230 @@ grant execute on function public.delete_trace_instance(uuid) to authenticated;
 commit;
 
 -- ============================================================================
+-- Trace Instance Editing. Run after Trace Instance Deletion on existing DBs.
+-- Keep the original submission in links.details for device retries.
+-- ============================================================================
+begin;
+
+do $$
+begin
+  if to_regprocedure('public.update_trace_instance(uuid,jsonb,uuid,jsonb,uuid,jsonb)') is null
+     and exists (select 1 from public.links where details ? '_trace_original_submission') then
+    raise exception 'Existing trace details use the reserved key _trace_original_submission.';
+  end if;
+end;
+$$;
+
+create or replace function public.get_link(p_link_id uuid)
+returns jsonb language sql stable security invoker set search_path = public, pg_temp as $$
+  select to_jsonb(l) || jsonb_build_object(
+    'details', l.details - '_trace_original_submission',
+    'child_item_ids', (select jsonb_agg(li.child_item_id order by li.child_item_id)
+      from public.link_items li where li.link_id = l.link_id))
+  from public.links l where l.link_id = p_link_id
+$$;
+
+create or replace function public.trace_child_ids(p_ids jsonb)
+returns uuid[] language plpgsql immutable set search_path = public, pg_temp as $$
+declare v_children uuid[];
+begin
+  if jsonb_typeof(p_ids) is distinct from 'array' then
+    raise exception 'Child item ids must be an array.' using errcode = '22023';
+  end if;
+  select array_agg(value::uuid order by value::uuid) into v_children from jsonb_array_elements_text(p_ids);
+  if coalesce(cardinality(v_children), 0) = 0 or array_position(v_children, null) is not null then
+    raise exception 'Select at least one child item.' using errcode = '22023';
+  end if;
+  if cardinality(v_children) <> (select count(distinct id) from unnest(v_children) as c(id)) then
+    raise exception 'A child item can appear only once in a link.' using errcode = '22023';
+  end if;
+  return v_children;
+end;
+$$;
+
+-- Call under the company lock. An edit validates the replacement graph with
+-- the current event excluded, so moving its own edges cannot conflict with itself.
+create or replace function public.validate_trace_links(
+  p_company uuid, p_parent uuid, p_children uuid[], p_type uuid, p_exclude uuid
+) returns void language plpgsql set search_path = public, pg_temp as $$
+declare
+  v_child_type uuid;
+  v_parent_type uuid;
+  v_conflict record;
+begin
+  if p_parent = any(p_children) then
+    raise exception 'An item cannot be linked to itself.' using errcode = '22023';
+  end if;
+  perform 1 from public.items
+  where company_id = p_company and (id = p_parent or id = any(p_children))
+  order by id for share;
+  select t.child_type_id, t.id into v_child_type, v_parent_type
+  from public.items i join public.item_types t on t.id = i.item_type_id
+  where i.id = p_parent and i.company_id = p_company and t.company_id = p_company
+  for share of t;
+  if not found then
+    raise exception 'The parent item is not available to your company.' using errcode = '42501';
+  end if;
+  if p_type is not null and v_parent_type <> p_type then
+    raise exception 'Choose a parent item of the trace configured type.' using errcode = '22023';
+  end if;
+  if v_child_type is null then
+    raise exception 'The parent item type does not accept child items.' using errcode = '22023';
+  end if;
+  if (select count(*) from public.items where id = any(p_children) and company_id = p_company)
+     <> cardinality(p_children) then
+    raise exception 'All child items must belong to your company.' using errcode = '42501';
+  end if;
+  if exists (select 1 from public.items where id = any(p_children) and item_type_id <> v_child_type) then
+    raise exception 'A child item has the wrong type for this parent.' using errcode = '22023';
+  end if;
+  select c.id as child_id, ct.name as child_type, p.id as parent_id, pt.name as parent_type into v_conflict
+  from public.link_items li
+  join public.links l on l.link_id = li.link_id
+  join public.items p on p.id = l.parent_item_id
+  join public.item_types pt on pt.id = p.item_type_id
+  join public.items c on c.id = li.child_item_id
+  join public.item_types ct on ct.id = c.item_type_id
+  where li.child_item_id = any(p_children) and p.company_id = p_company
+    and p.item_type_id = v_parent_type and p.id <> p_parent and l.link_id is distinct from p_exclude
+  order by li.child_item_id, l.linked_at, l.link_id limit 1;
+  if found then
+    raise exception '% % is already linked to % %.',
+      v_conflict.child_type, v_conflict.child_id, v_conflict.parent_type, v_conflict.parent_id using errcode = '23505';
+  end if;
+  if exists (
+    with recursive descendants(item_id) as (
+      select unnest(p_children)
+      union
+      select li.child_item_id from descendants d
+      join public.links l on l.parent_item_id = d.item_id and l.link_id is distinct from p_exclude
+      join public.link_items li on li.link_id = l.link_id
+    ) select 1 from descendants where item_id = p_parent
+  ) then
+    raise exception 'This link would create a cycle.' using errcode = '22023';
+  end if;
+end;
+$$;
+
+-- Supersede the Item linking definition for both existing and fresh databases.
+create or replace function public.create_link(
+  p_link_id uuid, p_parent_item_id uuid, p_child_item_ids jsonb,
+  p_location_id uuid, p_details jsonb, p_linked_at timestamptz
+) returns jsonb language plpgsql security definer set search_path = public, pg_temp as $$
+declare
+  v_company uuid := public.my_company_id();
+  v_children uuid[];
+  v_existing public.links%rowtype;
+  v_original jsonb;
+begin
+  if auth.uid() is null or v_company is null then
+    raise exception 'Sign in with an active company account.' using errcode = '42501';
+  end if;
+  if p_details ? '_trace_original_submission' then
+    raise exception 'Trace details contain a reserved key.' using errcode = '22023';
+  end if;
+  v_children := public.trace_child_ids(p_child_item_ids);
+  perform 1 from public.companies where id = v_company for update;
+  select * into v_existing from public.links where link_id = p_link_id;
+  if found then
+    if v_existing.linked_by <> auth.uid() or not exists (
+      select 1 from public.items where id = v_existing.parent_item_id and company_id = v_company
+    ) then
+      raise exception 'This link is not available to your account.' using errcode = '42501';
+    end if;
+    v_original := coalesce(v_existing.details -> '_trace_original_submission', public.get_link(p_link_id));
+    if v_original -> 'parent_item_id' is distinct from to_jsonb(p_parent_item_id)
+       or v_original -> 'location_id' is distinct from coalesce(to_jsonb(p_location_id), 'null'::jsonb)
+       or v_original -> 'details' is distinct from p_details
+       or v_existing.linked_at is distinct from p_linked_at
+       or v_original -> 'child_item_ids' is distinct from to_jsonb(v_children) then
+      raise exception 'This link id was already used for different data.' using errcode = '23505';
+    end if;
+    return public.get_link(p_link_id);
+  end if;
+
+  perform public.validate_trace_links(v_company, p_parent_item_id, v_children, null, null);
+  if p_location_id is not null and not exists (
+    select 1 from public.locations where location_id = p_location_id and company_id = v_company
+  ) then
+    raise exception 'The location is not available to your company.' using errcode = '42501';
+  end if;
+  insert into public.links (link_id, parent_item_id, linked_by, location_id, child_count, details, linked_at)
+  values (p_link_id, p_parent_item_id, auth.uid(), p_location_id, cardinality(v_children), p_details, p_linked_at);
+  insert into public.link_items (link_id, child_item_id)
+  select p_link_id, id from unnest(v_children) as c(id);
+  return public.get_link(p_link_id);
+end;
+$$;
+
+create or replace function public.update_trace_instance(
+  p_link_id uuid, p_expected jsonb, p_parent_item_id uuid, p_child_item_ids jsonb,
+  p_location_id uuid, p_details jsonb
+) returns void language plpgsql security definer set search_path = public, pg_temp as $$
+declare
+  v_company uuid := public.my_company_id();
+  v_existing public.links%rowtype;
+  v_children uuid[];
+  v_current jsonb;
+  v_parent_type uuid;
+begin
+  if v_company is null or not public.is_admin() then
+    raise exception 'Only active company admins can edit trace instances.' using errcode = '42501';
+  end if;
+  perform 1 from public.companies where id = v_company for update;
+  select l.* into v_existing from public.links l join public.items i on i.id = l.parent_item_id
+  where l.link_id = p_link_id and i.company_id = v_company;
+  if not found then
+    raise exception 'This trace instance is not available to your company.' using errcode = '42501';
+  end if;
+  v_children := public.trace_child_ids(p_child_item_ids);
+  if p_parent_item_id is null or jsonb_typeof(p_details) is distinct from 'object'
+     or p_details ? '_trace_original_submission' then
+    raise exception 'Choose a parent item and provide valid trace details.' using errcode = '22023';
+  end if;
+  v_current := public.get_link(p_link_id);
+  v_current := jsonb_build_object('parent_item_id', v_current -> 'parent_item_id',
+    'child_item_ids', v_current -> 'child_item_ids', 'location_id', v_current -> 'location_id', 'details', v_current -> 'details');
+  -- A lost response can be retried with the same requested values.
+  if v_current = jsonb_build_object('parent_item_id', p_parent_item_id, 'child_item_ids', v_children,
+    'location_id', p_location_id, 'details', p_details) then
+    return;
+  end if;
+  if v_current is distinct from p_expected then
+    raise exception 'This trace changed since you opened it. Close the editor and refresh Trace Records.' using errcode = '40001';
+  end if;
+  if (p_details - 'note') is distinct from ((v_current -> 'details') - 'note') then
+    raise exception 'Only the note in trace details can be edited.' using errcode = '22023';
+  end if;
+  if p_location_id is not null and not exists (
+    select 1 from public.locations where location_id = p_location_id and company_id = v_company
+  ) then
+    raise exception 'The location is not available to your company.' using errcode = '42501';
+  end if;
+  if p_parent_item_id <> v_existing.parent_item_id or to_jsonb(v_children) <> v_current -> 'child_item_ids' then
+    select coalesce(t.parent_type_id, i.item_type_id) into v_parent_type
+    from public.items i left join public.trace_types t on t.id = v_existing.trace_type_id
+    where i.id = v_existing.parent_item_id;
+    perform public.validate_trace_links(v_company, p_parent_item_id, v_children, v_parent_type, p_link_id);
+    delete from public.link_items where link_id = p_link_id and child_item_id <> all(v_children);
+    insert into public.link_items (link_id, child_item_id)
+    select p_link_id, id from unnest(v_children) as c(id) on conflict do nothing;
+  end if;
+  update public.links set parent_item_id = p_parent_item_id, location_id = p_location_id,
+    child_count = cardinality(v_children), details = p_details || jsonb_build_object(
+      '_trace_original_submission', coalesce(v_existing.details -> '_trace_original_submission', v_current))
+  where link_id = p_link_id;
+end;
+$$;
+
+revoke all on function public.trace_child_ids(jsonb),
+  public.validate_trace_links(uuid, uuid, uuid[], uuid, uuid) from public, anon, authenticated;
+revoke all on function public.update_trace_instance(uuid, jsonb, uuid, jsonb, uuid, jsonb) from public, anon;
+grant execute on function public.update_trace_instance(uuid, jsonb, uuid, jsonb, uuid, jsonb) to authenticated;
+
+commit;
+
+-- ============================================================================
 -- Account invites (Sprint 2, #5). Safe to run again on an existing project.
 -- ============================================================================
 
