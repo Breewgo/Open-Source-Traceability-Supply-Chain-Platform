@@ -2,6 +2,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 
 export type ObjectRecord = { id: string; created_at: string };
 export type ObjectRecordDetails = ObjectRecord & { data: Record<string, unknown> };
+type TypedObjectRecord = ObjectRecordDetails & { item_type_id: string };
 type RecordRow = ObjectRecord & { data?: unknown };
 type RecordsClient = Pick<SupabaseClient, "from">;
 
@@ -43,12 +44,37 @@ export function fetchObjectRecords(client: RecordsClient, typeId: string, signal
 export function fetchObjectRecordDetails(
   client: RecordsClient, typeId: string, signal?: AbortSignal,
 ): Promise<ObjectRecordDetails[]> {
-  return fetchRecords(client, typeId, signal, true, ({ id, created_at, data }) => {
-    if (!data || typeof data !== "object" || Array.isArray(data)) {
-      throw new Error("The server returned invalid object fields.");
+  return fetchRecords(client, typeId, signal, true, readRecordDetails);
+}
+
+function readRecordDetails({ id, created_at, data }: RecordRow): ObjectRecordDetails {
+  if (!data || typeof data !== "object" || Array.isArray(data)) {
+    throw new Error("The server returned invalid object fields.");
+  }
+  return { id, created_at, data: data as Record<string, unknown> };
+}
+
+export async function fetchSelectedObjectRecordDetails(
+  client: RecordsClient, ids: string[], signal: AbortSignal,
+): Promise<TypedObjectRecord[]> {
+  const records = new Map<string, TypedObjectRecord>();
+  const batchSize = 50;
+  for (let start = 0; start < ids.length; start += batchSize) {
+    // Keep the request URL short and account for API row limits smaller than the batch.
+    const remaining = new Set(ids.slice(start, start + batchSize));
+    while (remaining.size) {
+      signal.throwIfAborted();
+      const { data, error } = await client.from("items").select("id, created_at, item_type_id, data")
+        .in("id", [...remaining]).abortSignal(signal);
+      if (error) throw new Error(error.message);
+      if (!data?.length) throw new Error("Some selected objects are unavailable. Refresh the records and try again.");
+      for (const row of data) {
+        if (!remaining.delete(row.id)) throw new Error("The server returned an unexpected object.");
+        records.set(row.id, { ...readRecordDetails(row), item_type_id: row.item_type_id });
+      }
     }
-    return { id, created_at, data: data as Record<string, unknown> };
-  });
+  }
+  return ids.map((id) => records.get(id)!);
 }
 
 export async function updateObjectRecord(

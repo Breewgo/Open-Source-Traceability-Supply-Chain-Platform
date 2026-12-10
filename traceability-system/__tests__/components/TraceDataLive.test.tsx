@@ -39,10 +39,11 @@ function setupClient() {
   return { client, rpc, query, channel };
 }
 
-function setup(events: TraceEvent[] = [traceEvent()], types: TraceType[] = [{ ...harvest, instance_count: events.length }]) {
+function setup(events: TraceEvent[] = [traceEvent()], types: TraceType[] = [{ ...harvest, instance_count: events.length }],
+  itemTypes = [parentType, childType]) {
   const { client, rpc, query, channel } = setupClient();
   const reload = jest.fn().mockResolvedValue(undefined);
-  const state = { data: { client, types, events, itemTypes: [parentType, childType], locations: [] },
+  const state = { data: { client, types, events, itemTypes, locations: [] },
     error: "", loading: false, live: true, reload };
   useData.mockReturnValue(state);
   const rendered = render(<TraceDataLive client={client} origin="https://farm.example" />);
@@ -210,12 +211,27 @@ it("creates an instance through the transactional typed-link helper", async () =
   expect(reload).toHaveBeenCalledTimes(1);
 });
 
-it("prints each selected child once using its item consumer URL", async () => {
-  setup([traceEvent(), traceEvent({ link_id: "second" })]);
+it("loads fields for selected children, allows retry, and prints each child once with its item consumer URL", async () => {
+  const bin = { ...childType, fields: [{ id: "bin-name", key: "bin_name", label: "Bin Name", field_type: "text" as const,
+    required: true, is_public: true, options: [] }] };
+  const { query, client } = setup([traceEvent(), traceEvent({ link_id: "second" })], undefined, [parentType, bin]);
+  const filter = jest.fn(() => query);
+  Object.assign(query, { in: filter, abortSignal: jest.fn()
+    .mockResolvedValueOnce({ data: null, error: { message: "Connection lost" } })
+    .mockResolvedValue({ data: [{ id: CHILD_ID, created_at: "2026-10-01", item_type_id: bin.id,
+      data: { bin_name: "Orchard bin" } }], error: null }) });
   fireEvent.click(screen.getByRole("checkbox", { name: "Select all records on this page" }));
-  await act(async () => fireEvent.click(screen.getByRole("button", { name: "Print QR" })));
+  fireEvent.click(screen.getByRole("button", { name: "Print QR" }));
+  const options = within(screen.getByRole("dialog", { name: "Print QR labels" }));
+  expect(await options.findByRole("alert")).toHaveProperty("textContent", "Connection lost");
+  fireEvent.click(options.getByRole("button", { name: "Retry loading fields" }));
+  fireEvent.click(await options.findByRole("checkbox", { name: "Bin Name" }));
+  await act(async () => fireEvent.click(options.getByRole("button", { name: "Print" })));
+  expect(client.from).toHaveBeenCalledWith("items");
+  expect(filter.mock.calls).toEqual([["id", [CHILD_ID]], ["id", [CHILD_ID]]]);
   expect(qrSvgDataUrl).toHaveBeenCalledTimes(1);
   expect(qrSvgDataUrl).toHaveBeenCalledWith(`https://farm.example/trace/${CHILD_ID}`);
+  expect(within(screen.getByRole("region", { name: "Object QR labels" })).getByText("Orchard bin")).toBeTruthy();
   expect(window.print).toHaveBeenCalledTimes(1);
   await act(async () => window.dispatchEvent(new Event("afterprint")));
   expect(document.querySelector("[data-object-qr-sheet]")).toBeNull();

@@ -41,7 +41,9 @@ export default function RegisterItem({ client, userId, companyId, canPrintLabels
   const [submitError, setSubmitError] = useState("");
   const [saving, setSaving] = useState(false);
   const [attempt, setAttempt] = useState(0);
-  const [created, setCreated] = useState<{ id: string; type: string; url: string; isRoute: boolean } | null>(null);
+  const [created, setCreated] = useState<{
+    id: string; type: string; url: string; isRoute: boolean; data: Record<string, unknown>; fields: FieldDefinition[];
+  } | null>(null);
   const [qr, setQr] = useState("");
   const [qrError, setQrError] = useState("");
   const [generating, setGenerating] = useState(false);
@@ -116,7 +118,7 @@ export default function RegisterItem({ client, userId, companyId, canPrintLabels
     const type = dialog?.type.name ?? types?.find((t) => t.id === typeId)?.name ?? "Item";
     const isRoute = type.trim().toLowerCase() === "route";
     const url = traceUrl(origin ?? window.location.origin, id);
-    setCreated({ id, type, url, isRoute });
+    setCreated({ id, type, url, isRoute, data, fields });
     dialog?.onRegistered();
     if (canPrintLabels) await generateQr(url);
   }
@@ -165,9 +167,10 @@ export default function RegisterItem({ client, userId, companyId, canPrintLabels
         </div>
         <div className="flex flex-col gap-2 print:hidden">
           {canPrintLabels && qrError && <Button onClick={() => generateQr(created.url)}>Retry QR code</Button>}
-          {canPrintLabels && qr && (dialog ? (
-            <ObjectQrPrint records={[{ id: created.id }]} name={created.type} origin={origin} buttonLabel="Print label" />
-          ) : <Button onClick={() => window.print()}>Print label</Button>)}
+          {canPrintLabels && qr && (
+            <ObjectQrPrint records={[{ id: created.id, data: created.data, type: { name: created.type, fields: created.fields } }]}
+              origin={origin} buttonLabel="Print label" />
+          )}
           <Button variant="secondary" disabled={generating} onClick={startOver}>
             Register another
           </Button>

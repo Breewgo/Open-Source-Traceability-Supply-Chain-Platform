@@ -106,8 +106,14 @@ it("registers the dashboard's selected type, recovers a lost response and prints
   expect(client.attempts).toEqual([client.inserted[0], client.inserted[0]]);
   expect(client.inserted).toHaveLength(1);
   expect(onRegistered).toHaveBeenCalledTimes(1);
-  await act(async () => fireEvent.click(popup.getByRole("button", { name: "Print label" })));
-  expect(document.querySelector("[data-object-qr-sheet] img")).toBeTruthy();
+  fireEvent.click(popup.getByRole("button", { name: "Print label" }));
+  const options = within(screen.getByRole("dialog", { name: "Print QR labels" }));
+  fireEvent.click(options.getByRole("checkbox", { name: "Harvest Date" }));
+  await act(async () => fireEvent.click(options.getByRole("button", { name: "Print" })));
+  const sheet = screen.getByRole("region", { name: "Object QR labels" });
+  expect(within(sheet).getByRole("img", { name: "Trace QR code" })).toBeTruthy();
+  expect(within(sheet).getByText("2026-10-01")).toBeTruthy();
+  expect(sheet.textContent).not.toContain(client.inserted[0].id);
   expect(print).toHaveBeenCalledTimes(1);
   act(() => window.dispatchEvent(new Event("afterprint")));
   expect(document.querySelector("[data-object-qr-sheet]")).toBeNull();
@@ -145,7 +151,10 @@ it("prints the label and can start over", async () => {
   await screen.findByText("Bin registered");
 
   fireEvent.click(screen.getByRole("button", { name: "Print label" }));
+  const options = within(screen.getByRole("dialog", { name: "Print QR labels" }));
+  await act(async () => fireEvent.click(options.getByRole("button", { name: "Print" })));
   expect(print).toHaveBeenCalled();
+  act(() => window.dispatchEvent(new Event("afterprint")));
   fireEvent.click(screen.getByRole("button", { name: "Register another" }));
   expect(screen.getByLabelText("Item type")).toBeTruthy();
   print.mockRestore();

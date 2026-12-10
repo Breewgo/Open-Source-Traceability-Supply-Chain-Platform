@@ -121,7 +121,8 @@ export default function ObjectRecordsTable({ client, typeId, name, fields, userI
         <div className="flex flex-wrap items-start gap-3">
           <ObjectRecordColumns choices={columns.choices} onToggle={columns.toggleColumn} sessionOnly={columns.sessionOnly} />
           <Button variant="secondary" disabled={!filtered.length} onClick={exportRecords}>Export</Button>
-          <ObjectQrPrint key={`${typeId}:${revision}:${Boolean(records)}`} records={selected} name={name} />
+          <ObjectQrPrint key={`${typeId}:${revision}:${Boolean(records)}`}
+            records={selected.map((record) => ({ ...record, type: { name, fields } }))} />
           <Button onClick={onCreate}>+ Create instance</Button>
           <Button variant="secondary" onClick={() => setRevision((value) => value + 1)}>Refresh records</Button>
         </div>

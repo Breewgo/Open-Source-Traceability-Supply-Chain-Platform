@@ -7,8 +7,9 @@ import TraceDataScreen from "@/components/TraceDataScreen";
 import TraceTypeForm from "@/components/TraceTypeForm";
 import TraceInstanceForm from "@/components/TraceInstanceForm";
 import TraceInstanceDetails from "@/components/TraceInstanceDetails";
-import ObjectQrPrint from "@/components/ObjectQrPrint";
+import ObjectQrPrint, { type QrRecord } from "@/components/ObjectQrPrint";
 import { Button, ErrorText, Muted } from "@/components/ui";
+import { fetchSelectedObjectRecordDetails } from "@/lib/objectRecords";
 import { deleteTraceInstance, removeTraceType, traceEventsCsv, traceItemLabel, type TraceEvent, type TraceType } from "@/lib/traceData";
 import { useTraceData } from "@/lib/useTraceData";
 
@@ -101,10 +102,18 @@ export default function TraceDataLive({ client, origin }: { client: SupabaseClie
     downloadCsv(traceEventsCsv(picked, types), `trace-records-${new Date().toLocaleDateString("en-CA")}.csv`);
   }
 
+  async function loadPrintRecords(ids: string[], signal: AbortSignal): Promise<QrRecord[]> {
+    const itemTypes = new Map(data?.itemTypes.map((type) => [type.id, type]));
+    const records = await fetchSelectedObjectRecordDetails(client, ids, signal);
+    return records.map(({ item_type_id, ...record }) => {
+      const type = itemTypes.get(item_type_id);
+      if (!type) throw new Error("An object type is unavailable. Refresh the records and try again.");
+      return { ...record, type };
+    });
+  }
+
   function printedItems(picked: TraceEvent[]) {
-    const children = picked.flatMap((record) => record.children);
-    const names = new Set(children.map((child) => child.type_name));
-    return <ObjectQrPrint records={children.map(({ id }) => ({ id }))} name={names.size === 1 ? children[0].type_name : "Item"} origin={origin} />;
+    return <ObjectQrPrint records={picked.flatMap(({ children }) => children)} loadRecords={loadPrintRecords} origin={origin} />;
   }
 
   return (
