@@ -147,6 +147,13 @@ To add names to an existing Bin type, use **Edit Object** to add a text field ca
 workflow works for other object types with a **Name** or type-specific name field. The
 demo Bin already has a sample name.
 
+## Choose fields for QR labels
+
+Select rows in **Object Records** or **Trace Data** and click **Print QR**. You can also
+choose **Print label** after registering an object as an admin. Check the fields you want
+printed below the code, then click **Print**. The short ID and UUID are optional. Leaving
+all fields unchecked prints just the QR code. Each code still opens the object's trace page.
+
 ## Try batch linking
 
 1. In Admin → Trace Data, create a trace type such as Harvesting (Field → Bin).
