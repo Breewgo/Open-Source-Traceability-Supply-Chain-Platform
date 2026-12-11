@@ -30,3 +30,4 @@ build/
 
 # Agents/AI (ONLY USE FOR DEBUGGING NOT FOR CODING)
 .agent/
+traceability-system/AGENTS.md

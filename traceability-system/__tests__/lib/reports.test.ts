@@ -53,7 +53,7 @@ describe("submitCustomerReport", () => {
 
   it("turns database errors into the right status and a readable message", async () => {
     const cases: [string | undefined, string, number, string][] = [
-      ["P0002", "That product wasn't found.", 404, "That product wasn't found."],
+      ["P0002", "That item wasn't found.", 404, "That item wasn't found."],
       ["PT429", "Too many", 429, "Too many"],
       ["22023", "Tell us what happened.", 400, "Tell us what happened."],
       [undefined, "socket hang up", 502, "We couldn't send your report. Please try again."],

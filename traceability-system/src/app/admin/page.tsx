@@ -11,6 +11,7 @@ import ProductionPipelineScreen from "@/components/ProductionPipelineScreen";
 import TeamScreen from "@/components/TeamScreen";
 import ReportsScreen from "@/components/ReportsScreen";
 import { supabase } from "@/lib/supabase";
+import { OpenReportsBadge, OpenReportsProvider, useOpenReports } from "@/components/OpenReports";
 import { ADMIN_SECTIONS, adminSectionPath, sectionFromSearch, type AdminSection } from "@/lib/adminSections";
 
 // All sections.
@@ -99,6 +100,7 @@ function AdminDashboard() {
   return (
     <RequireRole role="admin">
       {({ profile }) => (
+        <OpenReportsProvider key={profile.id} client={supabase} refreshKey={showSettings ? "Settings" : section}>
           <div className={`flex min-h-dvh flex-col bg-gray-100 text-gray-900 md:flex-row`}>
               <aside className={`shrink-0 bg-primary p-4 text-tertiary md:w-64`}>
                   <div className={`border-b border-white/30 px-3 py-4 text-4xl font-bold`}>
@@ -122,6 +124,7 @@ function AdminDashboard() {
                               }`}
                           >
                               {item}
+                              {item === "Reports" && <OpenReportsBadge />}
                           </Button>
                       ))}
                   </nav>
@@ -229,7 +232,7 @@ function AdminDashboard() {
                       <ProductionPipelineScreen client={supabase!} onBack={() => router.push("/admin")} />
                   )}
                   {!showSettings && section === "Reports" && (
-                      <ReportsScreen client={supabase!} />
+                      <ReportsWithBadge />
                   )}
                   {!showSettings && section === "Users" && (
                       <TeamScreen client={supabase!} currentUserId={profile.id} />
@@ -238,7 +241,14 @@ function AdminDashboard() {
               </div>
 
           </div>
+        </OpenReportsProvider>
       )}
     </RequireRole>
   );
+}
+
+// The Reports screen keeps the sidebar's open-report count current while it's showing.
+function ReportsWithBadge() {
+  const { set } = useOpenReports();
+  return <ReportsScreen client={supabase!} onOpenCounts={set} />;
 }

@@ -41,7 +41,7 @@ export default function RegisterItem({ client, userId, companyId, canPrintLabels
   const [submitError, setSubmitError] = useState("");
   const [saving, setSaving] = useState(false);
   const [attempt, setAttempt] = useState(0);
-  const [created, setCreated] = useState<{ id: string; type: string; url: string } | null>(null);
+  const [created, setCreated] = useState<{ id: string; type: string; url: string; isRoute: boolean } | null>(null);
   const [qr, setQr] = useState("");
   const [qrError, setQrError] = useState("");
   const [generating, setGenerating] = useState(false);
@@ -114,8 +114,9 @@ export default function RegisterItem({ client, userId, companyId, canPrintLabels
       setSaving(false);
     }
     const type = dialog?.type.name ?? types?.find((t) => t.id === typeId)?.name ?? "Item";
+    const isRoute = type.trim().toLowerCase() === "route";
     const url = traceUrl(origin ?? window.location.origin, id);
-    setCreated({ id, type, url });
+    setCreated({ id, type, url, isRoute });
     dialog?.onRegistered();
     if (canPrintLabels) await generateQr(url);
   }
@@ -142,7 +143,7 @@ export default function RegisterItem({ client, userId, companyId, canPrintLabels
     return shell(
       <Card>
         <div className="flex flex-col items-center gap-3 text-center">
-          <h2 className="text-xl font-bold text-gray-900">{created.type} registered</h2>
+          <h2 className="text-xl font-bold text-gray-900">{created.isRoute ? "Route item registered" : `${created.type} registered`}</h2>
           {canPrintLabels && (
             <>
               {/* eslint-disable-next-line @next/next/no-img-element -- generated data URL, nothing to optimize */}
@@ -153,7 +154,10 @@ export default function RegisterItem({ client, userId, companyId, canPrintLabels
           )}
           <p className="break-all font-mono text-sm text-gray-900">{created.id}</p>
           <p className="text-xs font-normal text-gray-600">
-            {canPrintLabels ? (
+            {created.isRoute ? (
+              <>Choose this Route item in Shipping route to record its shipment. Scanning its QR opens its{" "}
+                <a href={created.url} className="underline">consumer shipment page</a>.</>
+            ) : canPrintLabels ? (
               <>Print this label and stick it on the {created.type.toLowerCase()}. Scanning it opens{" "}
                 <a href={created.url} className="underline">its consumer page</a>.</>
             ) : <a href={created.url} className="underline">View consumer page</a>}
@@ -215,7 +219,11 @@ export default function RegisterItem({ client, userId, companyId, canPrintLabels
         </Button>}
 
         <Button type="submit" disabled={!fields || saving}>
-          {saving ? "Saving…" : canPrintLabels ? "Register and create QR code" : "Register item"}
+          {saving ? "Saving…" : canPrintLabels
+            ? dialog?.type.name.trim().toLowerCase() === "route" ? "Register Route item and create QR code" : "Register and create QR code"
+            : typeId && (dialog?.type.name ?? types?.find((type) => type.id === typeId)?.name)?.trim().toLowerCase() === "route"
+              ? "Register Route item"
+              : "Register item"}
         </Button>
         {!dialog && <p className="text-center text-xs font-normal text-gray-600">
           Needs a connection. <Link href="/employee" className="underline">Back to scanning</Link>

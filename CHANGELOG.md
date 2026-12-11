@@ -1,5 +1,32 @@
 # Changelog
 
+## [0.4.0](https://github.com/cse120-ucm/F26-CSE-407/compare/v0.3.0...v0.4.0) (2026-12-08)
+
+
+### Features
+
+* admin form dialogs as a pop up instead of seperate page and button clarity for Trace and Object data ([#91](https://github.com/cse120-ucm/F26-CSE-407/issues/91)) ([09c626d](https://github.com/cse120-ucm/F26-CSE-407/commit/09c626dce2aaca525fdf602178b48bc6b5585fc0))
+* **field:** scan vibration and beep, open report count badge, sign o… ([6436bb5](https://github.com/cse120-ucm/F26-CSE-407/commit/6436bb502aa85a5e8ee53c2dfcafcf30cb027f3e))
+* **field:** scan vibration and beep, open report count badge, sign out only this browser ([7fe461e](https://github.com/cse120-ucm/F26-CSE-407/commit/7fe461e54d93b2ae68f4134ee2babf2eeed853e7))
+* Route is maintained when truck is edited/deleted ([285cdc8](https://github.com/cse120-ucm/F26-CSE-407/commit/285cdc8de96004d889e12de4a47ed4b540e1c02f))
+* Traceability route and system ([da8457a](https://github.com/cse120-ucm/F26-CSE-407/commit/da8457a56186b361b70b64b1c9ed930e411392cd))
+
+
+### Bug Fixes
+
+* Changed hard coded shipment trace to route items ([971911f](https://github.com/cse120-ucm/F26-CSE-407/commit/971911f94892313130dbd0e762fda33ff606f3ab))
+* Company isolation between trips and routes. ([ddc6252](https://github.com/cse120-ucm/F26-CSE-407/commit/ddc62525be228b0088bf9727258bc8c1026bedef))
+* Cross company trip isolation ([1d96360](https://github.com/cse120-ucm/F26-CSE-407/commit/1d9636028ecda4735271c364a383b1bc750e85be))
+* **field:** address review on scan feedback and report badge ([cd5acc3](https://github.com/cse120-ucm/F26-CSE-407/commit/cd5acc38cd8939172a9be68728e6186f27fa3d36))
+* fixed minor text that wasn't changed in the request 4 change, thus resulting in route scans not being uploaded. ([82b6711](https://github.com/cse120-ucm/F26-CSE-407/commit/82b6711175f863a92e70669fc0cbef197052d4a1))
+* Lint and typecheck fix ([3c9b534](https://github.com/cse120-ucm/F26-CSE-407/commit/3c9b5342503c13f5d4bfde3f9aff0a90f72837d6))
+* publish route after data sync ([9f0d2fa](https://github.com/cse120-ucm/F26-CSE-407/commit/9f0d2fa75204b136f495c40dfc202685a2c9b9de))
+* Route scanning preservation ([a298b9f](https://github.com/cse120-ucm/F26-CSE-407/commit/a298b9fc320f48a8dc1654de10185b02c6cc0eb9))
+* same validation in scanner and database ([b971a9b](https://github.com/cse120-ucm/F26-CSE-407/commit/b971a9b069a229e08ce3dfb004faf5d1199f66f3))
+* Secure trace routing within SQL database ([16ef580](https://github.com/cse120-ucm/F26-CSE-407/commit/16ef58018dfe46fc0fff93af0b364a0056ee4b9f))
+* showing only items recorded stops on item page. ([b33b4d8](https://github.com/cse120-ucm/F26-CSE-407/commit/b33b4d80d9559e72190a7a8eedfa030575ef6edb))
+* unit test fix ([a668dad](https://github.com/cse120-ucm/F26-CSE-407/commit/a668dade60f64685dd1feaec9803bd81e1da0777))
+
 ## [0.3.0](https://github.com/cse120-ucm/F26-CSE-407/compare/v0.2.0...v0.3.0) (2026-11-22)
 
 

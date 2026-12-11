@@ -1,4 +1,6 @@
-﻿/** @jest-environment jsdom */
+/**
+ * @jest-environment jsdom
+ */
 import "../helpers/jsdomGlobals";
 import "fake-indexeddb/auto";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
@@ -13,12 +15,17 @@ let mockCode = "";
 jest.mock("next/dynamic", () => () => function FakeScanner({ onScan }: { onScan: (value: string) => void }) {
   return <button onClick={() => onScan(mockCode)}>fake camera</button>;
 });
+
 beforeAll(() => {
   HTMLDialogElement.prototype.showModal = function () { this.open = true; };
   HTMLDialogElement.prototype.close = function () { this.open = false; };
 });
+
 beforeEach(() => clearTraces());
-afterEach(() => jest.restoreAllMocks());
+afterEach(() => {
+  cleanup();
+  jest.restoreAllMocks();
+});
 
 async function setup(online = true) {
   const client = fakeLinkScannerClient();
@@ -31,11 +38,13 @@ async function setup(online = true) {
   }
   return { ...view, client, queue, onQueued };
 }
+
 async function scan(code: string) {
   mockCode = code;
   await act(async () => fireEvent.click(screen.getByRole("button", { name: "fake camera" })));
   await waitFor(() => expect(screen.queryByText(/Checking \d+ QR code/)).toBeNull());
 }
+
 async function batch() {
   await scan(PARENT_ID);
   await scan(CHILD_ID);
@@ -72,13 +81,18 @@ it("reviews and confirms one atomic batch with its location and notes", async ()
   await act(async () => fireEvent.click(within(dialog).getByRole("button", { name: "Confirm submission" })));
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   const [record] = await queue.list();
-  expect(record.batch.link).toMatchObject({ trace_type_id: harvest.id, parent_item_id: PARENT_ID,
-    child_item_ids: [CHILD_ID, SECOND_BIN], location_id: "location-1", details: { note: "Morning batch" } });
+  expect(record.batch.link).toMatchObject({
+    trace_type_id: harvest.id,
+    parent_item_id: PARENT_ID,
+    child_item_ids: [CHILD_ID, SECOND_BIN],
+    location_id: "location-1",
+    details: { note: "Morning batch" },
+  });
   expect(onQueued).toHaveBeenCalledTimes(1);
   expect(screen.getByRole("status").textContent).toContain("saved on this device");
 });
 
-it("removes wrong children, manually adds damaged labels, and can resume scanning", async () => {
+it("removes wrong children, manually adds damaged labels, and resumes scanning", async () => {
   await setup();
   await batch();
   fireEvent.click(screen.getByRole("button", { name: "Remove Bin 1" }));
@@ -143,4 +157,53 @@ it("cancels confirmation without queuing and reports a blocking server conflict"
   expect(await queue.list()).toEqual([]);
   rerender(<QRView client={client} queue={queue} pendingCount={1} online onQueued={onQueued} syncError="Bin is already linked to Truck A." />);
   expect(screen.getByRole("alert").textContent).toBe("Bin is already linked to Truck A.");
+});
+
+it("vibrates when a scan is added, and differently when it's rejected", async () => {
+  const vibrate = jest.fn(() => true);
+  Object.defineProperty(navigator, "vibrate", { value: vibrate, configurable: true });
+  try {
+    await setup();
+    await scan(PARENT_ID);
+    await scan(CHILD_ID);
+    mockCode = "not-a-code";
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "fake camera" })));
+    await waitFor(() => expect(vibrate.mock.calls).toEqual([[[70]], [[70]], [[250]]])); // queued one after another
+  } finally {
+    delete (navigator as unknown as { vibrate?: unknown }).vibrate;
+  }
+});
+
+it("buzzes once for a code the camera keeps seeing", async () => {
+  const vibrate = jest.fn(() => true);
+  Object.defineProperty(navigator, "vibrate", { value: vibrate, configurable: true });
+  try {
+    await setup();
+    await scan(PARENT_ID);
+    await scan(CHILD_ID);
+    await scan(CHILD_ID);
+    await scan(CHILD_ID);
+    await waitFor(() => expect(vibrate).toHaveBeenCalledTimes(2));
+    await new Promise((resolve) => setTimeout(resolve, 400)); // nothing else queued
+    expect(vibrate.mock.calls).toEqual([[[70]], [[70]]]);
+  } finally {
+    delete (navigator as unknown as { vibrate?: unknown }).vibrate;
+  }
+});
+
+it("doesn't buzz 'already added' when Add is tapped again with the item still in view", async () => {
+  const vibrate = jest.fn(() => true);
+  Object.defineProperty(navigator, "vibrate", { value: vibrate, configurable: true });
+  try {
+    await setup();
+    await scan(PARENT_ID);
+    await scan(CHILD_ID);
+    await waitFor(() => expect(vibrate).toHaveBeenCalledTimes(2)); // saved and felt
+    fireEvent.click(screen.getByRole("button", { name: /^Add / })); // already adding: same mode
+    await scan(CHILD_ID);
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    expect(vibrate.mock.calls).toEqual([[[70]], [[70]]]);
+  } finally {
+    delete (navigator as unknown as { vibrate?: unknown }).vibrate;
+  }
 });

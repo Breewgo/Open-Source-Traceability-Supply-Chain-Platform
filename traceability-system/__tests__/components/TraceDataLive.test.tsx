@@ -15,15 +15,38 @@ jest.mock("@/lib/objectRecords", () => ({ ...jest.requireActual("@/lib/objectRec
 jest.mock("@/lib/qrImage", () => ({ qrSvgDataUrl: jest.fn() }));
 const useData = jest.mocked(useTraceData);
 
-function setup(events: TraceEvent[] = [traceEvent()], types: TraceType[] = [{ ...harvest, instance_count: events.length }]) {
+function setupClient() {
+  const query = {} as {
+    select: jest.Mock;
+    not: jest.Mock;
+    order: jest.Mock;
+    limit: jest.Mock;
+  };
+  query.select = jest.fn(() => query);
+  query.not = jest.fn(() => query);
+  query.order = jest.fn(() => query);
+  query.limit = jest.fn(async () => ({ data: [], error: null }));
+  const channel = {} as { on: jest.Mock; subscribe: jest.Mock };
+  channel.on = jest.fn(() => channel);
+  channel.subscribe = jest.fn(() => channel);
   const rpc = jest.fn().mockResolvedValue({ data: harvest, error: null });
-  const client = { rpc } as unknown as SupabaseClient;
+  const client = {
+    rpc,
+    from: jest.fn(() => query),
+    channel: jest.fn(() => channel),
+    removeChannel: jest.fn(),
+  } as unknown as SupabaseClient;
+  return { client, rpc, query, channel };
+}
+
+function setup(events: TraceEvent[] = [traceEvent()], types: TraceType[] = [{ ...harvest, instance_count: events.length }]) {
+  const { client, rpc, query, channel } = setupClient();
   const reload = jest.fn().mockResolvedValue(undefined);
   const state = { data: { client, types, events, itemTypes: [parentType, childType], locations: [] },
     error: "", loading: false, live: true, reload };
   useData.mockReturnValue(state);
   const rendered = render(<TraceDataLive client={client} origin="https://farm.example" />);
-  return { ...rendered, state, client, rpc, reload };
+  return { ...rendered, state, client, rpc, reload, query, channel };
 }
 
 function openDeleteConfirmation(name = "Harvest") {
@@ -60,6 +83,7 @@ it("renders actual linking events and opens complete details", () => {
   expect(within(details).getByText(traceEvent().link_id)).toBeTruthy();
   expect(within(details).getByRole("link", { name: `Bin ${CHILD_ID}` }).getAttribute("href")).toBe(`/trace/${CHILD_ID}`);
   fireEvent.click(screen.getByRole("button", { name: "Close details" }));
+  expect(screen.queryByRole("region", { name: "Trace details" })).toBeNull();
   expect(screen.queryByRole("dialog")).toBeNull();
   expect(document.activeElement).toBe(opener);
   expect(search).toHaveProperty("value", "Ana");

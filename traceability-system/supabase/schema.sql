@@ -53,7 +53,7 @@ create table items (
   item_type_id uuid not null references item_types(id) on delete restrict,
   data jsonb not null default '{}'::jsonb,
   created_by uuid references auth.users(id),
-  created_at timestamptz not null default now()
+  created_at timestamptz not null default now(),
   unique (id, company_id)
 );
 
@@ -83,9 +83,98 @@ create table item_stage_history (
   foreign key (stage_id, company_id) references production_stages(id, company_id)
 );
 
+-- One route item represents one shipment. Trips and stops retain the detailed itinerary.
+create table route_sessions (
+  id uuid primary key,
+  company_id uuid not null references companies(id) on delete cascade,
+  route_item_id uuid,
+  created_by uuid not null references profiles(id),
+  started_at timestamptz not null,
+  finalized_at timestamptz,
+  unique (id, company_id),
+  constraint route_sessions_route_item_id_key unique (route_item_id),
+  constraint route_sessions_route_item_company_fkey foreign key (route_item_id, company_id)
+    references items(id, company_id) on delete restrict
+);
+
+create table trips (
+  id uuid primary key,
+  route_session_id uuid not null,
+  company_id uuid not null references companies(id) on delete cascade,
+  truck_item_id uuid not null,
+  created_by uuid not null references profiles(id),
+  started_at timestamptz not null,
+  ended_at timestamptz,
+  constraint trips_route_session_company_fkey
+    foreign key (route_session_id, company_id)
+    references route_sessions(id, company_id) on delete cascade,
+  constraint trips_truck_item_company_fkey
+    foreign key (truck_item_id, company_id)
+    references items(id, company_id) on delete restrict
+);
+
+alter table trips add column if not exists route_session_id uuid;
+insert into route_sessions (id, company_id, created_by, started_at, finalized_at)
+select distinct on (route_session_id)
+       route_session_id, company_id, created_by, started_at, now()
+from trips
+where route_session_id is not null
+  and not exists (select 1 from route_sessions r where r.id = trips.route_session_id)
+order by route_session_id, started_at;
+update trips set route_session_id = id where route_session_id is null;
+insert into route_sessions (id, company_id, created_by, started_at)
+select t.route_session_id, t.company_id, t.created_by, t.started_at
+from trips t
+where not exists (select 1 from route_sessions r where r.id = t.route_session_id);
+alter table trips alter column route_session_id set not null;
+do $$
+begin
+  if not exists (
+    select 1 from pg_constraint
+    where conrelid = 'public.trips'::regclass
+      and conname = 'trips_route_session_company_fkey'
+  ) then
+    alter table trips add constraint trips_route_session_company_fkey
+      foreign key (route_session_id, company_id)
+      references route_sessions(id, company_id) on delete cascade;
+  end if;
+  if not exists (
+    select 1 from pg_constraint
+    where conrelid = 'public.trips'::regclass
+      and conname = 'trips_truck_item_company_fkey'
+  ) then
+    alter table trips add constraint trips_truck_item_company_fkey
+      foreign key (truck_item_id, company_id)
+      references items(id, company_id) on delete restrict;
+  end if;
+end $$;
+
+create table trip_stops (
+  id uuid primary key,
+  trip_id uuid not null references trips(id) on delete cascade,
+  stop_order int not null check (stop_order > 0),
+  label text not null,
+  latitude double precision check (latitude between -90 and 90),
+  longitude double precision check (longitude between -180 and 180),
+  recorded_at timestamptz not null,
+  created_by uuid not null references profiles(id),
+  unique (trip_id, stop_order)
+);
+
+alter table trip_stops add column if not exists latitude double precision check (latitude between -90 and 90);
+alter table trip_stops add column if not exists longitude double precision check (longitude between -180 and 180);
+alter table trip_stops alter column latitude drop not null;
+alter table trip_stops alter column longitude drop not null;
+
+
 create index on item_types (company_id);
 create index on field_definitions (item_type_id, sort_order);
 create index on items (company_id, item_type_id);
+create index on trips (company_id, started_at desc);
+create index if not exists trips_route_session_id_idx on trips (route_session_id);
+create index if not exists route_sessions_company_finalized_idx
+  on route_sessions (company_id, finalized_at desc);
+create index on trip_stops (trip_id, stop_order);
 
 create index idx_production_stages_company_order on production_stages (company_id, trace_type_id, sort_order);
 create index idx_item_stage_history_latest on item_stage_history (company_id, item_id, entered_at desc, id desc);
@@ -161,14 +250,87 @@ create policy "admins delete items" on items
 
 -- production stages: admins can manage production stages
 create policy "admins manage production stages" on production_stages
-for all to authenticated
-using (company_id = my_company_id() and is_admin())
-with check (company_id = my_company_id() and is_admin());
+  for all to authenticated
+  using (company_id = my_company_id() and is_admin())
+  with check (company_id = my_company_id() and is_admin());
 
 -- stage history: admins can read stage history
 create policy "admins read item stage history" on item_stage_history
-for select to authenticated
-using (company_id = my_company_id() and is_admin());
+  for select to authenticated
+  using (company_id = my_company_id() and is_admin());
+
+
+alter table trips enable row level security;
+alter table trip_stops enable row level security;
+alter table route_sessions enable row level security;
+
+create policy "read company route sessions" on route_sessions
+  for select to authenticated using (company_id = my_company_id());
+create policy "create company route sessions" on route_sessions
+  for insert to authenticated
+  with check (
+    company_id = my_company_id()
+    and created_by = auth.uid()
+    and route_item_id is not null
+    and exists (
+      select 1
+      from items i
+      join item_types route_type on route_type.id = i.item_type_id
+      join item_types truck_type on truck_type.id = route_type.child_type_id
+      where i.id = route_sessions.route_item_id
+        and i.company_id = route_sessions.company_id
+        and lower(btrim(route_type.name)) = 'route'
+        and lower(btrim(truck_type.name)) = 'truck'
+    )
+  );
+
+create policy "finalize company route sessions" on route_sessions
+  for update to authenticated
+  using (company_id = my_company_id() and finalized_at is null)
+  with check (
+    company_id = my_company_id()
+    and finalized_at is not null
+    and exists (
+      select 1
+      from items i
+      join item_types route_type on route_type.id = i.item_type_id
+      join item_types truck_type on truck_type.id = route_type.child_type_id
+      where i.id = route_sessions.route_item_id
+        and i.company_id = route_sessions.company_id
+        and lower(btrim(route_type.name)) = 'route'
+        and lower(btrim(truck_type.name)) = 'truck'
+    )
+  );
+
+create policy "read company trips" on trips
+  for select to authenticated using (company_id = my_company_id());
+create policy "create company trips" on trips
+  for insert to authenticated
+  with check (
+    company_id = my_company_id()
+    and created_by = auth.uid()
+    and exists (
+      select 1 from route_sessions r
+      where r.id = trips.route_session_id and r.company_id = trips.company_id
+    )
+    and exists (
+      select 1 from items i join item_types t on t.id = i.item_type_id
+      where i.id = truck_item_id
+        and i.company_id = my_company_id()
+        and lower(btrim(t.name)) = 'truck'
+    )
+  );
+
+create policy "read company trip stops" on trip_stops
+  for select to authenticated using (
+    exists (select 1 from trips t where t.id = trip_id and t.company_id = my_company_id())
+  );
+create policy "create company trip stops" on trip_stops
+  for insert to authenticated
+  with check (
+    created_by = auth.uid()
+    and exists (select 1 from trips t where t.id = trip_id and t.company_id = my_company_id())
+  );
 
 -- =====================================================================
 -- Lab 4.1 walking skeleton: scans + public trace
@@ -181,10 +343,17 @@ create table scans (
   id          uuid primary key,
   company_id  uuid not null references companies(id) on delete cascade,
   item_id     uuid not null references items(id) on delete cascade,
+  trip_stop_id uuid references trip_stops(id) on delete set null,
   scanned_by  uuid not null references profiles(id),
   scanned_at  timestamptz not null,                -- device clock: when the QR was scanned
   received_at timestamptz not null default now()   -- server clock: when it synced
 );
+
+-- Backfill the trip-stop link for databases that created scans before trips.
+alter table scans
+  add column if not exists trip_stop_id uuid references trip_stops(id) on delete set null;
+create index if not exists scans_trip_stop_id_idx on scans (trip_stop_id);
+notify pgrst, 'reload schema';
 
 create index on scans (company_id, received_at desc);
 create index on scans (item_id, scanned_at desc);
@@ -202,11 +371,29 @@ create policy "create own scans" on scans
     company_id = my_company_id()
     and scanned_by = auth.uid()
     and exists (select 1 from items i where i.id = item_id and i.company_id = my_company_id())
+    and (
+      trip_stop_id is null
+      or exists (
+        select 1 from trip_stops s join trips t on t.id = s.trip_id
+        where s.id = trip_stop_id and t.company_id = my_company_id()
+      )
+    )
   );
 -- No update or delete policies: scans are append-only.
 
 -- Admin dashboard listens for new rows.
 alter publication supabase_realtime add table scans;
+do $$
+begin
+  if not exists (
+    select 1 from pg_publication_tables
+    where pubname = 'supabase_realtime'
+      and schemaname = 'public'
+      and tablename = 'route_sessions'
+  ) then
+    alter publication supabase_realtime add table route_sessions;
+  end if;
+end $$;
 
 -- Public, no-login view of one item for the consumer page (/trace/[itemId]).
 -- security definer so anon can call it without any table access. It returns only
@@ -237,6 +424,118 @@ $$;
 
 revoke all on function public.trace_item(uuid) from public;
 grant execute on function public.trace_item(uuid) to anon, authenticated;
+
+-- Server-side trace-map lookup; keep truck addresses out of anonymous RPC results.
+drop function if exists public.trace_stops(uuid);
+create function public.trace_stops(p_item_id uuid)
+returns table (trip_id uuid, trip_started_at timestamptz, truck_item_id uuid,
+               id uuid, label text, latitude double precision,
+               longitude double precision, recorded_at timestamptz)
+language sql stable security definer set search_path = public as $$
+  with latest_route as (
+    select r.id as route_session_id
+    from scans sc
+    join trip_stops s on s.id = sc.trip_stop_id
+    join trips t on t.id = s.trip_id
+    join route_sessions r on r.id = t.route_session_id and r.company_id = t.company_id
+    where sc.item_id = p_item_id
+      and sc.company_id = r.company_id
+      and r.finalized_at is not null
+    order by r.finalized_at desc, r.id desc
+    limit 1
+  ),
+  route_stops as (
+    select distinct on (s.id)
+           t.id as trip_id, t.started_at as trip_started_at, t.truck_item_id,
+           s.id, s.label, s.latitude, s.longitude, s.recorded_at
+    from scans sc
+    join trip_stops s on s.id = sc.trip_stop_id
+    join trips t on t.id = s.trip_id
+    join route_sessions r on r.id = t.route_session_id and r.company_id = t.company_id
+    where r.finalized_at is not null
+      and r.id = (select route_session_id from latest_route)
+      and sc.item_id = p_item_id
+      and sc.company_id = r.company_id
+    order by s.id
+  )
+  select trip_id, trip_started_at, truck_item_id, id, label,
+         latitude, longitude, recorded_at
+  from route_stops
+  order by recorded_at, trip_id
+$$;
+
+revoke all on function public.trace_stops(uuid) from public, anon, authenticated;
+grant execute on function public.trace_stops(uuid) to service_role;
+
+-- Public Route QR details. Return only recorded stop and display-label data for
+-- finalized Route items; never expose drafts or complete item field payloads.
+drop function if exists public.trace_route_item_stops(uuid);
+
+create function public.trace_route_item_stops(p_route_item_id uuid)
+returns table (
+  trip_id uuid,
+  id uuid,
+  label text,
+  latitude double precision,
+  longitude double precision,
+  recorded_at timestamptz,
+  finalized_at timestamptz,
+  scans jsonb
+)
+language sql stable security definer set search_path = public as $$
+  with shipment as (
+    select r.id, r.finalized_at, r.company_id
+    from route_sessions r
+    join items route_item on route_item.id = r.route_item_id and route_item.company_id = r.company_id
+    join item_types route_type on route_type.id = route_item.item_type_id
+    where r.route_item_id = p_route_item_id
+      and r.finalized_at is not null
+      and lower(btrim(route_type.name)) = 'route'
+    order by r.finalized_at desc, r.id desc
+    limit 1
+  )
+  select
+    t.id as trip_id,
+    s.id,
+    s.label,
+    s.latitude,
+    s.longitude,
+    s.recorded_at,
+    shipment.finalized_at,
+    coalesce((
+      select jsonb_agg(
+        jsonb_build_object(
+          'id', sc.id,
+          'label', coalesce(
+            nullif(btrim(scanned_item.data ->> 'name'), ''),
+            nullif(btrim(scanned_item.data ->> 'bin_name'), ''),
+            nullif(btrim(scanned_item.data ->> 'truck_name'), ''),
+            nullif(btrim(scanned_item.data ->> 'location'), ''),
+            nullif(btrim(scanned_item.data ->> 'location_name'), ''),
+            nullif(btrim(scanned_item.data ->> 'Name'), ''),
+            nullif(btrim(scanned_item.data ->> 'Bin Name'), ''),
+            nullif(btrim(scanned_item.data ->> 'Location Name'), ''),
+            scanned_type.name,
+            'Item'
+          ),
+          'scanned_at', sc.scanned_at
+        ) order by sc.scanned_at
+      )
+      from scans sc
+      join items scanned_item on scanned_item.id = sc.item_id
+      join item_types scanned_type on scanned_type.id = scanned_item.item_type_id
+      where sc.trip_stop_id = s.id
+        and sc.company_id = shipment.company_id
+        and scanned_item.company_id = shipment.company_id
+    ), '[]'::jsonb) as scans
+  from shipment
+  join trips t on t.route_session_id = shipment.id and t.company_id = shipment.company_id
+  join trip_stops s on s.trip_id = t.id
+  order by t.started_at, s.stop_order
+$$;
+
+revoke all on function public.trace_route_item_stops(uuid) from public, anon, authenticated;
+grant execute on function public.trace_route_item_stops(uuid) to service_role;
 
 -- ============================================================================
 -- Form builder (Sprint 2). Safe to run again on an existing project.
@@ -826,7 +1125,7 @@ grant execute on function public.team_members() to authenticated;
 -- Reports (#16 customer reports, #11 employee help). Safe to run again.
 -- ============================================================================
 
--- One inbox for admins: problems consumers report from a product's trace page,
+-- One inbox for admins: problems consumers report from an item's trace page,
 -- and help requests employees send from the field app (e.g. "I scanned the wrong
 -- bin"). Nobody writes this table directly: the two submit functions below check
 -- and fill in every column, and set_report_status() handles resolving.
@@ -856,8 +1155,8 @@ create index if not exists reports_submitted_by_created on reports (submitted_by
 alter table reports enable row level security;
 revoke all on reports from anon, authenticated;
 
--- Anyone who scanned a product's QR code (no account needed) can report a problem
--- with it. Limited to 5 reports per product per hour so the inbox can't be flooded.
+-- Anyone who scanned an item's QR code (no account needed) can report a problem
+-- with it. Limited to 5 reports per item per hour so the inbox can't be flooded.
 create or replace function public.submit_customer_report(p_item_id uuid, p_category text, p_message text, p_contact text default null)
 returns uuid language plpgsql volatile security definer set search_path = public as $$
 declare
@@ -868,7 +1167,7 @@ declare
 begin
   select company_id into v_company from items where id = p_item_id;
   if v_company is null then
-    raise exception 'That product wasn''t found.' using errcode = 'P0002';
+    raise exception 'That item wasn''t found.' using errcode = 'P0002';
   end if;
   if p_category is null or p_category not in ('quality', 'damaged', 'label', 'other') then
     raise exception 'Choose what went wrong.' using errcode = '22023';
@@ -885,7 +1184,7 @@ begin
   -- One at a time per product, so a burst of calls can't all slip under the limit.
   perform pg_advisory_xact_lock(hashtext('report:' || p_item_id::text));
   if (select count(*) from reports where item_id = p_item_id and source = 'customer' and created_at > now() - interval '1 hour') >= 5 then
-    raise exception 'This product has had a lot of reports in the last hour. Please try again later.' using errcode = 'PT429';
+    raise exception 'This item has had a lot of reports in the last hour. Please try again later.' using errcode = 'PT429';
   end if;
   insert into reports (company_id, source, item_id, category, message, contact)
   values (v_company, 'customer', p_item_id, p_category, v_message, lower(v_contact))

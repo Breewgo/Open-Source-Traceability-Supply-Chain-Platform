@@ -14,8 +14,8 @@ type Props = {
   onCreateInstance?: () => void;
   onExport?: (records: TraceEvent[]) => void;
   renderPrintAction?: (records: TraceEvent[]) => ReactNode;
-  onRecordAction?: (record: TraceEvent) => void;
-  onDeleteRecord?: (record: TraceEvent) => void;
+  onRecordAction?: (record: TraceEvent, returnFocusTo: HTMLButtonElement | null) => void;
+  onDeleteRecord?: (record: TraceEvent, returnFocusTo: HTMLButtonElement | null) => void;
   locked?: boolean;
 };
 
@@ -28,7 +28,10 @@ export default function TraceDataScreen({
   onExport, renderPrintAction, onRecordAction, onDeleteRecord, locked = false,
 }: Props) {
   const traceType = types.find((type) => type.id === selectedTypeId)?.name ?? "Uncategorized";
-  const categories = [...types, ...(records.some((record) => !record.trace_type_id) ? [{ id: "uncategorized", name: "Uncategorized" }] : [])];
+  const categories = [
+    ...types,
+    ...(records.some((record) => !record.trace_type_id) ? [{ id: "uncategorized", name: "Uncategorized" }] : []),
+  ];
   const [query, setQuery] = useState("");
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [page, setPage] = useState(1);
@@ -45,8 +48,10 @@ export default function TraceDataScreen({
   const start = (currentPage - 1) * pageSize;
   const visible = filtered.slice(start, start + pageSize);
   const selected = filtered.filter((record) => selectedIds.has(record.link_id));
-  const allSelected = visible.length > 0 && visible.every((record) => selectedIds.has(record.link_id));
-  const someSelected = visible.some((record) => selectedIds.has(record.link_id));
+
+  const pageIds = visible.map((record) => record.link_id);
+  const allSelected = pageIds.length > 0 && pageIds.every((id) => selectedIds.has(id));
+  const someSelected = pageIds.some((id) => selectedIds.has(id));
 
   function toggleRecord(id: string) {
     setSelectedIds((previous) => {
@@ -60,9 +65,9 @@ export default function TraceDataScreen({
   function togglePage() {
     setSelectedIds((previous) => {
       const next = new Set(previous);
-      for (const record of visible) {
-        if (allSelected) next.delete(record.link_id);
-        else next.add(record.link_id);
+      for (const id of pageIds) {
+        if (allSelected) next.delete(id);
+        else next.add(id);
       }
       return next;
     });
@@ -73,10 +78,11 @@ export default function TraceDataScreen({
     setPage(next);
   }
 
-  function chooseAction(button: HTMLButtonElement, run: () => void) {
-    button.closest("td")?.querySelector("button")?.focus();
+  function chooseAction(button: HTMLButtonElement, run: (returnFocusTo: HTMLButtonElement | null) => void) {
+    const returnFocusTo = button.closest("td")?.querySelector("button") ?? null;
+    returnFocusTo?.focus();
     setExpandedId(null);
-    run();
+    run(returnFocusTo);
   }
 
   return (
@@ -143,91 +149,91 @@ export default function TraceDataScreen({
       </div>
 
       <section aria-label={`${traceType} records`} className="overflow-hidden rounded-xl border border-gray-200 bg-white">
-        <div className="overflow-x-auto">
-          <table className="w-full min-w-[850px] text-left text-sm font-normal">
-            <caption className="sr-only">{traceType} trace records</caption>
-            <thead className="border-b border-gray-200 bg-gray-100 text-xs font-semibold uppercase text-gray-500">
-              <tr>
-                <th scope="col" className={cellClasses}>
-                  <input type="checkbox" aria-label="Select all records on this page"
-                    className="size-4 accent-primary" checked={allSelected} disabled={!visible.length}
-                    ref={(input) => { if (input) input.indeterminate = someSelected && !allSelected; }}
-                    onChange={togglePage} />
-                </th>
-                {["Trace ID", "Parent", "Children", "User", "Timestamp", "Location", "Actions"].map((heading) => (
-                  <th key={heading} scope="col" className={cellClasses}>{heading}</th>
-                ))}
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-gray-200">
-              {visible.map((record) => (
-                <tr key={record.link_id} className={selectedIds.has(record.link_id) ? "bg-green-50" : "bg-white"}>
-                  <td className={cellClasses}>
-                    <input type="checkbox" aria-label={`Select ${traceType} ${record.link_id}`}
-                      className="size-4 accent-primary" checked={selectedIds.has(record.link_id)}
-                      onChange={() => toggleRecord(record.link_id)} />
-                  </td>
-                  <td className={`${cellClasses} font-medium`} title={record.link_id}>{record.link_id.slice(-8)}</td>
-                  <td className={`${cellClasses} font-medium`} title={record.parent.id}>{traceItemLabel(record.parent)}</td>
-                  <td className="min-w-40 max-w-80 wrap-anywhere whitespace-normal px-4 py-4"
-                    title={record.child_item_ids.join(", ")}>
-                    {record.children.map(traceItemLabel).join(", ")}
-                  </td>
-                  <td className={cellClasses}>{record.actor_name}</td>
-                  <td className={cellClasses}>{new Date(record.linked_at).toLocaleString()}</td>
-                  <td className={cellClasses}>{record.location_name ?? "—"}</td>
-                  <td className={`${cellClasses} align-top`}>
-                    <div className="inline-flex min-w-20 flex-col items-start"
-                      onBlur={(event) => {
-                        if (expandedId === record.link_id && !event.currentTarget.contains(event.relatedTarget)) setExpandedId(null);
-                      }}
-                      onKeyDown={(event) => {
-                        if (event.key !== "Escape" || expandedId !== record.link_id) return;
-                        event.currentTarget.querySelector("button")?.focus();
-                        setExpandedId(null);
-                      }}>
-                      <Button variant="secondary" aria-label={`Actions for ${traceType} ${record.link_id}`}
-                        aria-expanded={expandedId === record.link_id}
-                        className="grid size-8 place-items-center text-lg" style={{ padding: 0 }}
-                        disabled={!onRecordAction && !onDeleteRecord}
-                        onClick={() => setExpandedId(expandedId === record.link_id ? null : record.link_id)}>⋮</Button>
-                      {expandedId === record.link_id && (
-                        <div className="mt-1 grid min-w-20 rounded-lg border border-gray-200 bg-white p-1 shadow-sm">
-                          {onRecordAction && <button type="button" className="rounded px-2 py-1.5 text-left hover:bg-gray-100"
-                            onClick={(event) => chooseAction(event.currentTarget, () => onRecordAction(record))}>Details</button>}
-                          {onDeleteRecord && <button type="button" className="rounded px-2 py-1.5 text-left text-red-700 hover:bg-gray-100"
-                            onClick={(event) => chooseAction(event.currentTarget, () => onDeleteRecord(record))}>Delete</button>}
-                        </div>
-                      )}
-                    </div>
-                  </td>
+          <div className="overflow-x-auto">
+            <table className="w-full min-w-[850px] text-left text-sm font-normal">
+              <caption className="sr-only">{traceType} trace records</caption>
+              <thead className="border-b border-gray-200 bg-gray-100 text-xs font-semibold uppercase text-gray-500">
+                <tr>
+                  <th scope="col" className={cellClasses}>
+                    <input type="checkbox" aria-label="Select all records on this page"
+                      className="size-4 accent-primary" checked={allSelected} disabled={!visible.length}
+                      ref={(input) => { if (input) input.indeterminate = someSelected && !allSelected; }}
+                      onChange={togglePage} />
+                  </th>
+                  {["Trace ID", "Parent", "Children", "User", "Timestamp", "Location", "Actions"].map((heading) => (
+                    <th key={heading} scope="col" className={cellClasses}>{heading}</th>
+                  ))}
                 </tr>
-              ))}
-              {!visible.length && (
-                <tr><td colSpan={8} className="px-6 py-12 text-center text-gray-500">
-                  {search ? "No records match your search." : !categories.length ? "No traces yet. Add a trace to get started." : `No ${traceType.toLowerCase()} records yet.`}
-                </td></tr>
-              )}
-            </tbody>
-          </table>
-        </div>
-        <footer className="flex flex-wrap items-center justify-between gap-3 border-t border-gray-200 px-6 py-4 text-sm font-normal text-gray-500">
-          <p aria-live="polite">
-            Showing {filtered.length ? start + 1 : 0}–{Math.min(start + pageSize, filtered.length)} of {filtered.length} records
-            {selected.length > 0 && ` · ${selected.length} selected`}
-          </p>
-          <nav aria-label="Records pagination" className="flex items-center gap-2">
-            <Button variant="secondary" aria-label="Previous page" disabled={currentPage === 1}
-              className="size-8" style={{ padding: 0 }}
-              onClick={() => changePage(currentPage - 1)}>‹</Button>
-            <span aria-current="page" className="grid size-8 place-items-center rounded-md bg-primary font-medium text-white">
-              {currentPage}
-            </span>
-            <Button variant="secondary" aria-label="Next page" disabled={currentPage === pageCount}
-              className="size-8" style={{ padding: 0 }}
-              onClick={() => changePage(currentPage + 1)}>›</Button>
-          </nav>
-        </footer>
+              </thead>
+              <tbody className="divide-y divide-gray-200">
+                {visible.map((record) => (
+                  <tr key={record.link_id} className={selectedIds.has(record.link_id) ? "bg-green-50" : "bg-white"}>
+                    <td className={cellClasses}>
+                      <input type="checkbox" aria-label={`Select ${traceType} ${record.link_id}`}
+                        className="size-4 accent-primary" checked={selectedIds.has(record.link_id)}
+                        onChange={() => toggleRecord(record.link_id)} />
+                    </td>
+                    <td className={`${cellClasses} font-medium`} title={record.link_id}>{record.link_id.slice(-8)}</td>
+                    <td className={`${cellClasses} font-medium`} title={record.parent.id}>{traceItemLabel(record.parent)}</td>
+                    <td className="min-w-40 max-w-80 wrap-anywhere whitespace-normal px-4 py-4"
+                      title={record.child_item_ids.join(", ")}>
+                      {record.children.map(traceItemLabel).join(", ")}
+                    </td>
+                    <td className={cellClasses}>{record.actor_name}</td>
+                    <td className={cellClasses}>{new Date(record.linked_at).toLocaleString()}</td>
+                    <td className={cellClasses}>{record.location_name ?? "—"}</td>
+                    <td className={`${cellClasses} align-top`}>
+                      <div className="inline-flex min-w-20 flex-col items-start"
+                        onBlur={(event) => {
+                          if (expandedId === record.link_id && !event.currentTarget.contains(event.relatedTarget)) setExpandedId(null);
+                        }}
+                        onKeyDown={(event) => {
+                          if (event.key !== "Escape" || expandedId !== record.link_id) return;
+                          event.currentTarget.querySelector("button")?.focus();
+                          setExpandedId(null);
+                        }}>
+                        <Button variant="secondary" aria-label={`Actions for ${traceType} ${record.link_id}`}
+                          aria-expanded={expandedId === record.link_id}
+                          className="grid size-8 place-items-center text-lg" style={{ padding: 0 }}
+                          disabled={!onRecordAction && !onDeleteRecord}
+                          onClick={() => setExpandedId(expandedId === record.link_id ? null : record.link_id)}>⋮</Button>
+                        {expandedId === record.link_id && (
+                          <div className="mt-1 grid min-w-20 rounded-lg border border-gray-200 bg-white p-1 shadow-sm">
+                            {onRecordAction && <button type="button" className="rounded px-2 py-1.5 text-left hover:bg-gray-100"
+                              onClick={(event) => chooseAction(event.currentTarget, (returnFocusTo) => onRecordAction(record, returnFocusTo))}>Details</button>}
+                            {onDeleteRecord && <button type="button" className="rounded px-2 py-1.5 text-left text-red-700 hover:bg-gray-100"
+                              onClick={(event) => chooseAction(event.currentTarget, (returnFocusTo) => onDeleteRecord(record, returnFocusTo))}>Delete</button>}
+                          </div>
+                        )}
+                      </div>
+                    </td>
+                  </tr>
+                ))}
+                {!visible.length && (
+                  <tr><td colSpan={8} className="px-6 py-12 text-center text-gray-500">
+                    {search ? "No records match your search." : !categories.length ? "No traces yet. Add a trace to get started." : `No ${traceType.toLowerCase()} records yet.`}
+                  </td></tr>
+                )}
+              </tbody>
+            </table>
+          </div>
+          <footer className="flex flex-wrap items-center justify-between gap-3 border-t border-gray-200 px-6 py-4 text-sm font-normal text-gray-500">
+            <p aria-live="polite">
+              Showing {filtered.length ? start + 1 : 0}–{Math.min(start + pageSize, filtered.length)} of {filtered.length} records
+              {selected.length > 0 && ` · ${selected.length} selected`}
+            </p>
+            <nav aria-label="Records pagination" className="flex items-center gap-2">
+              <Button variant="secondary" aria-label="Previous page" disabled={currentPage === 1}
+                className="size-8" style={{ padding: 0 }}
+                onClick={() => changePage(currentPage - 1)}>‹</Button>
+              <span aria-current="page" className="grid size-8 place-items-center rounded-md bg-primary font-medium text-white">
+                {currentPage}
+              </span>
+              <Button variant="secondary" aria-label="Next page" disabled={currentPage === pageCount}
+                className="size-8" style={{ padding: 0 }}
+                onClick={() => changePage(currentPage + 1)}>›</Button>
+            </nav>
+          </footer>
       </section>
     </main>
   );

@@ -10,14 +10,22 @@ import { qrSvgDataUrl } from "@/lib/qrImage";
 jest.mock("@/lib/qrImage", () => ({ qrSvgDataUrl: jest.fn(jest.requireActual("@/lib/qrImage").qrSvgDataUrl) }));
 
 const BIN = { id: "type-bin", name: "Bin" };
+const ROUTE = { id: "type-route", name: "Route" };
 const BIN_FIELDS = [
   { key: "harvest_date", label: "Harvest Date", field_type: "date", options: [], required: true, is_public: true },
   { key: "weight_lbs", label: "Weight (lbs)", field_type: "number", options: [], required: false, is_public: false },
   { key: "variety", label: "Variety", field_type: "select", options: ["Wonderful", "Granada"], required: false, is_public: true },
 ];
+const ROUTE_FIELDS = [
+  { key: "route_name", label: "Route Name", field_type: "text", options: [], required: true, is_public: false },
+];
 
 // Fake Supabase: item types, field definitions, and an items table.
-function fakeClient({ insertError = null as null | { message: string }, loseResponse = false } = {}) {
+function fakeClient({
+  insertError = null as null | { message: string },
+  loseResponse = false,
+  fieldDefinitions = BIN_FIELDS,
+} = {}) {
   const inserted: Record<string, unknown>[] = [];
   const attempts: Record<string, unknown>[] = [];
   const queries: string[] = [];
@@ -34,7 +42,7 @@ function fakeClient({ insertError = null as null | { message: string }, loseResp
         maybeSingle: () => Promise.resolve({
           data: inserted.find((row) => Object.entries(filters).every(([key, value]) => row[key] === value)) ?? null, error: null,
         }),
-        order: () => Promise.resolve({ data: table === "item_types" ? [BIN] : BIN_FIELDS, error: null }),
+        order: () => Promise.resolve({ data: table === "item_types" ? [BIN] : fieldDefinitions, error: null }),
         insert: (row: Record<string, unknown>) => {
           attempts.push(row);
           if (inserted.some(({ id }) => id === row.id)) {
@@ -158,4 +166,25 @@ it("registers items for employees without generating or rendering printable QR l
   expect(screen.queryByRole("button", { name: /print|qr code/i })).toBeNull();
   expect(screen.getByRole("link", { name: "View consumer page" }).getAttribute("href"))
     .toBe(`https://x/trace/${client.inserted[0].id}`);
+});
+
+it("registers Route items with a printable QR for their consumer shipment page", async () => {
+  jest.mocked(qrSvgDataUrl).mockClear();
+  const client = fakeClient({ fieldDefinitions: ROUTE_FIELDS });
+  const onRegistered = jest.fn();
+  render(<RegisterItem client={client as never} userId="admin" companyId="c1" canPrintLabels
+    dialog={{ type: ROUTE, onRegistered, onClose: jest.fn() }} />);
+
+  fireEvent.change(await screen.findByLabelText(/Route Name/), { target: { value: "Merced delivery" } });
+  fireEvent.click(screen.getByRole("button", { name: "Register Route item and create QR code" }));
+
+  expect(await screen.findByText("Route item registered")).toBeTruthy();
+  expect(client.inserted[0]).toMatchObject({ item_type_id: ROUTE.id, data: { route_name: "Merced delivery" } });
+  expect(screen.getByText(/Choose this Route item in Shipping route/)).toBeTruthy();
+  expect(screen.getByRole("img", { name: /QR code for Route/ })).toBeTruthy();
+  expect(screen.getByRole("link", { name: "consumer shipment page" }).getAttribute("href"))
+    .toBe(`http://localhost/trace/${client.inserted[0].id}`);
+  expect(screen.getByRole("button", { name: "Print label" })).toBeTruthy();
+  expect(qrSvgDataUrl).toHaveBeenCalledWith(`http://localhost/trace/${client.inserted[0].id}`);
+  expect(onRegistered).toHaveBeenCalledTimes(1);
 });

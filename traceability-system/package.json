@@ -1,6 +1,6 @@
 {
   "name": "traceability-system",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "private": true,
   "engines": {
     "node": ">=22"
@@ -17,6 +17,7 @@
     "qr": "node scripts/make-test-qr.mjs"
   },
   "dependencies": {
+    "@react-leaflet/core": "^3.0.0",
     "@serwist/turbopack": "^9.5.13",
     "@supabase/supabase-js": "^2.118.0",
     "esbuild": "^0.28.2",
@@ -51,5 +52,11 @@
     "jest-environment-jsdom": "^30.5.2",
     "tailwindcss": "^4",
     "typescript": "^5"
+  },
+  "allowScripts": {
+    "@parcel/watcher@2.6.0": true,
+    "@swc/core@1.16.13": true,
+    "unrs-resolver@1.12.2": true,
+    "esbuild@0.28.2": true
   }
 }

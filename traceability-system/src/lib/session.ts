@@ -81,5 +81,7 @@ export function homePathFor(profile: Pick<Profile, "role"> | null) {
 
 export async function signOut(client: SupabaseClient | null = supabase) {
   writeCachedProfile(null);
-  await client?.auth.signOut();
+  // Only this browser. Supabase's default ("global") ends every session for the account,
+  // so one person signing out of a shared login signed everyone else out too.
+  await client?.auth.signOut({ scope: "local" });
 }

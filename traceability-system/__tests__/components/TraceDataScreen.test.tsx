@@ -99,8 +99,8 @@ it("wires each action and keeps unavailable actions disabled", () => {
   expect(add).toHaveBeenCalledTimes(1);
   expect(remove).toHaveBeenCalledTimes(1);
   expect(create).toHaveBeenCalledTimes(1);
-  expect(details).toHaveBeenCalledWith(seven[0]);
-  expect(deleteRecord).toHaveBeenCalledWith(seven[0]);
+  expect(details).toHaveBeenCalledWith(seven[0], actions);
+  expect(deleteRecord).toHaveBeenCalledWith(seven[0], actions);
 });
 
 it("explains an empty company without displaying hardcoded trace categories", () => {

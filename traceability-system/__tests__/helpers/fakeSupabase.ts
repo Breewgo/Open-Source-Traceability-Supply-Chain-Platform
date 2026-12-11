@@ -1,19 +1,34 @@
-// Stands in for the Supabase client in sync tests. It keeps rows like the real
-// scans table: upsert with ignoreDuplicates is INSERT ... ON CONFLICT (id) DO NOTHING.
+// Stands in for the Supabase client in sync tests. Upserts with ignoreDuplicates
+// behave like INSERT ... ON CONFLICT (id) DO NOTHING; other upserts replace rows.
 // respond(row, callNumber) can return an error or throw to simulate failures.
-import type { ScanRow, ScansClient } from "@/lib/syncScans";
+import type { ScansClient } from "@/lib/syncScans";
 
 type Err = { code?: string; message: string };
 type Outcome = null | Err | { storeThenError: Err };
+type FakeRow = { id: string };
 
-export function fakeSupabase({ respond = (() => null) as (row: ScanRow, call: number) => Outcome | Promise<Outcome> } = {}) {
-  const rows = new Map<string, ScanRow>();
-  const calls: { table: string; row: ScanRow; options: { onConflict: string; ignoreDuplicates: boolean } }[] = [];
+function isFakeRow(row: object): row is FakeRow {
+  return "id" in row && typeof row.id === "string";
+}
+
+export function fakeSupabase({
+  respond = () => null,
+}: {
+  respond?: (row: FakeRow, call: number) => Outcome | Promise<Outcome>;
+} = {}) {
+  const rows = new Map<string, FakeRow>();
+  const calls: {
+    table: string;
+    operation: "upsert" | "update";
+    row: FakeRow;
+    options?: { onConflict: string; ignoreDuplicates: boolean };
+  }[] = [];
   const client: ScansClient = {
     from(table) {
       return {
         async upsert(row, options) {
-          calls.push({ table, row, options });
+          if (!isFakeRow(row)) throw new Error("Expected an upsert row with an id.");
+          calls.push({ table, operation: "upsert", row, options });
           const outcome = await respond(row, calls.length);
           if (outcome && "storeThenError" in outcome) {
             // The server saved it but the reply never arrived.
@@ -22,10 +37,27 @@ export function fakeSupabase({ respond = (() => null) as (row: ScanRow, call: nu
           }
           if (outcome) return { error: outcome };
           if (!(options.ignoreDuplicates && rows.has(row.id))) {
-            if (rows.has(row.id)) return { error: { code: "23505", message: "duplicate key" } };
             rows.set(row.id, row);
           }
           return { error: null };
+        },
+        update(row) {
+          return {
+            async eq(_column, id) {
+              const update = { ...row, id };
+              calls.push({ table, operation: "update", row: update });
+              const outcome = await respond(update, calls.length);
+              if (outcome && "storeThenError" in outcome) {
+                const existing = rows.get(id);
+                if (existing) rows.set(id, { ...existing, ...row, id });
+                return { error: outcome.storeThenError };
+              }
+              if (outcome) return { error: outcome };
+              const existing = rows.get(id);
+              if (existing) rows.set(id, { ...existing, ...row, id });
+              return { error: null };
+            },
+          };
         },
       };
     },

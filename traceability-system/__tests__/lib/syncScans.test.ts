@@ -4,8 +4,8 @@
 import "../helpers/jsdomGlobals";
 import "fake-indexeddb/auto";
 import { clearTraces } from "../../lib/database.js";
-import { newScan, scanQueue as queue, type QueuedScan } from "@/lib/scanQueue";
-import { syncScans, syncScansOnce, toRow } from "@/lib/syncScans";
+import { newRouteSession, newScan, newTrip, newTripStop, scanQueue as queue, type QueuedScan } from "@/lib/scanQueue";
+import { syncScans, syncScansOnce, toRow, toTripRow, toRouteSessionRow } from "@/lib/syncScans";
 import { fakeSupabase } from "../helpers/fakeSupabase";
 
 const online = () => true;
@@ -26,14 +26,232 @@ beforeEach(() => clearTraces());
 
 describe("toRow", () => {
   it("sends only the scans table's columns", () => {
-    const scan = newScan({ itemId: "i", userId: "u", companyId: "c" });
-    expect(Object.keys(toRow({ ...scan, attempts: 3, last_error: "x" })).sort()).toEqual(
-      ["company_id", "id", "item_id", "scanned_at", "scanned_by"]
+    const scan = newScan({ itemId: "i", userId: "u", companyId: "c", tripStopId: "stop-1" });
+    const row = toRow({ ...scan, attempts: 3, last_error: "x" });
+    expect(Object.keys(row).sort()).toEqual(
+      ["company_id", "id", "item_id", "scanned_at", "scanned_by", "trip_stop_id"]
     );
+    expect(row.trip_stop_id).toBe("stop-1");
+  });
+});
+
+it("includes the route session on synced trips", () => {
+  const trip = newTrip({
+    truckItemId: "truck-1",
+    userId: "user-1",
+    companyId: "co-1",
+    routeSessionId: "route-1",
+  });
+
+  expect(toTripRow(trip)).toEqual({
+    id: trip.id,
+    route_session_id: "route-1",
+    company_id: "co-1",
+    truck_item_id: "truck-1",
+    created_by: "user-1",
+    started_at: trip.started_at,
+  });
+});
+
+it("syncs a route session's Route item but omits device-only queue ownership", () => {
+  const route = {
+    ...newRouteSession({
+      userId: "user-1",
+      companyId: "co-1",
+      routeItemId: "route-item-1",
+      now: new Date("2026-10-22T20:00:00Z"),
+    }),
+    queued_by: "user-2",
+  };
+
+  expect(toRouteSessionRow(route)).toEqual({
+    id: route.id,
+    company_id: "co-1",
+    route_item_id: "route-item-1",
+    created_by: "user-1",
+    started_at: "2026-10-22T20:00:00.000Z",
+    finalized_at: null,
   });
 });
 
 describe("syncScans", () => {
+  it("keeps active route sessions local and uploads finalization after their stops and scans", async () => {
+    const route = newRouteSession({ userId: "user-1", companyId: "co-1", routeItemId: "route-item-1" });
+    const trip = newTrip({
+      truckItemId: "truck-1",
+      userId: "user-1",
+      companyId: "co-1",
+      routeSessionId: route.id,
+    });
+    const stop = newTripStop({ tripId: trip.id, order: 1, label: "Farm", userId: "user-1" });
+    const scan = newScan({
+      itemId: "bin-1",
+      userId: "user-1",
+      companyId: "co-1",
+      tripStopId: stop.id,
+    });
+    await queue.enqueueRouteSession(route);
+    await queue.enqueueTrip(trip);
+    await queue.enqueueStop(stop);
+    await queue.enqueue(scan);
+    const client = fakeSupabase();
+
+    await syncScans({ queue, client, isOnline: online });
+
+    expect(client.calls.map((call) => call.table)).toEqual([
+      "route_sessions",
+      "trips",
+      "trip_stops",
+      "scans",
+    ]);
+    expect(client.calls[0].options).toEqual({ onConflict: "id", ignoreDuplicates: true });
+    expect(await queue.listRouteSessions()).toHaveLength(1);
+    expect(await queue.listTrips()).toHaveLength(0);
+
+    const finalizedAt = new Date().toISOString();
+    await queue.finalizeRouteSession(route.id, finalizedAt);
+    await syncScans({ queue, client, isOnline: online });
+
+    expect(client.calls[4]).toMatchObject({
+      table: "route_sessions",
+      row: { id: route.id, finalized_at: null },
+      options: { onConflict: "id", ignoreDuplicates: true },
+    });
+    expect(client.calls[5]).toMatchObject({
+      table: "route_sessions",
+      row: { id: route.id, finalized_at: finalizedAt },
+      options: { onConflict: "id", ignoreDuplicates: false },
+    });
+    expect(await queue.listRouteSessions()).toHaveLength(0);
+  });
+
+  it("syncs coworker trips and finalizes an existing shared session without reinserting it", async () => {
+    const route = {
+      ...newRouteSession({ userId: "user-1", companyId: "co-1", routeItemId: "route-item-1" }),
+      queued_by: "user-2",
+    };
+    const trip = newTrip({
+      truckItemId: "truck-1",
+      userId: "user-2",
+      companyId: "co-1",
+      routeSessionId: route.id,
+    });
+    const stop = newTripStop({ tripId: trip.id, order: 1, label: "Farm", userId: "user-2" });
+    const scan = newScan({
+      itemId: "bin-1",
+      userId: "user-2",
+      companyId: "co-1",
+      tripStopId: stop.id,
+    });
+    await queue.enqueueRouteSession(route);
+    await queue.enqueueTrip(trip);
+    await queue.enqueueStop(stop);
+    await queue.enqueue(scan);
+    const finalizedAt = new Date().toISOString();
+    await queue.finalizeRouteSession(route.id, finalizedAt);
+    const client = fakeSupabase();
+    client.rows.set(route.id, toRouteSessionRow(route));
+
+    await syncScans({ queue, client, isOnline: online });
+
+    expect(client.calls.map(({ table, operation }) => [table, operation])).toEqual([
+      ["trips", "upsert"],
+      ["trip_stops", "upsert"],
+      ["scans", "upsert"],
+      ["route_sessions", "update"],
+    ]);
+    expect(client.calls.at(-1)?.row).toMatchObject({ id: route.id, finalized_at: finalizedAt });
+    expect(client.rows.get(route.id)).toMatchObject({ finalized_at: finalizedAt, created_by: "user-1" });
+    expect(await queue.listRouteSessions()).toHaveLength(0);
+  });
+
+  it("keeps a finalized route unpublished when trip upload loses its connection", async () => {
+    const route = newRouteSession({ userId: "user-1", companyId: "co-1", routeItemId: "route-item-1" });
+    const trip = newTrip({
+      truckItemId: "truck-1",
+      userId: "user-1",
+      companyId: "co-1",
+      routeSessionId: route.id,
+    });
+    const stop = newTripStop({ tripId: trip.id, order: 1, label: "Farm", userId: "user-1" });
+    const scan = newScan({
+      itemId: "bin-1",
+      userId: "user-1",
+      companyId: "co-1",
+      tripStopId: stop.id,
+    });
+    await queue.enqueueRouteSession(route);
+    await queue.enqueueTrip(trip);
+    await queue.enqueueStop(stop);
+    await queue.enqueue(scan);
+    const finalizedAt = new Date().toISOString();
+    await queue.finalizeRouteSession(route.id, finalizedAt);
+
+    let dropConnection = true;
+    const client = fakeSupabase({
+      respond: (_row, call) => {
+        if (call === 2 && dropConnection) {
+          dropConnection = false;
+          return NETWORK_ERROR;
+        }
+        return null;
+      },
+    });
+
+    const firstSync = await syncScans({ queue, client, isOnline: online });
+
+    expect(firstSync.failed).toBe(1);
+    expect(client.calls.map((call) => call.table)).toEqual(["route_sessions", "trips"]);
+    expect(client.rows.get(route.id)).toMatchObject({ finalized_at: null });
+    expect(await queue.listRouteSessions()).toHaveLength(1);
+
+    await syncScans({ queue, client, isOnline: online });
+
+    expect(client.calls.slice(2).map((call) => call.table)).toEqual([
+      "route_sessions",
+      "trips",
+      "trip_stops",
+      "scans",
+      "route_sessions",
+    ]);
+    expect(client.calls[6].row).toMatchObject({ id: route.id, finalized_at: finalizedAt });
+    expect(client.rows.get(route.id)).toMatchObject({ finalized_at: finalizedAt });
+    expect(await queue.listRouteSessions()).toHaveLength(0);
+  });
+
+  it("uploads the trip and stops before scans that reference them", async () => {
+    const trip = newTrip({ truckItemId: "truck-1", userId: "user-1", companyId: "co-1" });
+    const stop = newTripStop({
+      tripId: trip.id,
+      order: 1,
+      label: "Farm",
+      latitude: 38.5,
+      longitude: -121.4,
+      userId: "user-1",
+    });
+    const scan = newScan({
+      itemId: "bin-1",
+      userId: "user-1",
+      companyId: "co-1",
+      tripStopId: stop.id,
+    });
+    await queue.enqueueTrip(trip);
+    await queue.enqueueStop(stop);
+    await queue.enqueue(scan);
+    const client = fakeSupabase();
+
+    const result = await syncScans({ queue, client, isOnline: online });
+
+    expect(result).toEqual({ synced: 3, failed: 0, skipped: false });
+    expect(client.calls.map((call) => call.table)).toEqual(["trips", "trip_stops", "scans"]);
+    expect(client.calls[1].row).toMatchObject({
+      label: "Farm",
+      latitude: 38.5,
+      longitude: -121.4,
+    });
+    expect(client.calls[2].row).toMatchObject({ id: scan.id, trip_stop_id: stop.id });
+  });
+
   it("uploads every queued scan with its device id and empties the queue", async () => {
     const scans = await queueScans(3);
     const client = fakeSupabase();

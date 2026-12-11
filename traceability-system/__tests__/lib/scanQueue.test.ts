@@ -4,7 +4,7 @@
 import "../helpers/jsdomGlobals";
 import "fake-indexeddb/auto";
 import { addTrace, clearTraces, getTrace } from "../../lib/database.js";
-import { newScan, scanQueue, scanQueueFor } from "@/lib/scanQueue";
+import { newRouteSession, newScan, scanQueue, scanQueueFor } from "@/lib/scanQueue";
 
 const scanAt = (iso: string) => newScan({ itemId: "item-1", userId: "user-1", companyId: "co-1", now: new Date(iso) });
 
@@ -21,6 +21,7 @@ describe("newScan", () => {
       scanned_at: "2026-10-22T20:00:00.000Z",
       attempts: 0,
       last_error: null,
+      trip_stop_id: null,
     });
   });
 });
@@ -56,6 +57,14 @@ describe("scan queue (on lib/database.js)", () => {
     expect((await scanQueueFor("user-2").list()).map((s) => s.id)).toEqual([theirs.id]);
     expect(await scanQueueFor("user-3").count()).toBe(0);
     expect(await scanQueue.count()).toBe(2); // nobody's scans are thrown away
+  });
+
+  it("lets a coworker queue finalization for a shared route session", async () => {
+    const shared = { ...newRouteSession({ userId: "user-1", companyId: "co-1", routeItemId: "route-item" }), queued_by: "user-2" };
+    await scanQueue.enqueueRouteSession(shared);
+
+    expect(await scanQueueFor("user-1").listRouteSessions()).toHaveLength(0);
+    expect(await scanQueueFor("user-2").listRouteSessions()).toEqual([shared]);
   });
 
   it("still reports other storage errors", async () => {
