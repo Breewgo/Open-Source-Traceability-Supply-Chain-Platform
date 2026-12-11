@@ -1,19 +1,10 @@
-import { geocodeAddress, type GeocodeAddress } from "@/lib/geocodeAddress";
+import { addressOptions, addressStopLabel } from "@/lib/address";
+import { geocodeAddress } from "@/lib/geocodeAddress";
 import { parseItemId } from "@/lib/qr";
 import { bearerToken, createAdminClient } from "@/lib/supabaseAdmin";
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null;
-}
-
-function readAddress(input: unknown): GeocodeAddress {
-  if (!isRecord(input)) return {};
-  const address: GeocodeAddress = {};
-  for (const key of ["street", "city", "state", "postal", "country"] as const) {
-    const value = input[key];
-    if (typeof value === "string" && value.trim()) address[key] = value.trim();
-  }
-  return address;
 }
 
 export async function POST(request: Request) {
@@ -77,8 +68,24 @@ export async function POST(request: Request) {
     return Response.json({ message: "This item is not a truck." }, { status: 400 });
   }
 
+  const { data: fields, error: fieldsError } = await admin.from("field_definitions")
+    .select("key, label").eq("item_type_id", truck.item_type_id).eq("field_type", "address");
+  if (fieldsError) {
+    console.error("Unable to load configured truck addresses.", fieldsError);
+    return Response.json({ message: "Unable to load addresses for this truck." }, { status: 500 });
+  }
+  const choices = addressOptions(truck.data, fields ?? []);
+  const addressKey = isRecord(input) ? input.addressKey : undefined;
+  const selected = typeof addressKey === "string"
+    ? choices.find(({ key }) => key === addressKey)
+    : addressKey === undefined && choices.length === 1 ? choices[0] : undefined;
+  if (!selected) {
+    return Response.json({ message: "Choose a filled-in Address field on this truck." }, { status: 400 });
+  }
+
   try {
-    return Response.json(await geocodeAddress(readAddress(truck.data)));
+    const coordinates = await geocodeAddress(selected.address);
+    return Response.json({ ...coordinates, label: addressStopLabel(selected) });
   } catch (error) {
     console.error("Unable to geocode route stop at scan time.", error);
     return Response.json({ message: "Coordinates could not be found for this stop." }, { status: 502 });

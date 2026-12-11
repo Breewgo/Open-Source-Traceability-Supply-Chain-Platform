@@ -32,11 +32,15 @@ jest.mock("@/lib/routeItems", () => ({
   })),
 }));
 
-function truckClient(typeName = "Truck") {
+function truckClient(typeName = "Truck", includeSecondAddress = false) {
   const data = new Map([
-    [TRUCK_A, { location: "UC Merced", street: "5200 N Lake Rd", city: "Merced" }],
-    [TRUCK_B, { location: "UCSC", street: "1156 High St", city: "Santa Cruz" }],
+    [TRUCK_A, {
+      receiving_gate: { name: "UC Merced", street: "5200 N Lake Rd", city: "Merced" },
+      ...(includeSecondAddress ? { overnight: { postal: "95340" } } : {}),
+    }],
+    [TRUCK_B, { receiving_gate: { name: "UCSC", street: "1156 High St", city: "Santa Cruz" } }],
   ]);
+  const definitions = [{ key: "receiving_gate", label: "Primary receiving gate" }, { key: "overnight", label: "Overnight parking" }];
   const client = {
     auth: {
       getSession: async () => ({ data: { session: { access_token: "access-token" } }, error: null }),
@@ -52,7 +56,12 @@ function truckClient(typeName = "Truck") {
               if (table === "item_types") {
                 return { single: async () => ({ data: { name: typeName }, error: null }) };
               }
-              return Promise.resolve({ data: [], error: null });
+              return {
+                eq(column: string, fieldType: string) {
+                  expect([table, column, fieldType]).toEqual(["field_definitions", "field_type", "address"]);
+                  return { order: async () => ({ data: definitions, error: null }) };
+                },
+              };
             },
           };
         },
@@ -80,10 +89,12 @@ afterEach(() => {
 });
 
 beforeEach(() => {
-  global.fetch = jest.fn().mockResolvedValue({
-    ok: true,
-    json: async () => ({ latitude: 37.36, longitude: -120.42 }),
-  }) as typeof fetch;
+  global.fetch = jest.fn(async (_url: RequestInfo | URL, init?: RequestInit) => {
+    if (typeof init?.body !== "string") throw new Error("Expected a JSON geocoding request.");
+    const { truckItemId, addressKey } = JSON.parse(init.body);
+    const label = addressKey === "overnight" ? "Overnight parking" : truckItemId === TRUCK_A ? "UC Merced" : "UCSC";
+    return { ok: true, json: async () => ({ latitude: 37.36, longitude: -120.42, label }) } as Response;
+  });
 });
 
 it("accepts a normalized truck type and records locations and scans through route finalization", async () => {
@@ -121,12 +132,39 @@ it("accepts a normalized truck type and records locations and scans through rout
     expect.objectContaining({
       method: "POST",
       headers: expect.objectContaining({ Authorization: "Bearer access-token" }),
-      body: JSON.stringify({ truckItemId: TRUCK_A }),
+      body: JSON.stringify({ truckItemId: TRUCK_A, addressKey: "receiving_gate" }),
     })
   );
   expect(scans).toHaveLength(2);
   expect(scans[0].trip_stop_id).not.toBe(scans[1].trip_stop_id);
   expect(onQueued).toHaveBeenCalled();
+});
+
+it("asks which populated address to use and records only the one the employee chooses", async () => {
+  const queue = memoryQueue();
+  render(<TruckRouteScanner active client={truckClient("Truck", true)} userId="user-1" companyId="co-1"
+    queue={queue} pendingCount={0} online onQueued={jest.fn()} onBack={jest.fn()} />);
+  await chooseRouteItem();
+  fireEvent.click(screen.getByRole("button", { name: "Start shipment" }));
+  await act(async () => showToCamera(TRUCK_A));
+  expect(screen.getByRole("group", { name: "Choose a stop address" })).toBeTruthy();
+  expect(await queue.listStops()).toEqual([]);
+  expect(global.fetch).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: "Cancel address selection" }));
+  expect(screen.queryByRole("group", { name: "Choose a stop address" })).toBeNull();
+  expect(await queue.listStops()).toEqual([]);
+
+  fireEvent.click(screen.getByRole("button", { name: "Start shipment" }));
+  await act(async () => showToCamera(TRUCK_A));
+  await act(async () => fireEvent.click(screen.getByRole("button", { name: /Overnight parking/ })));
+  expect(global.fetch).toHaveBeenCalledTimes(1);
+  expect(global.fetch).toHaveBeenCalledWith("/api/trace/coordinates", expect.objectContaining({
+    body: JSON.stringify({ truckItemId: TRUCK_A, addressKey: "overnight" }),
+  }));
+  expect(await queue.listStops()).toEqual([
+    expect.objectContaining({ label: "Overnight parking", latitude: 37.36, longitude: -120.42 }),
+  ]);
+  expect(screen.queryByRole("group", { name: "Choose a stop address" })).toBeNull();
 });
 
 it("restores the active stop and unsaved scans after the scanner unmounts", async () => {

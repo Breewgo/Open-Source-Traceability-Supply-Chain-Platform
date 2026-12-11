@@ -103,6 +103,11 @@ Keep the editing functions in place on an app rollback. They recognize a device'
 original submission after an admin corrects the trace. The editing migration uses the
 existing tables and columns.
 
+For the **Address** field type, run the complete **Address fields** section of
+`schema.sql` before deploying. It extends the allowed field types. For an existing
+Truck type, add an Address field and fill it in on the Truck records you use for new
+shipments. Previously recorded stops keep their saved names and coordinates.
+
 ### Scripts
 
 | Command | What it does |
@@ -272,9 +277,17 @@ After one online login, reopening the app with no signal still signs you in.
 
 ## Traceability route
 
-Trucks are registered with the location that they will arrive at and are scanned upon arrival. 
-Within the QR code scanning screen there is an option to start a trip. Upon starting a trip, the employee may scan any number of trucks to add their locations to the trip. When a trip ends a new route is added to shipments where the traceability route can be observed within the consumer page.
-Upon scanning a truck, the arrival location's address, name, and a timestamp of when the scan occured are taken. The location's address is then converted into geocoordinates, longitude and latitude, through Nominatim. These coordinates are accessed by Leaflet and OSRM to place designated markers on the traceability route and draw the route on the consumer page. 
+1. In **Object Data**, edit the **Truck** object type. Add a field, choose **Address**
+   as its type, and give it a label such as **Drop-off**. The route finds the field by
+   type, so any label works.
+2. Register or edit a Truck item and fill in its address. The optional stop name
+   appears on the consumer page. Alternatively, the app uses the city and region
+   when available, or the field label.
+3. Select a Route item in **Shipping route**, then scan the Truck QR. One populated
+   Address is selected automatically. For multiple addresses, choose the one for
+   this stop.
+4. Scan the items at the stop and finalize the shipment. The public Route page
+   shows synced stops using the names, times, and coordinates recorded at scan time.
 
 ## Consumer page
 

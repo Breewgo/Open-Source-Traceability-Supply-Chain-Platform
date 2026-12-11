@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import Button from "@/components/ButtonMobile";
 import { ErrorText, Input, Label, Muted } from "@/components/ui";
+import { addressOptions, addressStopLabel, formatAddress, type AddressOption } from "@/lib/address";
 import { newRouteSession, newScan, newTrip, newTripStop, type QueuedScan, type QueuedTrip, type QueuedTripStop, type ScanQueue } from "@/lib/scanQueue";
 import { parseItemId } from "@/lib/qr";
 import { fetchRouteItems, fetchRouteShipment, type RouteItemOption } from "@/lib/routeItems";
@@ -24,8 +25,8 @@ type Props = {
   onQueued: () => void;
   onBack: () => void;
 };
-type ItemField = { key: string; label: string };
-type StopCoordinates = { latitude: number; longitude: number };
+type GeocodedStop = { latitude: number; longitude: number; label: string };
+type TruckAddresses = { truckId: string; options: AddressOption[] };
 type RouteDraft = {
   routeSessionId: string;
   trip: QueuedTrip | null;
@@ -102,24 +103,7 @@ function isRouteItemOption(value: unknown): value is RouteItemOption {
     typeof value.session.createdBy === "string";
 }
 
-function readLocationName(data: unknown, fields: ItemField[] = []) {
-  if (typeof data !== "object" || data === null) return "";
-  const values = data as Record<string, unknown>;
-  const field = fields.find(
-    (candidate) =>
-      ["location", "location_name"].includes(candidate.key.trim().toLowerCase()) ||
-      candidate.label.trim().toLowerCase() === "location name"
-  );
-  return [
-    values.location,
-    values.location_name,
-    values["Location Name"],
-    field ? values[field.key] : undefined,
-    field ? values[field.label] : undefined,
-  ].find((value): value is string => typeof value === "string" && value.trim().length > 0)?.trim() ?? "";
-}
-
-async function geocodeStop(client: SupabaseClient, truckItemId: string): Promise<StopCoordinates> {
+async function geocodeStop(client: SupabaseClient, truckItemId: string, addressKey: string): Promise<GeocodedStop> {
   const { data: sessionData, error: sessionError } = await client.auth.getSession();
   if (sessionError) throw new Error(sessionError.message);
   if (!sessionData.session) throw new Error("Sign in again to record stop coordinates.");
@@ -130,7 +114,7 @@ async function geocodeStop(client: SupabaseClient, truckItemId: string): Promise
       Authorization: `Bearer ${sessionData.session.access_token}`,
       "Content-Type": "application/json",
     },
-    body: JSON.stringify({ truckItemId }),
+    body: JSON.stringify({ truckItemId, addressKey }),
   });
   if (!response.ok) throw new Error(`Stop geocoding failed with HTTP ${response.status}.`);
 
@@ -140,11 +124,13 @@ async function geocodeStop(client: SupabaseClient, truckItemId: string): Promise
     typeof result.latitude !== "number" ||
     !Number.isFinite(result.latitude) ||
     typeof result.longitude !== "number" ||
-    !Number.isFinite(result.longitude)
+    !Number.isFinite(result.longitude) ||
+    typeof result.label !== "string" ||
+    !result.label.trim()
   ) {
     throw new Error("Stop geocoding returned invalid coordinates.");
   }
-  return { latitude: result.latitude, longitude: result.longitude };
+  return { latitude: result.latitude, longitude: result.longitude, label: result.label };
 }
 
 function subscribe(onChange: () => void) {
@@ -189,10 +175,12 @@ export default function TruckRouteScanner({
   const [manualId, setManualId] = useState("");
   const [pickingTruck, setPickingTruck] = useState(false);
   const [loadingTruck, setLoadingTruck] = useState(false);
+  const [truckAddresses, setTruckAddresses] = useState<TruckAddresses | null>(null);
   const [saving, setSaving] = useState(false);
   const [finalizing, setFinalizing] = useState(false);
   const loadingRef = useRef(false);
   const pickingRef = useRef(false);
+  const choosingAddress = useRef(false);
   const lastTruckId = useRef<string | null>(null);
   const tripRef = useRef<QueuedTrip | null>(null);
   const stopRef = useRef<QueuedTripStop | null>(null);
@@ -446,10 +434,12 @@ export default function TruckRouteScanner({
 
   function cancelTruckSelection() {
     pickingRef.current = false;
+    choosingAddress.current = false;
     setPickingTruck(false);
+    setTruckAddresses(null);
   }
 
-  const addTruck = useCallback(async (id: string) => {
+  const addTruck = useCallback(async (id: string, addressKey?: string) => {
     if (loadingRef.current) return;
     loadingRef.current = true;
     setLoadingTruck(true);
@@ -471,26 +461,27 @@ export default function TruckRouteScanner({
         throw new Error("This QR code does not belong to a truck.");
       }
 
-      let locationName = readLocationName(truck.data);
-      if (!locationName) {
-        const { data: fields, error: fieldsError } = await client
-          .from("field_definitions")
-          .select("key, label")
-          .eq("item_type_id", truck.item_type_id);
-        if (fieldsError) throw new Error(fieldsError.message);
-        locationName = readLocationName(truck.data, (fields ?? []) as ItemField[]);
+      const { data: fields, error: fieldsError } = await client.from("field_definitions")
+        .select("key, label").eq("item_type_id", truck.item_type_id).eq("field_type", "address")
+        .order("sort_order");
+      if (fieldsError) throw new Error(fieldsError.message);
+      const options = addressOptions(truck.data, fields ?? []);
+      if (!addressKey && options.length > 1) {
+        choosingAddress.current = true;
+        setTruckAddresses({ truckId: id, options });
+        return;
       }
-      if (!locationName) {
-        throw new Error('No location name was found in the truck item data (expected the "location" / "Location Name" field).');
-      }
+      const selected = addressKey ? options.find(({ key }) => key === addressKey) : options[0];
+      if (!selected) throw new Error("Fill in an Address field on this Truck before recording a stop.");
 
       const recordedAt = new Date();
-      let coordinates: StopCoordinates | null = null;
+      let coordinates: GeocodedStop | null = null;
       try {
-        coordinates = await geocodeStop(client, id);
+        coordinates = await geocodeStop(client, id, selected.key);
       } catch (cause) {
         console.error("Could not save truck stop coordinates at scan time.", cause);
       }
+      const locationName = coordinates?.label ?? addressStopLabel(selected);
 
       let routeSessionId = window.sessionStorage.getItem(storageKey);
       let createdRoute = false;
@@ -523,7 +514,9 @@ export default function TruckRouteScanner({
       }
       persistRouteDraft(routeSessionId, nextTrip, nextStop, scans);
       pickingRef.current = false;
+      choosingAddress.current = false;
       setPickingTruck(false);
+      setTruckAddresses(null);
       setNotice(
         coordinates
           ? `${locationName} added to this route.`
@@ -544,7 +537,7 @@ export default function TruckRouteScanner({
       setError("That isn't an item QR code or UUID.");
       return false;
     }
-    if (loadingRef.current) return false;
+    if (loadingRef.current || choosingAddress.current) return false;
     if (sharedRouteLoading) return false;
     if (!selectedRouteItem && !pickingRef.current) {
       setError("Choose a Route item before scanning shipment items.");
@@ -699,7 +692,7 @@ export default function TruckRouteScanner({
           </div>
         </div>
       )}
-      {active && selectedRouteItem && <figure className="flex flex-col items-center gap-3.5 overflow-hidden rounded-xl bg-gray-900 px-4 py-5">
+      {active && selectedRouteItem && !truckAddresses && <figure className="flex flex-col items-center gap-3.5 overflow-hidden rounded-xl bg-gray-900 px-4 py-5">
         <p className="text-sm font-semibold text-white">
           {pickingTruck ? "Scan a truck item" : routeId ? "Scan an item or add another truck location" : "Start the shipment by scanning a truck"}
         </p>
@@ -707,6 +700,21 @@ export default function TruckRouteScanner({
           <ExpoQRScanner onScan={scan} />
         </div>
       </figure>}
+      {truckAddresses && (
+        <fieldset disabled={loadingTruck} className="grid gap-2 rounded-lg border border-gray-200 bg-white p-3">
+          <legend className="px-1 font-semibold">Choose a stop address</legend>
+          {truckAddresses.options.map((option) => (
+            <Button key={option.key} variant="secondary" onClick={() => {
+              setError("");
+              void addTruck(truckAddresses.truckId, option.key);
+            }}>
+              <span className="block">{option.label}</span>
+              <span className="block text-sm font-normal">{formatAddress(option.address)}</span>
+            </Button>
+          ))}
+          <Button variant="secondary" onClick={cancelTruckSelection}>Cancel address selection</Button>
+        </fieldset>
+      )}
       {routeId && selectedRouteItem ? (
         <div className="flex flex-col gap-2">
           {trip && stop && <p className="text-sm font-medium">Current location · {stop.label}</p>}
@@ -725,7 +733,7 @@ export default function TruckRouteScanner({
           {loadingTruck ? "Loading truck…" : pickingTruck ? "Awaiting truck scan…" : "Start shipment"}
         </Button>
       ) : null}
-      {pickingTruck && !loadingTruck && (
+      {pickingTruck && !loadingTruck && !truckAddresses && (
         <div className="flex gap-2">
           <Button variant="secondary" onClick={() => { lastTruckId.current = null; setError(""); }}>Retry truck scan</Button>
           <Button variant="secondary" onClick={cancelTruckSelection}>Cancel truck scan</Button>
