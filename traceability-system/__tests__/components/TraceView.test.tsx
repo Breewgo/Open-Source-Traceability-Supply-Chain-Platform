@@ -36,6 +36,13 @@ it("lets the customer report a problem with the product", () => {
   expect(screen.getByRole("button", { name: "Report a problem" })).toBeTruthy();
 });
 
+it("formats a public structured address with its configured label", () => {
+  render(<TraceView trace={{ ...trace, details: [{ label: "Receiving gate",
+    value: { name: "Warehouse", street: "1 Main St", city: "Davis", state: "CA", postal: "95616", country: "US" } }] }} />);
+  expect(screen.getByText("Receiving gate")).toBeTruthy();
+  expect(screen.getByText("Warehouse · 1 Main St · Davis, CA 95616, US")).toBeTruthy();
+});
+
 it("lists the journey oldest first: registered, then each scan", () => {
   render(<TraceView trace={trace} />);
   const stops = screen.getAllByRole("listitem").map((li) => li.textContent);

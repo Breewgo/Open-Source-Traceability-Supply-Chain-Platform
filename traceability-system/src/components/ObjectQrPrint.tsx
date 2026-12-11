@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { createPortal, flushSync } from "react-dom";
 import AdminFormDialog from "@/components/AdminFormDialog";
 import { Button, ErrorText } from "@/components/ui";
-import { traceUrl } from "@/lib/items";
+import { itemFieldText, traceUrl } from "@/lib/items";
 import { qrSvgDataUrl } from "@/lib/qrImage";
 import { shortObjectId, type ObjectRecordDetails } from "@/lib/objectRecords";
 
@@ -28,8 +28,7 @@ function printFields(records: QrRecord[]): PrintField[] {
     optionLabel: types.size > 1 ? `${label} (${name})` : label,
     read(record: QrRecord) {
       if (record.type.name !== name || !Object.hasOwn(record.data, key)) return "";
-      const value = record.data[key];
-      return typeof value === "string" || typeof value === "number" ? String(value) : "";
+      return itemFieldText(record.data[key]);
     },
   })));
   if (records.some((record) => record.created_at)) {

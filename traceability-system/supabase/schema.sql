@@ -545,6 +545,18 @@ revoke all on function public.save_item_type(uuid, uuid, text, uuid, jsonb) from
 grant execute on function public.save_item_type(uuid, uuid, text, uuid, jsonb) to authenticated;
 
 -- ============================================================================
+-- Address fields. Run this section before deploying Address field support.
+-- Address values are stored as JSON objects in the existing items.data column.
+-- ============================================================================
+begin;
+
+alter table public.field_definitions drop constraint if exists field_definitions_field_type_check;
+alter table public.field_definitions add constraint field_definitions_field_type_check
+  check (field_type in ('text', 'number', 'date', 'select', 'address'));
+
+commit;
+
+-- ============================================================================
 -- Item linking (System Design 3.1A). Run this entire section ONCE on existing DBs.
 -- ERD Link / LinkItem / Location use the project's lowercase plural table names.
 -- The only extra column is locations.company_id for the existing tenancy model.

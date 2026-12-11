@@ -96,6 +96,17 @@ it("includes built-in fields only when checked and supports printing the QR alon
   expect(screen.getByRole("region", { name: "Object QR labels" }).querySelector("dl")).toBeNull();
 });
 
+it("formats a selected address on the printed label", async () => {
+  render(<ObjectQrPrint records={[{
+    id: A, data: { drop_off: { street: "1 Main St", city: "Davis" } },
+    type: { name: "Truck", fields: [{ key: "drop_off", label: "Drop-off" }] },
+  }]} />);
+  openOptions();
+  fireEvent.click(printOptions().getByRole("checkbox", { name: "Drop-off" }));
+  await confirmPrint();
+  expect(within(screen.getByRole("region", { name: "Object QR labels" })).getByText("1 Main St · Davis")).toBeTruthy();
+});
+
 it("cancels field selection without printing and resets choices on reopen", () => {
   render(<ObjectQrPrint records={[bin(A)]} />);
   openOptions();

@@ -1,6 +1,7 @@
 import type { PGlite } from "@electric-sql/pglite";
 import { blankField, deleteItemType, loadItemType, newItemTypeDraft, saveItemType, type ItemTypeDraft } from "@/lib/itemTypes";
 import { fetchFieldDefinitions, registerItem } from "@/lib/items";
+import { fetchTrace } from "@/lib/trace";
 import { ADMIN_ID, COMPANY_ID, EMPLOYEE_ID, createDb } from "../helpers/pgdb";
 import { pgliteRest } from "../helpers/pgliteRest";
 
@@ -50,6 +51,22 @@ it("won't let an employee create, change or delete item types", async () => {
   const bin = (await loadItemType(admin(), BIN_TYPE))!;
   expect(bin.name).toBe("Bin");
   expect(bin.fields).toHaveLength(3); // the employee's save removed nothing
+});
+
+it("stores an Address under its configured key and preserves it when the label changes", async () => {
+  const objectType = { ...pressDraft(), fields: [field("Receiving gate", { field_type: "address" })] };
+  const employeeAddress = { city: "Davis", postal: "05678" };
+  const publicClient = pgliteRest(db, null) as never;
+  await saveItemType(admin(), COMPANY_ID, objectType);
+  const id = await registerItem(employee(), { itemTypeId: objectType.id,
+    data: { receiving_gate: employeeAddress }, userId: EMPLOYEE_ID, companyId: COMPANY_ID });
+  expect((await fetchTrace(publicClient, id))?.details).toEqual([]);
+  const saved = (await loadItemType(admin(), objectType.id))!;
+  await saveItemType(admin(), COMPANY_ID, { ...saved, fields: [{ ...saved.fields[0], label: "Delivery point", is_public: true }] });
+  expect(await fetchFieldDefinitions(employee(), objectType.id)).toEqual([
+    { key: "receiving_gate", label: "Delivery point", field_type: "address", options: [], required: false, is_public: true },
+  ]);
+  expect((await fetchTrace(publicClient, id))?.details).toEqual([{ label: "Delivery point", value: employeeAddress }]);
 });
 
 it("edits a type: renames, reorders, removes, re-adds and adds fields, keeping saved keys", async () => {

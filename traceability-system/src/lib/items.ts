@@ -1,4 +1,5 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { formatAddress, hasAddress, readAddress, type Address } from "./address";
 import { newId } from "./uuid";
 
 // Item Registration (#21): admins define item types and their fields; anyone in the
@@ -9,11 +10,13 @@ export type ItemType = { id: string; name: string };
 export type FieldDefinition = {
   key: string;
   label: string;
-  field_type: "text" | "number" | "date" | "select";
+  field_type: "text" | "number" | "date" | "select" | "address";
   options: string[];
   required: boolean;
   is_public: boolean;
 };
+export type ItemFieldValue = string | Address;
+export type ItemFieldValues = Record<string, ItemFieldValue>;
 
 type DbClient = Pick<SupabaseClient, "from">;
 
@@ -39,13 +42,26 @@ const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 // Returns { errors: {key: message}, data: {key: value} }; no errors means it's valid.
 // A form value by field key, ignoring anything inherited by every object (a field
 // keyed "constructor" must read as empty, not as Object's constructor function).
-export const fieldValue = (values: Record<string, string>, key: string) =>
-  Object.hasOwn(values, key) && typeof values[key] === "string" ? values[key] : "";
+export function fieldValue(values: ItemFieldValues, key: string): string {
+  const value = Object.hasOwn(values, key) ? values[key] : undefined;
+  return typeof value === "string" ? value : "";
+}
 
-export function validateItemData(definitions: FieldDefinition[], values: Record<string, string>) {
+export function itemFieldText(value: unknown): string {
+  return typeof value === "string" || typeof value === "number" ? String(value) : formatAddress(value);
+}
+
+export function validateItemData(definitions: FieldDefinition[], values: ItemFieldValues) {
   const errors: Record<string, string> = {};
-  const data: Record<string, string | number> = {};
+  const data: Record<string, string | number | Address> = {};
   for (const def of definitions) {
+    if (def.field_type === "address") {
+      const address = readAddress(Object.hasOwn(values, def.key) ? values[def.key] : undefined);
+      if (hasAddress(address)) data[def.key] = address;
+      else if (def.required) errors[def.key] = `${def.label} is required.`;
+      else if (address.name) errors[def.key] = `Enter an address for ${def.label}.`;
+      continue;
+    }
     const raw = fieldValue(values, def.key).trim();
     if (!raw) {
       if (def.required) errors[def.key] = `${def.label} is required.`;

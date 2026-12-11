@@ -13,6 +13,7 @@ export const FIELD_TYPES: { value: FieldType; label: string }[] = [
   { value: "number", label: "Number" },
   { value: "date", label: "Date" },
   { value: "select", label: "Dropdown" },
+  { value: "address", label: "Address" },
 ];
 
 // One field while it's being edited. localId is the row id it will be saved with (made

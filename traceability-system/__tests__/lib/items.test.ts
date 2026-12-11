@@ -30,6 +30,15 @@ describe("validateItemData", () => {
   it("leaves out empty optional fields", () => {
     expect(validateItemData(defs, { harvest_date: "2026-10-01", note: "   " }).data).toEqual({ harvest_date: "2026-10-01" });
   });
+
+  it("omits blank optional addresses and validates a stop name without an address", () => {
+    const address: FieldDefinition = { key: "yard", label: "Parking Yard", field_type: "address",
+      options: [], required: false, is_public: false };
+    expect(validateItemData([address], { yard: { street: " " } })).toEqual({ data: {}, errors: {} });
+    expect(validateItemData([address], { yard: { name: "Depot" } })).toEqual({
+      data: {}, errors: { yard: "Enter an address for Parking Yard." },
+    });
+  });
 });
 
 function chainClient(result: { data?: unknown; error?: { message: string } | null }) {

@@ -19,6 +19,7 @@ import {
   type ItemTypeDraft,
   type ItemTypeSummary,
 } from "@/lib/itemTypes";
+import type { ItemFieldValues } from "@/lib/items";
 
 type Dialog = {
   types: ItemTypeSummary[];
@@ -49,7 +50,7 @@ export default function ItemTypeBuilder({ client, companyId, typeId, onDone, dia
   const [notFound, setNotFound] = useState(false);
   const [saving, setSaving] = useState(false);
   const [attempt, setAttempt] = useState(0);
-  const [preview, setPreview] = useState<Record<string, string>>({});
+  const [preview, setPreview] = useState<ItemFieldValues>({});
   const pending = useRef(false);
   const inDialog = Boolean(dialog);
 

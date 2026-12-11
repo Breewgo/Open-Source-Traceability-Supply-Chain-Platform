@@ -2,6 +2,7 @@
 
 import { useState, type ReactNode } from "react";
 import { toKey, type ItemTypeSummary } from "@/lib/itemTypes";
+import { itemFieldText } from "@/lib/items";
 import { shortObjectId, type ObjectRecordDetails } from "@/lib/objectRecords";
 
 type Column = {
@@ -28,8 +29,7 @@ function readLayout(key: string): Layout {
 }
 
 function fieldText(record: ObjectRecordDetails, key: string): string {
-  const value = record.data[key];
-  return typeof value === "string" || typeof value === "number" ? String(value) : "";
+  return Object.hasOwn(record.data, key) ? itemFieldText(record.data[key]) : "";
 }
 
 function nameFieldFor(typeName: string, fields: ObjectColumnField[]) {

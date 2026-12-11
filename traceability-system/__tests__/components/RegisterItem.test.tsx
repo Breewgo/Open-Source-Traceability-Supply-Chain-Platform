@@ -122,6 +122,26 @@ it("registers the dashboard's selected type, recovers a lost response and prints
   print.mockRestore();
 });
 
+it("registers a structured address under its configured field key", async () => {
+  const client = fakeClient({
+    fieldDefinitions: [{ key: "drop_off", label: "Drop-off", field_type: "address", options: [], required: true, is_public: false }],
+  });
+  render(<RegisterItem client={client as never} userId="u1" companyId="c1"
+    dialog={{ type: { id: "truck", name: "Truck" }, onRegistered: jest.fn(), onClose: jest.fn() }} />);
+  const address = within(await screen.findByRole("group", { name: /Drop-off/ }));
+  const register = screen.getByRole("button", { name: "Register item" });
+  fireEvent.change(address.getByLabelText("Stop name (optional)"), { target: { value: "Receiving dock" } });
+  fireEvent.click(register);
+  expect(address.getByText("Drop-off is required.")).toBeTruthy();
+  expect(client.attempts).toEqual([]);
+  fireEvent.change(address.getByLabelText("Street"), { target: { value: " 1 Main St " } });
+  fireEvent.change(address.getByLabelText("Postal code"), { target: { value: "01234" } });
+  await act(async () => fireEvent.click(register));
+  expect(client.inserted[0]).toMatchObject({
+    item_type_id: "truck", data: { drop_off: { name: "Receiving dock", street: "1 Main St", postal: "01234" } },
+  });
+});
+
 it("marks private fields and blocks submitting without required ones", async () => {
   const client = fakeClient();
   render(<RegisterItem client={client as never} userId="u1" companyId="c1" origin="https://x" />);

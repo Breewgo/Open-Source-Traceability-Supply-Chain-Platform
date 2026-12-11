@@ -3,6 +3,7 @@ import type { Trace } from "@/lib/trace";
 import TraceMap from "@/components/TraceMap";
 import ReportProblem from "@/components/ReportProblem";
 import type { TraceMapStop } from "@/lib/traceMap";
+import { itemFieldText } from "@/lib/items";
 
 // Consumer Web Application: what someone sees after scanning an item's or Route QR code.
 // Item fields come from trace_item(); Route itineraries are loaded separately on the server.
@@ -23,10 +24,6 @@ function isLocationDetail(detail: Trace["details"][number]): boolean {
   return /\blocation\b/i.test(detail.label);
 }
 
-function detailValue(value: unknown): string {
-  return typeof value === "string" || typeof value === "number" ? String(value) : "";
-}
-
 export function journeyOf(trace: Trace, mapStops: TraceMapStop[] = []): Stop[] {
   const isRoute = trace.item_type.trim().toLowerCase() === "route";
   const mapLabels = new Set(mapStops.map((stop) => stop.label.trim().toLowerCase()));
@@ -44,7 +41,7 @@ export function journeyOf(trace: Trace, mapStops: TraceMapStop[] = []): Stop[] {
   trace.details
     .filter(isLocationDetail)
     .forEach((detail) => {
-      const place = detailValue(detail.value).trim();
+      const place = itemFieldText(detail.value).trim();
       if (!place || mapLabels.has(place.toLowerCase())) return;
       const at = trace.created_at;
       locations.push({
@@ -108,7 +105,7 @@ export default function TraceView({
             {facts.map((fact) => (
               <div key={fact.label} className="rounded-xl bg-white/10 p-3">
                 <p className="text-xs text-white/70">{fact.label}</p>
-                <p className="font-bold">{String(fact.value)}</p>
+                <p className="font-bold">{itemFieldText(fact.value)}</p>
               </div>
             ))}
           </div>

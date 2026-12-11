@@ -90,6 +90,23 @@ it("shows what's wrong instead of saving", async () => {
   expect(preview().getByText("Add a field to see it here.")).toBeTruthy();
 });
 
+it("adds a grouped Address field under a custom label and previews its inputs", async () => {
+  lib.saveItemType.mockResolvedValue(undefined);
+  await act(async () => render(<ItemTypeBuilder client={client} companyId="co-1" onDone={jest.fn()} />));
+  type("Name", "Shipping truck");
+  type("Label", "Where we unload");
+  type("Type", "address");
+  const address = within(preview().getByRole("group", { name: /Where we unload/ }));
+  fireEvent.change(address.getByLabelText("Street"), { target: { value: "17 Bridge " } });
+  expect(address.getByLabelText("Street")).toHaveProperty("value", "17 Bridge ");
+  expect(address.getByLabelText("Postal code")).toBeTruthy();
+  expect(address.getByLabelText("Stop name (optional)")).toBeTruthy();
+  await act(async () => fireEvent.click(screen.getByRole("button", { name: "Save" })));
+  expect(lib.saveItemType).toHaveBeenCalledWith(client, "co-1", expect.objectContaining({
+    fields: [expect.objectContaining({ label: "Where we unload", field_type: "address", is_public: false })],
+  }));
+});
+
 it("catches a name that only differs in capitals before saving", async () => {
   await act(async () => {
     render(<ItemTypeBuilder client={client} companyId="co-1" onDone={jest.fn()} />);

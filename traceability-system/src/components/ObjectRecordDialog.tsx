@@ -6,7 +6,8 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import AdminFormDialog from "@/components/AdminFormDialog";
 import ItemFields from "@/components/ItemFields";
 import { Button, ErrorText, Muted } from "@/components/ui";
-import { fetchFieldDefinitions, validateItemData, type FieldDefinition } from "@/lib/items";
+import { readAddress } from "@/lib/address";
+import { fetchFieldDefinitions, validateItemData, type FieldDefinition, type ItemFieldValue, type ItemFieldValues } from "@/lib/items";
 import { deleteObjectRecord, updateObjectRecord, type ObjectRecordDetails } from "@/lib/objectRecords";
 
 export type ObjectRecordAction = { kind: "edit" | "delete"; record: ObjectRecordDetails };
@@ -23,9 +24,12 @@ export default function ObjectRecordDialog({ client, typeId, name, action, onClo
   const { kind, record } = action;
   const inputId = useId();
   const [fields, setFields] = useState<FieldDefinition[] | null>(null);
-  const [values, setValues] = useState<Record<string, string>>(() => Object.fromEntries(
-    Object.entries(record.data).flatMap(([key, value]) =>
-      typeof value === "string" || typeof value === "number" ? [[key, String(value)]] : []),
+  const [values, setValues] = useState<ItemFieldValues>(() => Object.fromEntries(
+    Object.entries(record.data).flatMap<[string, ItemFieldValue]>(([key, value]) => {
+      if (typeof value === "string" || typeof value === "number") return [[key, String(value)]];
+      const address = readAddress(value);
+      return Object.keys(address).length ? [[key, address]] : [];
+    }),
   ));
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [requestError, setRequestError] = useState("");

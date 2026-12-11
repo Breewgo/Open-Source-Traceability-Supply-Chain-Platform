@@ -62,6 +62,20 @@ it("retries a failed field load without closing the editor", async () => {
   expect(getFields.mock.calls).toEqual([[client, "bins"], [client, "bins"]]);
 });
 
+it("edits an Address field and keeps values in the other parts of the address", async () => {
+  const truck = { ...record, data: { drop_off: { street: "1 Main St", city: "Davis", postal: "01234" } } };
+  getFields.mockResolvedValue([{ key: "drop_off", label: "Drop-off", field_type: "address", options: [], required: true, is_public: false }]);
+  update.mockResolvedValue(undefined);
+  render(<ObjectRecordDialog client={client} typeId="trucks" name="Truck" action={{ kind: "edit", record: truck }}
+    onClose={jest.fn()} onSaved={jest.fn()} />);
+  const group = within(await screen.findByRole("group", { name: /Drop-off/ }));
+  expect(group.getByLabelText("Postal code")).toHaveProperty("value", "01234");
+  expect(group.getByLabelText("Street")).toHaveProperty("value", "1 Main St");
+  fireEvent.change(group.getByLabelText("City"), { target: { value: "Merced" } });
+  await act(async () => fireEvent.click(screen.getByRole("button", { name: "Save" })));
+  expect(update).toHaveBeenCalledWith(client, "trucks", truck, { drop_off: { street: "1 Main St", city: "Merced", postal: "01234" } });
+});
+
 it("keeps a failed deletion recoverable and guards against duplicate submissions", async () => {
   let fail!: (error: Error) => void;
   remove.mockReturnValueOnce(new Promise((_, reject) => { fail = reject; })).mockResolvedValueOnce(undefined);

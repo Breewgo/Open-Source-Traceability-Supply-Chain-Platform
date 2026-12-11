@@ -15,6 +15,7 @@ import {
   traceUrl,
   validateItemData,
   type FieldDefinition,
+  type ItemFieldValues,
   type ItemType,
 } from "@/lib/items";
 import { qrSvgDataUrl } from "@/lib/qrImage";
@@ -35,7 +36,7 @@ export default function RegisterItem({ client, userId, companyId, canPrintLabels
   const [types, setTypes] = useState<ItemType[] | null>(null);
   const [typeId, setTypeId] = useState(dialog?.type.id ?? "");
   const [fields, setFields] = useState<FieldDefinition[] | null>(null);
-  const [values, setValues] = useState<Record<string, string>>({});
+  const [values, setValues] = useState<ItemFieldValues>({});
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [loadError, setLoadError] = useState("");
   const [submitError, setSubmitError] = useState("");
